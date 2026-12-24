@@ -169,6 +169,20 @@ def test_sources_without_an_author():
             assert (bib.format_citation("k"), bib.format_reference("k")) == (citation, reference), entry
 
 
+def test_sources_of_a_biblatex_file():
+    """Zotero and others write "date" and "journaltitle" for biblatex, which Quarto reads as well."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        for date, year in {"2020-05-01": "2020", "{2020}": "2020", "2019/2020": "2019", "": "?"}.items():
+            bib_path.write_text("@article{k, author = {Doe, Jane}, title = {A paper}, journaltitle = {Soils}, "
+                                f"publisher = {{Example Press}}, volume = {{1}}, date = {{{date}}}}}", encoding="utf-8")
+            bib = BibFormatter(bib_path)
+            assert bib.format_citation("k") == f"(Doe, {year})", date
+            assert bib.format_reference("k") == f"Doe, J. ({year}). A paper. Soils, 1.", date
+
+
 def test_docx_engine_import():
     """DocxBuilder should import without errors."""
     from docx_engine import DocxBuilder
@@ -988,6 +1002,7 @@ def run_all():
         test_names_in_citations_and_references,
         test_references_name_the_publisher,
         test_sources_without_an_author,
+        test_sources_of_a_biblatex_file,
         test_docx_engine_import,
         test_cell_properties_are_in_order,
         test_math_renderer_import,

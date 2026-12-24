@@ -73,6 +73,12 @@ def _authors(entry) -> list[Person]:
     return [Person("{" + body + "}")] if body else []
 
 
+def _year(entry) -> str:
+    """The year of a source. In a file for biblatex it stands at the beginning of the date."""
+    date = re.search(r"\d{4}", entry.fields.get("date", ""))
+    return _plain(entry.fields.get("year", "")) or (date[0] if date else "?")
+
+
 def _join(names: list[str], most: int, sign: str) -> str:
     """Join names. More than `most`, and "and others" in the .bib file, are "et al."."""
     if len(names) > most or "others" in names[1:]:
@@ -114,8 +120,7 @@ class BibFormatter:
         if self.style == "numbered":
             idx = self._cited.index(key) + 1
             return f"[{idx}]"
-        year = _plain(entry.fields.get("year", "")) or "?"
-        return f"({self._short_author(_authors(entry))}, {year})"
+        return f"({self._short_author(_authors(entry))}, {_year(entry)})"
 
     def format_reference(self, key: str) -> str:
         entry = self.db.entries.get(key)
@@ -130,17 +135,18 @@ class BibFormatter:
         editors = [] if entry.persons.get("author") else entry.persons.get("editor", [])
         if editors:
             author += " (Eds.)" if len(editors) > 1 else " (Ed.)"
-        journal = field("journal", "booktitle")
+        journal = field("journal", "journaltitle", "booktitle")
         if journal:
             journal = ", ".join(filter(None, (journal, field("volume"), field("pages"))))
         # Who published a book or a report. "DNV (2021)" does not need the name a second time
-        publisher = "" if field("journal") else field("publisher", "institution", "school", "organization")
+        publisher = "" if field("journal", "journaltitle") else field(
+            "publisher", "institution", "school", "organization")
         if publisher == author:
             publisher = ""
         doi = entry.fields.get("doi", "").replace("\\", "")
         doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi)
 
-        parts = [author, f"({field('year') or '?'})."]
+        parts = [author, f"({_year(entry)})."]
         for text in (field("title"), journal, publisher):
             parts.append(text if text.endswith((".", "?", "!")) else text and f"{text}.")
         parts.append(f"https://doi.org/{doi}" if doi else field("note"))
