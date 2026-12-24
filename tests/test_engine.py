@@ -255,6 +255,33 @@ def test_formulas_inside_text():
     assert "Now Δf1 is new." in text
 
 
+def test_formulas_have_no_empty_parts():
+    """Word shows a dotted box for a sum without an operand, or for the missing base in "m$^2$"."""
+    import math_renderer
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+    from equation_handler import _try_markdocx, inline_equation
+    from lxml import etree
+    assert "It is 5 kN/m\u200b2." in _render("It is 5 kN/m$^2$.")
+    for transform in (math_renderer._load_ms_xslt(), False):
+        math_renderer._MS_XSLT_TRANSFORM = transform
+        for latex in ("^2", r"\sum_{i=1}^{n}", r"\int_0^u F + \sum_{i=1}^{n} \sum_{j=1}^{m} x_i"):
+            for omml in (inline_equation(latex, Pt(10)), _try_markdocx(latex)):
+                assert all("".join(part.itertext()) for part in omml.iter(qn("m:e"))), latex
+    math_renderer._MS_XSLT_TRANSFORM = None
+    # A double sum as Microsoft's stylesheet writes it: what follows a sum becomes its operand
+    m = {"m": "http://schemas.openxmlformats.org/officeDocument/2006/math"}
+    convert = math_renderer.latex_to_omml
+    math_renderer.latex_to_omml = lambda latex: etree.fromstring(
+        f'<m:oMath xmlns:m="{m["m"]}"><m:nary><m:e/></m:nary><m:nary><m:e/></m:nary>'
+        "<m:r><m:t>x</m:t></m:r></m:oMath>")
+    try:
+        omml = inline_equation("", Pt(10))
+    finally:
+        math_renderer.latex_to_omml = convert
+    assert omml.xpath("string(m:nary/m:e/m:nary/m:e/m:r/m:t)", namespaces=m) == "x", etree.tostring(omml)
+
+
 def test_display_equations_are_printed_once():
     """Also one that cannot be converted, here with two exponents: it stands there as typed."""
     text = _render(r"$$\begin{aligned} a &= b \\ c &= d \end{aligned}$$" "\n\n$$x^a^b$$")
@@ -665,6 +692,7 @@ def run_all():
         test_yaml_header,
         test_style_checker_gives_the_lines_of_the_file,
         test_formulas_inside_text,
+        test_formulas_have_no_empty_parts,
         test_display_equations_are_printed_once,
         test_revised_text_is_marked,
         test_numbers_and_cross_references,

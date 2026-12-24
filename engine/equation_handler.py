@@ -31,15 +31,36 @@ log = logging.getLogger("equation_handler")
 OMML_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 
 
+def _fill_gaps(omml: etree._Element | None) -> etree._Element | None:
+    """Fill the parts that math_renderer leaves empty: Word shows an empty part as a dotted box.
+
+    What follows a sum or an integral becomes its operand. A base that is not there, as in
+    "m$^2$", becomes a space without a width.
+    """
+    if omml is not None:
+        for nary in reversed(list(omml.iter(f"{{{OMML_NS}}}nary"))):  # the inner sum first
+            operand = nary.find(f"{{{OMML_NS}}}e")
+            following = nary.getnext()
+            if len(operand) == 0 and following is not None:
+                operand.append(following)
+        for part in reversed(list(omml.iter(f"{{{OMML_NS}}}e"))):  # the inner part first
+            if not any(text.text for text in part.iter(f"{{{OMML_NS}}}t")):
+                for child in list(part):
+                    part.remove(child)
+                run = etree.SubElement(part, f"{{{OMML_NS}}}r")
+                etree.SubElement(run, f"{{{OMML_NS}}}t").text = "\u200b"
+    return omml
+
+
 def _try_markdocx(latex: str) -> etree._Element | None:
     """Use markdocx's MathML→OMML converter (pure Python)."""
     try:
         from math_renderer import latex_to_omml_para, latex_to_omml
         result = latex_to_omml_para(latex)
         if result is not None:
-            return result
+            return _fill_gaps(result)
         result = latex_to_omml(latex)
-        return result
+        return _fill_gaps(result)
     except Exception as e:
         log.debug("markdocx math_renderer failed: %s", e)
         return None
@@ -49,7 +70,7 @@ def inline_equation(latex: str, size, color=None) -> etree._Element | None:
     """Return a formula inside a line of text as native OMML, in the size of that text."""
     try:
         from math_renderer import latex_to_omml
-        omml = latex_to_omml(latex)
+        omml = _fill_gaps(latex_to_omml(latex))
     except Exception as e:
         log.debug("markdocx math_renderer failed: %s", e)
         return None
