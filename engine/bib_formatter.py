@@ -148,9 +148,13 @@ class BibFormatter:
         return f"{cite[0]}{before}{cite[1:-1]}{after.rstrip()}{cite[-1]}"
 
     def resolve_citations(self, text: str) -> str:
-        text = _GROUP.sub(
-            lambda m: "; ".join(self._cite_part(p) for p in m.group(1).split(";")), text)
-        return re.sub(_KEY, lambda m: self.format_citation(m.group(1)), text)
+        """Replace all citations in the order in which they stand there: that is their number."""
+        def _one(m):
+            text = "; ".join(self._cite_part(part) for part in m[1].split(";")) if m[1] else m[0]
+            # A part may hold a second key, as in [@a, @b]
+            return re.sub(_KEY, lambda k: self.format_citation(k[1]), text)
+
+        return re.sub(f"{_GROUP.pattern}|{_KEY}", _one, text)
 
     def get_cited_references(self) -> list[str]:
         refs = []

@@ -71,6 +71,20 @@ def test_citations():
         assert len(bib.get_cited_references()) == 2
 
 
+def test_numbers_follow_the_order_of_the_text():
+    """A key without brackets counts where it stands, not behind the groups of its paragraph."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        bib_path.write_text("".join(f"@misc{{{key}, author = {{Doe, J.}}, title = {{{key}}}, year = {{2020}}}}\n"
+                                    for key in "abc"), encoding="utf-8")
+        bib = BibFormatter(bib_path, style="numbered")
+        assert bib.resolve_citations("As @b and [@a; @b] say, see @c.") == "As [1] and [2]; [1] say, see [3]."
+        assert "@" not in bib.resolve_citations("See [@c, @a].")  # two keys without a ";"
+        assert [ref[-2:-1] for ref in bib.get_cited_references()] == ["b", "a", "c"]
+
+
 def test_latex_in_bib_files():
     """Braces and commands of LaTeX are not printed, and a "%" does not cut a title."""
     import tempfile
@@ -949,6 +963,7 @@ def run_all():
         test_bib_formatter_import,
         test_bib_formatter_author_parsing,
         test_citations,
+        test_numbers_follow_the_order_of_the_text,
         test_latex_in_bib_files,
         test_names_in_citations_and_references,
         test_references_name_the_publisher,
