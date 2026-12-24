@@ -8,7 +8,7 @@ publication-quality point-by-point response document with:
   - Action taken (location in revised manuscript)
 
 Usage:
-    python _shared/render_response.py _shared/sample
+    python engine/render_response.py sample
 """
 from __future__ import annotations
 
@@ -276,52 +276,52 @@ def build_response(paper_dir: Path, responses: dict[str, str] | None = None) -> 
     return out_path
 
 
-# Sample responses for the demo
+# Sample responses for the demo (they answer the invented comments in sample/)
 SAMPLE_RESPONSES = {
     "R1.1": {
-        "response": "We have shortened the abstract to 195 words, focusing on the three key findings: (1) coherence as the only sign-consistent feature, (2) the pi6 negative result, and (3) the cross-site transfer bound.",
+        "response": "We have shortened the abstract to under 150 words. It now states what the pipeline does and that every number in the sample is synthetic.",
         "action": "Abstract revised (Page 1)",
         "status": "Revised",
         "section": "Abstract",
     },
     "R1.2": {
-        "response": "We have added a clarification that a = -0.167 represents the fractional frequency reduction per unit (S/D)^b, and b = 1.47 is the nonlinearity exponent. The calibration is valid for 0 <= S/D <= 0.5, which covers the range tested in the centrifuge programme.",
-        "action": "Paragraph added after Eq. (1) in Section 2",
+        "response": "We now state that a and b are illustrative coefficients chosen for this sample (a = 0.15, b = 1.5 for series S1) and that they apply for 0 <= S/D <= 0.6.",
+        "action": "Sentence added after Eq. (1) in Section 2",
         "status": "Revised",
         "section": "§2",
     },
     "R1.3": {
-        "response": "Table 1 now includes the centrifuge g-level (70g) and model scale factor (1:70) as additional columns.",
-        "action": "Table 1 updated",
+        "response": "The results table now has a Samples column: each synthetic mean rests on 200 samples drawn by make_figures.py.",
+        "action": "Results table updated",
         "status": "Revised",
-        "section": "§3, Table 1",
+        "section": "§3",
     },
     "R1.4": {
-        "response": "We have added a paragraph in the Discussion (Section 6) explicitly addressing the parked-state limitation. Under operational loading, rotor-induced harmonics may mask or confound the coherence feature. Extension to operational states requires excitation-aware normalisation, which is identified as future work.",
-        "action": "New paragraph in Section 6",
+        "response": "We have added a sentence to the Conclusions: synthetic data cannot show how a real structure behaves; the sample tests the rendering, not the physics.",
+        "action": "Sentence added to Section 5",
         "status": "Revised",
-        "section": "§6",
+        "section": "§5",
     },
     "R2.1": {
-        "response": "We have added a comparison with PCA (3-component removal) on the same dataset. The state-function method achieves <1% FAR versus ~3% for PCA, while detection latency is identical for the January 2024 event.",
-        "action": "New subsection 5.4 added with comparison table",
+        "response": "We compare the synthetic drops with a constant-frequency baseline, which predicts no drop. All four series drop between 3.2% and 8.3% at S/D = 0.5.",
+        "action": "Sentence added after the results table",
         "status": "Revised",
-        "section": "§5.4 (new)",
+        "section": "§3",
     },
     "R2.2": {
-        "response": "The +55.8% shift in mid-elevation strain-acceleration coherence is consistent with a loss of lateral restraint at the scoured bucket, which alters the strain distribution along the tower at the first natural frequency. This mechanism is confirmed by the centrifuge data where T4 shows a +12% coherence increase at S/D = 0.58.",
-        "action": "Explanation added to Section 5.3",
+        "response": "The step change was inserted by the script at month 15 (5% of the signal); the three-month means around month 15 differ by -4.9%. It has no physical cause.",
+        "action": "Sentence added after Figure 3 in Section 4",
         "status": "Revised",
-        "section": "§5.3",
+        "section": "§4",
     },
     "R2.3": {
-        "response": "We have added citations for the frequency suppression claim (Jalbi and Bhattacharya, 2018) and the 0.05D detection resolution claim (Weil et al., 2023). Both are now properly referenced in Section 1.",
-        "action": "Two citations added to Section 1, paragraphs 1 and 2",
+        "response": "Each statement in Section 1 now cites its source (Prendergast et al., 2015; Cross et al., 2011; Jalbi and Bhattacharya, 2018).",
+        "action": "Citations checked in Section 1",
         "status": "Revised",
         "section": "§1",
     },
     "R2.4": {
-        "response": "A Data and Code Availability statement has been added. The Op3 framework (v1.0.0-rc2) is available on PyPI. All analysis scripts are provided in the supplementary material. The centrifuge feature CSV and field feature matrix will be deposited on Zenodo upon acceptance.",
+        "response": "A Data and Code Availability statement has been added: sample/make_figures.py regenerates all synthetic data and figures with seed 7.",
         "action": "New Data and Code Availability section added before References",
         "status": "Revised",
         "section": "Data Availability",

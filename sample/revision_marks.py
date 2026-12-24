@@ -7,12 +7,12 @@ making it easy for reviewers to find addressed changes.
 """
 
 REVISION_MARKS = {
-    "R1.1": ["three key findings", "sign-consistent binary separation"],
-    "R1.2": ["fractional frequency reduction", "calibration is valid for"],
-    "R1.3": ["70g", "1:70"],
-    "R1.4": ["parked-state", "operational loading", "rotor-induced"],
-    "R2.1": ["PCA", "baseline comparison", "cointegration"],
-    "R2.2": ["+55.8%", "loss of lateral restraint", "strain distribution"],
-    "R2.3": ["two to five", "0.05D", "Jalbi", "Weil"],
-    "R2.4": ["reproducibility", "PyPI", "Zenodo", "op3-framework"],
+    "R1.1": ["describe no real structure"],
+    "R1.2": ["illustrative coefficients"],
+    "R1.3": ["number of samples"],
+    "R1.4": ["synthetic data cannot"],
+    "R2.1": ["constant-frequency baseline"],
+    "R2.2": ["inserted by the script"],
+    "R2.3": ["cointegration is one way"],
+    "R2.4": ["reproducibility", "make_figures.py (seed 7)"],
 }

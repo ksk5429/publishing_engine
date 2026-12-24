@@ -4,7 +4,7 @@ Generate a cover letter DOCX for journal submission.
 Reads cover letter content from a cover_letter.md or YAML metadata.
 
 Usage:
-    python _shared/render_coverletter.py _shared/sample
+    python engine/render_coverletter.py sample
 """
 from __future__ import annotations
 import argparse, logging, sys, re
@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.shared import Pt, Inches, RGBColor
-from qmd_parser import parse_qmd
+from qmd_parser import parse_qmd, authors_from_meta
 
 PAPERS_DIR = Path(__file__).parent.parent
 BODY_FONT = "Times New Roman"
@@ -23,7 +23,7 @@ logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", date
 log = logging.getLogger("coverletter")
 
 SAMPLE_LETTER = {
-    "to": "Editor, Computers and Geotechnics",
+    "to": "Editor, Journal of Example Studies",
     "subject": "Submission of manuscript for review",
     "body": [
         "We submit the enclosed manuscript entitled \"{title}\" for consideration as an original research article in {journal}.",
@@ -32,9 +32,9 @@ SAMPLE_LETTER = {
         "We confirm that generative AI (Anthropic Claude) was used for academic writing coaching and script scaffolding only. All numerical values were independently computed. The authors take full responsibility for the publication.",
         "We look forward to hearing from you.",
     ],
-    "gap": "the open question of which vibration-derived feature reliably detects scour on tripod suction-bucket foundations across multiple soil conditions",
-    "contributions": "(1) systematic 64-feature evaluation identifying strain-acceleration coherence as the only sign-consistent feature, (2) a methodological correction preventing propagation of the incorrect fixity-ratio claim, and (3) a definitive bound on cross-site transfer feasibility",
-    "journal": "Computers and Geotechnics",
+    "gap": "the need to show every feature of a manuscript rendering pipeline on one short, synthetic example",
+    "contributions": "(1) native, editable equations, (2) booktabs tables and embedded figures drawn from synthetic data, and (3) a complete submission package rendered from a single .qmd source",
+    "journal": "the Journal of Example Studies",
 }
 
 
@@ -141,18 +141,19 @@ def render_coverletter(paper_name: str) -> Path:
 
     doc.add_paragraph()
 
+    # Sign with the corresponding (else first) author of the manuscript
+    authors = authors_from_meta(meta)
+    signer = next((a for a in authors if a.get("corresponding")), authors[0] if authors else {})
     p = doc.add_paragraph()
     p.paragraph_format.first_line_indent = Pt(0)
-    r = p.add_run("Kyeong-Sun Kim")
+    r = p.add_run(signer.get("name") or "[Corresponding author]")
     r.font.name = BODY_FONT
     r.font.size = Pt(11)
     r.font.bold = True
 
     p = doc.add_paragraph()
     p.paragraph_format.first_line_indent = Pt(0)
-    r = p.add_run("Department of Civil and Environmental Engineering\n"
-                   "Seoul National University\n"
-                   "kyeongsunkim@snu.ac.kr")
+    r = p.add_run("\n".join(x for x in (signer.get("affiliation"), signer.get("email")) if x))
     r.font.name = BODY_FONT
     r.font.size = Pt(10)
     r.font.color.rgb = RGBColor(0x55, 0x55, 0x55)
