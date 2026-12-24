@@ -1,11 +1,13 @@
 """
 Generate a Response to Reviewers DOCX.
 
-Reads a Reviewers_Comments.txt and a responses YAML/dict, produces a
+Reads Reviewers_Comments.txt and responses.yaml from the paper's folder, produces a
 publication-quality point-by-point response document with:
   - Reviewer comment (grey box)
   - Author response (blue text)
   - Action taken (location in revised manuscript)
+
+A comment without an entry in responses.yaml is marked as "Open".
 
 Usage:
     python engine/render_response.py sample
@@ -17,6 +19,8 @@ import logging
 import re
 import sys
 from pathlib import Path
+
+import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -98,8 +102,14 @@ def parse_comments(txt_path: Path) -> list[dict]:
     return items
 
 
-def build_response(paper_dir: Path, responses: dict[str, str] | None = None) -> Path:
-    """Build the response-to-reviewers DOCX."""
+def _answer(entry) -> dict[str, str]:
+    """One entry of responses.yaml. "R1.1: Done." stands for "response: Done."."""
+    entry = entry if isinstance(entry, dict) else {"response": entry}
+    return {key: str(value) for key, value in entry.items() if value not in (None, "")}
+
+
+def build_response(paper_dir: Path, responses: dict[str, dict] | None = None) -> Path:
+    """Build the response-to-reviewers DOCX. Without `responses`, read responses.yaml."""
     comments_path = paper_dir / "Reviewers_Comments.txt"
     if not comments_path.exists():
         raise FileNotFoundError(f"No Reviewers_Comments.txt in {paper_dir}")
@@ -108,7 +118,14 @@ def build_response(paper_dir: Path, responses: dict[str, str] | None = None) -> 
     log.info("parsed %d reviewer comments from %s", len(items), comments_path.name)
 
     if responses is None:
-        responses = {}
+        path = paper_dir / "responses.yaml"
+        responses = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
+    responses = {cid: _answer(entry) for cid, entry in responses.items()}
+    ids = [item["id"] for item in items]
+    if missing := [i for i in ids if "response" not in responses.get(i, {})]:
+        log.warning("no response yet to %s", ", ".join(missing))
+    if unknown := [i for i in responses if i not in ids]:
+        log.warning("no reviewer comment with the ID %s", ", ".join(unknown))
 
     doc = Document()
     style = doc.styles["Normal"]
@@ -176,7 +193,7 @@ def build_response(paper_dir: Path, responses: dict[str, str] | None = None) -> 
         vals = [
             item["id"],
             item["comment"][:60] + ("..." if len(item["comment"]) > 60 else ""),
-            resp.get("status", "Addressed"),
+            resp.get("status", "Addressed" if "response" in resp else "Open"),
             resp.get("section", "—"),
         ]
         for j, val in enumerate(vals):
@@ -269,65 +286,12 @@ def build_response(paper_dir: Path, responses: dict[str, str] | None = None) -> 
     return out_path
 
 
-# Sample responses for the demo (they answer the invented comments in sample/)
-SAMPLE_RESPONSES = {
-    "R1.1": {
-        "response": "We have shortened the abstract to under 150 words. It now states what the pipeline does and that every number in the sample is synthetic.",
-        "action": "Abstract revised (Page 1)",
-        "status": "Revised",
-        "section": "Abstract",
-    },
-    "R1.2": {
-        "response": "We now state that a and b are illustrative coefficients chosen for this sample (a = 0.15, b = 1.5 for series S1) and that they apply for 0 <= S/D <= 0.6.",
-        "action": "Sentence added after Eq. (1) in Section 2",
-        "status": "Revised",
-        "section": "§2",
-    },
-    "R1.3": {
-        "response": "The results table now has a Samples column: each synthetic mean rests on 200 samples drawn by make_figures.py.",
-        "action": "Results table updated",
-        "status": "Revised",
-        "section": "§3",
-    },
-    "R1.4": {
-        "response": "We have added a sentence to the Conclusions: synthetic data cannot show how a real structure behaves; the sample tests the rendering, not the physics.",
-        "action": "Sentence added to Section 5",
-        "status": "Revised",
-        "section": "§5",
-    },
-    "R2.1": {
-        "response": "We compare the synthetic drops with a constant-frequency baseline, which predicts no drop. All four series drop between 3.2% and 8.3% at S/D = 0.5.",
-        "action": "Sentence added after the results table",
-        "status": "Revised",
-        "section": "§3",
-    },
-    "R2.2": {
-        "response": "The step change was inserted by the script at month 15 (5% of the signal); the three-month means around month 15 differ by -4.9%. It has no physical cause.",
-        "action": "Sentence added after Figure 3 in Section 4",
-        "status": "Revised",
-        "section": "§4",
-    },
-    "R2.3": {
-        "response": "Each statement in Section 1 now cites its source (Prendergast et al., 2015; Cross et al., 2011; Jalbi and Bhattacharya, 2018).",
-        "action": "Citations checked in Section 1",
-        "status": "Revised",
-        "section": "§1",
-    },
-    "R2.4": {
-        "response": "A Data and Code Availability statement has been added: sample/make_figures.py regenerates all synthetic data and figures with seed 7.",
-        "action": "New Data and Code Availability section added before References",
-        "status": "Revised",
-        "section": "Data Availability",
-    },
-}
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("paper", help="Paper directory")
     args = parser.parse_args()
     paper_dir = PAPERS_DIR / args.paper
-    build_response(paper_dir, SAMPLE_RESPONSES)
+    build_response(paper_dir)
 
 
 if __name__ == "__main__":

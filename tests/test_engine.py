@@ -417,6 +417,62 @@ def test_companion_documents_use_manuscript_authors():
             assert "Pat Tester" in text, render.__name__
 
 
+def test_companion_documents_use_the_files_of_the_paper():
+    """Answers to the reviewers, supplement and cover letter come from the paper's folder."""
+    import tempfile
+    from render_coverletter import render_coverletter
+    from render_response import build_response
+    from render_supplementary import render_supplementary
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp)
+        for name, text in {
+            "Reviewers_Comments.txt": "Reviewer #1\nR1.1: Too short.\nR1.2: Too long.\nR1.3: Too dark.\n"
+                                      "R1.4: Too old.\n",
+            "responses.yaml": "R1.1:\n  response: We added text.\n  status: Revised\n  section: 5.3\n"
+                              "R1.2:\nR1.3:\n  response:\nR1.4: Now new.\n",
+            "supplementary.yaml": "methods: We used **care**.\ntables:\n",
+            "cover_letter.md": '---\nto: The Editor\nwish: an answer\n---\n\n"{title}" needs {wish}.\n',
+        }.items():
+            (paper / name).write_text(text, encoding="utf-8")
+        text = _read(build_response(paper))
+        assert "Author Response: We added text." in text and "Author Response: Now new." in text
+        assert text.count("Author Response: [Author response to be added]") == 2
+        assert [line for line in text if line in ("Revised", "Open", "Addressed", "5.3")] == [
+            "Revised", "5.3", "Open", "Open", "Addressed"]
+        assert "We used care." in _read(render_supplementary(str(paper)))
+        text = _read(render_coverletter(str(paper)))
+        assert "The Editor" in text and '"Mini" needs an answer.' in text
+
+
+def test_companion_documents_hold_nothing_of_the_sample():
+    """A paper without these files gets placeholders, not the answers and tables of the sample."""
+    import tempfile
+    from render_coverletter import render_coverletter
+    from render_response import build_response
+    from render_supplementary import render_supplementary
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp)
+        (paper / "Reviewers_Comments.txt").write_text("R1.1: Too short.\n", encoding="utf-8")
+        text = "\n".join(_read(build_response(paper)) + _read(render_supplementary(str(paper)))
+                         + _read(render_coverletter(str(paper))))
+    for word in ("[Author response to be added]", "supplementary.yaml", "[journal]"):
+        assert word in text, word
+    for word in ("synthetic", "make_figures", "Example Studies", "Claude"):
+        assert word not in text, word
+
+
+def test_figures_and_tables_match_the_manuscript():
+    """The companion document has the numbers and the formatted captions of the manuscript."""
+    import tempfile
+    from render_figures_tables import render_figures_tables
+    qmd = ('---\ntitle: Mini\nnomenclature:\n  - ["E", "J", "Energy"]\n---\n\n'
+           "![**Setup** for @tbl-a.](a.png)\n\n| A |\n|---|\n| `x` |\n\n: Values. {#tbl-a}\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        text = _read(render_figures_tables(str(_mini_paper(tmp, qmd))))
+    for line in ("Figures and Tables — Mini", "Fig. 1. Setup for Table 1.", "Table 1. Values.", "x"):
+        assert line in text, line
+
+
 def test_credit_bolds_the_manuscript_authors():
     """CRediT names in bold are the manuscript's authors, not fixed names."""
     from docx_engine import DocxBuilder
@@ -522,6 +578,9 @@ def run_all():
         test_empty_acknowledgements_uses_neutral_default,
         test_revision_author_is_first_author,
         test_companion_documents_use_manuscript_authors,
+        test_companion_documents_use_the_files_of_the_paper,
+        test_companion_documents_hold_nothing_of_the_sample,
+        test_figures_and_tables_match_the_manuscript,
         test_credit_bolds_the_manuscript_authors,
         test_builder_leaves_no_temp_folder,
         test_all_discovers_paper_folders,
