@@ -122,8 +122,12 @@ _SPECIAL_SECTIONS = {
     "ai_disclosure": r"(declaration|statement|disclosure) .*(generative ai|ai-assisted)"
                      r"|(generative ai|ai-assisted) .*(declaration|statement|disclosure)"
                      r"|^use of (generative ai|ai-assisted)( and ai-assisted)?( technolog\w+| tools)?$",
-    "credit": r"^credit$|\bcredit author|\bauthor(ship)? contribution",
-    "coi": r"\b(competing|conflicts?|conflicting) .*interest",
+    "credit": r"^credit( contributions?)?( statements?| roles?| taxonomy)?$|\bcredit author"
+              r"|\bauthor(ship|s?\W?s?) contribution|\bcontributions? (of|by) (the |all )?authors"
+              r"|^contributorship",
+    "coi": r"\b(competing|conflicts?|conflicting)[ -].*interest"
+           r"|\b(declarations?|statements?) of (\w+ )?interest"
+           r"|^(author |financial )?disclosures?( statements?)?$",
     "references": r"^references$",
 }
 

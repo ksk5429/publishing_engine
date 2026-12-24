@@ -461,6 +461,22 @@ def test_own_statements_replace_the_defaults():
     assert not set(SHARED_BLOCKS.values()) & set(text)
 
 
+def test_usual_headings_of_the_statements_are_known():
+    """A paper that declares an interest must not end with the sentence that there is none."""
+    from render_paper import SHARED_BLOCKS
+    for kind, headings in {
+        "credit": ("CRediT", "CRediT contribution statement", "Author contributions", "Authors' contributions",
+                   "Author\u2019s contribution", "Contributions of the authors", "Contributorship statement"),
+        "coi": ("Competing interests", "Conflict-of-interest statement", "Declaration of interest",
+                "Declaration of financial interests", "Disclosure statement", "Disclosures"),
+    }.items():
+        for heading in headings:
+            text = _render(f"# {heading}\n\nOwn text.")
+            assert heading in text and SHARED_BLOCKS[kind] not in text, heading
+    for heading in ("Region of interest", "Contribution to knowledge", "Disclosure of defects"):
+        assert f"1. {heading}" in _render(f"# {heading}\n\nText."), heading
+
+
 def test_only_special_sections_are_special():
     """Highlights in the text go to the title page. Similar words do not make a section special."""
     headings = ("The use of generative AI in design", "Competing failure modes", "Credit risk")
@@ -737,6 +753,7 @@ def run_all():
         test_errors_name_the_place,
         test_render_sections_once,
         test_own_statements_replace_the_defaults,
+        test_usual_headings_of_the_statements_are_known,
         test_only_special_sections_are_special,
         test_bibliography_file_of_the_header,
         test_empty_acknowledgements_uses_neutral_default,
