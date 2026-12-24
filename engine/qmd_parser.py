@@ -28,6 +28,8 @@ _FIGURE = re.compile(r"!\[((?:(?!!\[).)*)\]\(((?:[^()]|\([^()]*\))+)\)(?:\{.*\})
 # them, so that "between $5 and $10" stays text. Only a single command or sign, as in "$\pm$5",
 # may stand before a digit. A dollar sign can also be written as \$.
 FORMULA = re.compile(r"(?<!\\)\$(?=\S)((?:\\[A-Za-z]+|[<>=~])(?=\$\d)|(?:\\.|[^$\\])+?(?<=\S)(?=\$(?!\d)))\$")
+# A formula or a code span: a "|" does not end a table cell in it, and a "*" is no Markdown
+LITERAL = re.compile(FORMULA.pattern + r"|(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)")
 
 
 @dataclass
@@ -267,8 +269,8 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
 
 
 def _cells(row: str) -> list[str]:
-    """Split a table row. A "|" in a formula or behind a backslash does not end the cell."""
-    row = FORMULA.sub(lambda m: m.group().replace("|", "\x00"), row.strip("|"))
+    """Split a table row. A "|" in a formula, in a code span or behind a backslash does not end the cell."""
+    row = LITERAL.sub(lambda m: m.group().replace("|", "\x00"), row.strip("|"))
     return [c.strip().replace("\x00", "|") for c in row.replace("\\|", "\x00").split("|")]
 
 

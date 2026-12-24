@@ -528,11 +528,11 @@ def test_literal_text_stays_as_typed():
     text = _render("Use `__init__.py`, `@cite`, `@fig-a` and `a*b*c for $5`.\n\n"
                    "A 5\\% slope, A \\& B, snake\\_case, mail\\@home, 5\\,kN and \\*no* star.\n\n"
                    "5 * 3 * 2, but ***both*** and **bold *nested***; * p < 0.05; ** p < 0.01.\n\n"
-                   "| A |\n|---|\n| 0.51*** |\n\n"
+                   "| A |\n|---|\n| 0.51*** |\n| `a|b` |\n\n"
                    f"![It costs \\$5 and {'a' * 60} $x_1 = 5$.](a.png)")
     for line in ("Use __init__.py, @cite, @fig-a and a*b*c for $5.",
                  "A 5% slope, A & B, snake_case, mail@home, 5\u00a0kN and *no* star.",
-                 "5 * 3 * 2, but both and bold nested; * p < 0.05; ** p < 0.01.", "0.51***",
+                 "5 * 3 * 2, but both and bold nested; * p < 0.05; ** p < 0.01.", "0.51***", "a|b",
                  f"[Fig. 1. It costs $5 and {'a' * 60}  \u2014 see companion figures document]"):
         assert line in text, (line, text)
 

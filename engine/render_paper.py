@@ -23,8 +23,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import RED, DocxBuilder
-from qmd_parser import (FORMULA, Block, as_list, authors_from_meta, highlights_from_meta, parse_qmd,
-                        title_from_meta)
+from qmd_parser import (FORMULA, LITERAL, Block, as_list, authors_from_meta, highlights_from_meta,
+                        parse_qmd, title_from_meta)
 from bib_formatter import BibFormatter
 
 PAPERS_DIR = Path(__file__).parent.parent
@@ -58,8 +58,7 @@ log = logging.getLogger("render_paper")
 
 # Text in which nothing is Markdown: a formula, a code span, a sign or a space behind a backslash.
 # "\," is the thin space of LaTeX, as in "5\,kN"
-_LITERAL = re.compile(FORMULA.pattern + r"|(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)"
-                      r"|\\(?P<sign>[^\w\s]|[_ ])")
+_LITERAL = re.compile(LITERAL.pattern + r"|\\(?P<sign>[^\w\s]|[_ ])")
 
 
 def _clean_markdown(text: str, bib: BibFormatter | None = None,
