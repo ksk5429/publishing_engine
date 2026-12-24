@@ -4,14 +4,23 @@ BibTeX parser + citation resolver for the DOCX engine.
 Reads a .bib file, provides:
   - format_citation(key) → "[Author, Year]" for inline text
   - format_reference(key) → full hanging-indent reference string
-  - resolve_all_citations(text) → text with @citekey replaced by [Author, Year]
+  - resolve_citations(text) → text with @citekey replaced by (Author, Year)
 """
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
 from pybtex.database import parse_file as parse_bib_file
+
+log = logging.getLogger("bib_formatter")
+
+# A citation key as in Pandoc: "Doe2020", "doe-2020", "DBLP:conf/x". Not a key: the
+# cross-references of Quarto (@fig-x), and an "@" inside a word, as in an e-mail address.
+_KEY = r"(?<!\w)@(?!(?:fig|tbl|eq|sec)-)(\w(?:[\w:./+-]*\w)?)"
+_GROUP = re.compile(r"\[([^\[\]]*" + _KEY + r"[^\[\]]*)\]")
+_GROUP_PART = re.compile(r"\s*(.*?)\s*(-?)" + _KEY + r"(.*)")
 
 
 class BibFormatter:
@@ -54,6 +63,7 @@ class BibFormatter:
             self._cited.append(key)
         entry = self.db.entries.get(key)
         if not entry:
+            log.warning("no entry for the citation @%s", key)
             return f"[{key}]"
         if self.style == "numbered":
             idx = self._cited.index(key) + 1
@@ -104,19 +114,22 @@ class BibFormatter:
             parts.append(_clean_latex(note))
         return " ".join(parts)
 
+    def _cite_part(self, part: str) -> str:
+        """Format one part of a group: "see @Doe2020, p. 3" → "(see Doe, 2020, p. 3)"."""
+        match = _GROUP_PART.fullmatch(part)
+        if not match:
+            return part.strip()
+        before, no_author, key, after = match.groups()
+        cite = self.format_citation(key)
+        if no_author and cite.startswith("("):
+            cite = f"({cite.rsplit(', ', 1)[1]}"
+        before = f"{before} " if before else ""
+        return f"{cite[0]}{before}{cite[1:-1]}{after.rstrip()}{cite[-1]}"
+
     def resolve_citations(self, text: str) -> str:
-        def _replace_bracket(m):
-            keys = [k.strip().lstrip("@") for k in m.group(1).split(";")]
-            cites = [self.format_citation(k) for k in keys]
-            return "; ".join(cites)
-
-        def _replace_single(m):
-            key = m.group(1)
-            return self.format_citation(key)
-
-        text = re.sub(r'\[(@[\w]+(?:;\s*@[\w]+)*)\]', _replace_bracket, text)
-        text = re.sub(r'@([\w]+)', _replace_single, text)
-        return text
+        text = _GROUP.sub(
+            lambda m: "; ".join(self._cite_part(p) for p in m.group(1).split(";")), text)
+        return re.sub(_KEY, lambda m: self.format_citation(m.group(1)), text)
 
     def get_cited_references(self) -> list[str]:
         refs = []

@@ -45,6 +45,32 @@ def test_bib_formatter_author_parsing():
     assert bf is not None
 
 
+def test_citations():
+    """Keys with hyphens, several keys, a page, "see" and an unknown key."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        bib_path.write_text("""@article{doe-2020, author = {Doe, Jane}, title = {A}, year = {2020}}
+@article{roe2021, author = {Roe, Richard and Doe, Jane}, title = {B}, year = {2021}}
+""", encoding="utf-8")
+        for style, cases in {
+            "authoryear": {
+                "[@doe-2020]": "(Doe, 2020)",
+                "[@doe-2020; @roe2021]": "(Doe, 2020); (Roe and Doe, 2021)",
+                "[see @doe-2020, p. 3].": "(see Doe, 2020, p. 3).",
+                "Doe [-@doe-2020]": "Doe (2020)",
+                "write to jane@example.org": "write to jane@example.org",
+                "[@unknown]": "[unknown]",
+            },
+            "numbered": {"[@roe2021] and [@doe-2020, p. 3]": "[1] and [2, p. 3]"},
+        }.items():
+            bib = BibFormatter(bib_path, style=style)
+            for text, expected in cases.items():
+                assert bib.resolve_citations(text) == expected, text
+        assert len(bib.get_cited_references()) == 2
+
+
 def test_docx_engine_import():
     """DocxBuilder should import without errors."""
     from docx_engine import DocxBuilder
@@ -293,6 +319,7 @@ def run_all():
         test_block_dataclass,
         test_bib_formatter_import,
         test_bib_formatter_author_parsing,
+        test_citations,
         test_docx_engine_import,
         test_math_renderer_import,
         test_formula_converters,
