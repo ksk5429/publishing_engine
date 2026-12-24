@@ -76,7 +76,8 @@ def inline_equation(latex: str, size, color=None) -> etree._Element | None:
         return None
     if omml is None:
         return None
-    for text in omml.iter(f"{{{OMML_NS}}}t"):
+
+    def run_props():
         props = OxmlElement("w:rPr")
         fonts = OxmlElement("w:rFonts")
         fonts.set(qn("w:ascii"), "Cambria Math")
@@ -89,7 +90,18 @@ def inline_equation(latex: str, size, color=None) -> etree._Element | None:
         el = OxmlElement("w:sz")
         el.set(qn("w:val"), str(int(size.pt * 2)))
         props.append(el)
-        text.addprevious(props)
+        return props
+
+    for text in omml.iter(f"{{{OMML_NS}}}t"):
+        text.addprevious(run_props())
+    # Word draws bars, roots, brackets and sum signs itself, in the color and size given here
+    for name in ("acc", "bar", "borderBox", "d", "f", "nary", "rad"):
+        for part in omml.iter(f"{{{OMML_NS}}}{name}"):
+            props = part.find(f"{{{OMML_NS}}}{name}Pr")
+            if props is None:
+                props = etree.Element(f"{{{OMML_NS}}}{name}Pr")
+                part.insert(0, props)
+            etree.SubElement(props, f"{{{OMML_NS}}}ctrlPr").append(run_props())
     return omml
 
 

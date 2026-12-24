@@ -282,6 +282,29 @@ def test_formulas_have_no_empty_parts():
     assert omml.xpath("string(m:nary/m:e/m:nary/m:e/m:r/m:t)", namespaces=m) == "x", etree.tostring(omml)
 
 
+def test_signs_drawn_by_word_look_like_the_text():
+    """A bar, a root or a bracket is no text: without its own color it stays black in a red formula."""
+    import math_renderer
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+    from docx_engine import RED
+    from equation_handler import inline_equation
+    seen = set()
+    for transform in (math_renderer._load_ms_xslt(), False):
+        math_renderer._MS_XSLT_TRANSFORM = transform
+        omml = inline_equation(r"\bar{x} = \sum\limits_{i=1}^{n} \frac{1}{n} \sqrt{x}"
+                               r"\begin{pmatrix} a \\ b \end{pmatrix}", Pt(10), RED)
+        for name in ("acc", "bar", "d", "f", "nary", "rad"):
+            for part in omml.iter(qn(f"m:{name}")):
+                seen.add(name)
+                last = part[0][-1]
+                look = {el.tag: el.get(qn("w:val")) for el in last.iter()}
+                assert part[0].tag == qn(f"m:{name}Pr") and last.tag == qn("m:ctrlPr"), name
+                assert (look[qn("w:color")], look[qn("w:sz")]) == (str(RED), "20"), (name, look)
+    math_renderer._MS_XSLT_TRANSFORM = None
+    assert seen >= {"acc", "d", "f", "nary", "rad"}, seen
+
+
 def test_display_equations_are_printed_once():
     """Also one that cannot be converted, here with two exponents: it stands there as typed."""
     text = _render(r"$$\begin{aligned} a &= b \\ c &= d \end{aligned}$$" "\n\n$$x^a^b$$")
@@ -693,6 +716,7 @@ def run_all():
         test_style_checker_gives_the_lines_of_the_file,
         test_formulas_inside_text,
         test_formulas_have_no_empty_parts,
+        test_signs_drawn_by_word_look_like_the_text,
         test_display_equations_are_printed_once,
         test_revised_text_is_marked,
         test_numbers_and_cross_references,
