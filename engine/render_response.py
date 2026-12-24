@@ -27,6 +27,8 @@ from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 from docx.shared import Pt, Inches, RGBColor
 
+from docx_engine import _shade
+
 PAPERS_DIR = Path(__file__).parent.parent
 BODY_FONT = "Times New Roman"
 NAVY = RGBColor(0x00, 0x33, 0x66)
@@ -36,15 +38,6 @@ RED = RGBColor(0xC6, 0x28, 0x28)
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("response")
-
-
-def _shade(cell, fill_hex: str):
-    tc_pr = cell._tc.get_or_add_tcPr()
-    shd = OxmlElement("w:shd")
-    shd.set(qn("w:val"), "clear")
-    shd.set(qn("w:color"), "auto")
-    shd.set(qn("w:fill"), fill_hex)
-    tc_pr.append(shd)
 
 
 def _remove_borders(tbl):

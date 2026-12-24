@@ -57,6 +57,11 @@ ALT_ROW_FILL = "F5F7FB"
 log = logging.getLogger("docx_engine")
 
 
+# The file format fixes the order of the properties of a table cell
+_CELL_PROPERTIES = ("w:tcBorders", "w:shd", "w:noWrap", "w:tcMar", "w:textDirection",
+                    "w:tcFitText", "w:vAlign", "w:hideMark")
+
+
 def _shade(cell, fill_hex: str):
     tc_pr = cell._tc.get_or_add_tcPr()
     existing = tc_pr.find(qn("w:shd"))
@@ -66,7 +71,7 @@ def _shade(cell, fill_hex: str):
     shd.set(qn("w:val"), "clear")
     shd.set(qn("w:color"), "auto")
     shd.set(qn("w:fill"), fill_hex)
-    tc_pr.append(shd)
+    tc_pr.insert_element_before(shd, *_CELL_PROPERTIES[2:])
 
 
 def _remove_borders(tbl):
@@ -84,19 +89,23 @@ def _remove_borders(tbl):
         el.set(qn("w:space"), "0")
         el.set(qn("w:color"), "auto")
         borders.append(el)
-    tbl_pr.append(borders)
+    tbl_pr.insert_element_before(borders, "w:shd", "w:tblLayout", "w:tblCellMar", "w:tblLook")
 
 
 def _add_rule(row, edge="bottom", color="003366", sz="6"):
     for cell in row.cells:
         tc_pr = cell._tc.get_or_add_tcPr()
-        borders = OxmlElement("w:tcBorders")
+        borders = tc_pr.find(qn("w:tcBorders"))
+        if borders is None:
+            borders = OxmlElement("w:tcBorders")
+            tc_pr.insert_element_before(borders, *_CELL_PROPERTIES[1:])
+        for old in borders.findall(qn(f"w:{edge}")):
+            borders.remove(old)
         el = OxmlElement(f"w:{edge}")
         el.set(qn("w:val"), "single")
         el.set(qn("w:sz"), sz)
         el.set(qn("w:color"), color)
         borders.append(el)
-        tc_pr.append(borders)
 
 
 def _page_number(paragraph):

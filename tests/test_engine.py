@@ -77,6 +77,21 @@ def test_docx_engine_import():
     assert DocxBuilder is not None
 
 
+def test_cell_properties_are_in_order():
+    """Word's file format fixes the order of the borders, shading and alignment of a cell."""
+    from docx.oxml.ns import qn
+    from docx_engine import DocxBuilder
+    b = DocxBuilder("Title", [], "Header")
+    b.table(["A", "B"], [["1", "2"], ["3", "4"]])
+    table = b.doc.tables[0]._tbl
+    names = [child.tag for child in table.tblPr]
+    assert names.index(qn("w:tblBorders")) < names.index(qn("w:tblLook"))
+    order = [qn(f"w:{name}") for name in ("tcW", "tcBorders", "shd", "vAlign")]
+    for cell in table.iter(qn("w:tcPr")):
+        names = [child.tag for child in cell]
+        assert names == [name for name in order if name in names]
+
+
 def test_math_renderer_import():
     """math_renderer should import without errors."""
     from math_renderer import latex_to_omml
@@ -321,6 +336,7 @@ def run_all():
         test_bib_formatter_author_parsing,
         test_citations,
         test_docx_engine_import,
+        test_cell_properties_are_in_order,
         test_math_renderer_import,
         test_formula_converters,
         test_clean_markdown,
