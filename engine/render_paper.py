@@ -114,7 +114,8 @@ def _resolve_crossrefs(text: str, maps: dict[str, dict[str, str]]) -> str:
     def _number(m):
         kind, label = m.groups()
         if label not in maps[kind]:
-            log.warning("no label for the cross-reference @%s-%s", kind, label)
+            log.warning("no label for the cross-reference @%s-%s%s", kind, label,
+                        ", or its heading has no number" if kind == "sec" else "")
         return forms[kind].format(maps[kind].get(label, "?"))
 
     # Brackets as in [@fig-a; @fig-b] are part of the reference, not of the text

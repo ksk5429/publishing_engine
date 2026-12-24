@@ -440,15 +440,29 @@ def test_literal_text_stays_as_typed():
 
 
 def test_errors_name_the_place():
-    """An equation without its closing "$$", and a table row with too many cells."""
+    """An equation or a code block without its end, and a table row with too many cells."""
     for body, place in (("$$a = b\n\nMore text.", "$$a = b"),
-                        ("| A |\n|---|\n| 1 | 2 |", "| 1 | 2 |")):
+                        ("```python\na = b\n\nMore text.", "```python"),
+                        ("| A |\n|---|\n| 1 | 2 |", "| 1 | 2 |"),
+                        # the two dollar signs make a formula and one column of two
+                        ("| A | Cost ($) | More ($) |\n|---|---|---|\n| 1 | 2 | 3 |", "Write \\$")):
         try:
             _render(body)
         except ValueError as e:
             assert place in str(e), str(e)
         else:
             raise AssertionError(f"no error for {place}")
+    text = _render("```python\na = b\n```\n\n| A | Cost (\\$) | More (\\$) |\n|---|---|---|\n| 1 | 2 | 3 |")
+    assert text.count("Cost ($)") == 1 and "a = b" not in text
+
+
+def test_message_on_a_heading_without_a_number():
+    """The label is there, so "no label" alone sends the author to the wrong place."""
+    from unittest import TestCase
+    with TestCase().assertLogs("render_paper", "WARNING") as logs:
+        _render("# Notation {#sec-app .unnumbered}\n\nText.\n\n# Main\n\nSee @sec-app and @fig-app.")
+    assert [line.split("@")[1] for line in logs.output if "@" in line] == [
+        "sec-app, or its heading has no number", "fig-app"]
 
 
 def test_render_sections_once():
@@ -766,6 +780,7 @@ def run_all():
         test_text_beside_other_blocks,
         test_literal_text_stays_as_typed,
         test_errors_name_the_place,
+        test_message_on_a_heading_without_a_number,
         test_render_sections_once,
         test_own_statements_replace_the_defaults,
         test_usual_headings_of_the_statements_are_known,

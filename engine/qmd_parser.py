@@ -123,10 +123,10 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
         # Skip code blocks (```...```)
         if stripped.startswith("```"):
             i += 1
-            while i < len(lines):
-                if lines[i].strip().startswith("```"):
-                    break
+            while i < len(lines) and not lines[i].strip().startswith("```"):
                 i += 1
+            if i == len(lines):
+                raise ValueError(f'{qmd_path}: no closing "```" for the code block "{stripped}"')
             i += 1
             continue
 
@@ -234,7 +234,9 @@ def _parse_table(lines: list[str], above: tuple[str, str]) -> Block:
         if not headers:
             headers = cells
         elif len(cells) > len(headers):
-            raise ValueError(f'more cells than columns in the table row "{line}"')
+            hint = r". Write \$ for a dollar sign that is no formula" if "$" in lines[0] + line else ""
+            raise ValueError(f'more cells than columns in the table row "{line}", '
+                             f'the columns are {headers}{hint}')
         else:
             data_rows.append(cells)
     return Block(type="table", headers=headers, rows=data_rows, caption=above[0], label=above[1])
