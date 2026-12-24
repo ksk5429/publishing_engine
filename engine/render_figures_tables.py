@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import DocxBuilder
-from qmd_parser import parse_qmd, authors_from_meta
+from qmd_parser import authors_from_meta, parse_qmd, title_from_meta
 from render_paper import inline_formatter, load_bib, take_sections
 
 PAPERS_DIR = Path(__file__).parent.parent
@@ -39,7 +39,7 @@ def render_figures_tables(paper_name: str) -> Path:
     own = take_sections(blocks)
     inline = inline_formatter(meta, own, blocks, load_bib(paper_dir, meta))
 
-    title = str(meta.get("title") or paper_dir.name)
+    title = title_from_meta(meta, paper_dir.name)
     b = DocxBuilder(
         title=f"Figures and Tables — {title[:60]}" + ("..." if len(title) > 60 else ""),
         authors=authors_from_meta(meta),

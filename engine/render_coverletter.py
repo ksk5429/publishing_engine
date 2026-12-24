@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.shared import Pt, Inches, RGBColor
-from qmd_parser import parse_qmd, authors_from_meta, split_frontmatter
+from qmd_parser import authors_from_meta, parse_qmd, split_frontmatter, title_from_meta
 
 PAPERS_DIR = Path(__file__).parent.parent
 BODY_FONT = "Times New Roman"
@@ -38,7 +38,7 @@ We look forward to hearing from you.
 def render_coverletter(paper_name: str) -> Path:
     paper_dir = PAPERS_DIR / paper_name
     meta, _ = parse_qmd(paper_dir / "manuscript.qmd")
-    title = str(meta.get("title") or paper_dir.name)
+    title = title_from_meta(meta, paper_dir.name)
 
     if (paper_dir / "cover_letter.md").exists():
         cl_meta, cl_body = split_frontmatter(paper_dir / "cover_letter.md")

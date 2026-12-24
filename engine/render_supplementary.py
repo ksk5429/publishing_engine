@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import DocxBuilder
-from qmd_parser import parse_qmd, authors_from_meta
+from qmd_parser import authors_from_meta, parse_qmd, title_from_meta
 from render_paper import inline_formatter, load_bib, take_sections
 
 PAPERS_DIR = Path(__file__).parent.parent
@@ -31,7 +31,7 @@ def render_supplementary(paper_name: str) -> Path:
     meta, blocks = parse_qmd(paper_dir / "manuscript.qmd")
     own = take_sections(blocks)
     inline = inline_formatter(meta, own, blocks, load_bib(paper_dir, meta))
-    title = str(meta.get("title") or paper_dir.name)
+    title = title_from_meta(meta, paper_dir.name)
 
     supp = meta.get("supplementary")
     if not supp and (paper_dir / "supplementary.yaml").exists():

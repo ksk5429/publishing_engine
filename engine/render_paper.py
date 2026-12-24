@@ -23,7 +23,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import RED, DocxBuilder
-from qmd_parser import FORMULA, parse_qmd, authors_from_meta, Block
+from qmd_parser import (FORMULA, Block, as_list, authors_from_meta, highlights_from_meta, parse_qmd,
+                        title_from_meta)
 from bib_formatter import BibFormatter
 
 PAPERS_DIR = Path(__file__).parent.parent
@@ -200,7 +201,7 @@ def inline_formatter(meta: dict, own: dict[str, list[str]], blocks: list[Block],
         # Meet all citations now, in the order of the manuscript: the companion documents then
         # show its numbers, and its reference list names the sources of an appendix behind it, too
         texts = [meta.get("abstract") or " ".join(own["abstract"]),
-                 *(meta.get("highlights") or own["highlights"])]
+                 *(highlights_from_meta(meta) or own["highlights"])]
         for block in blocks:
             if not (block.type == "paragraph" and _is_note(block.text)):
                 texts += [block.text, *block.headers, *(c for row in block.rows for c in row), block.caption]
@@ -252,7 +253,7 @@ def render_one(paper_name: str, include_figures: bool = True,
 
     bib = load_bib(paper_dir, meta)
 
-    title = str(meta.get("title") or paper_dir.name)
+    title = title_from_meta(meta, paper_dir.name)
     authors = authors_from_meta(meta) or [{"name": "[Author names]", "affiliation": "[Affiliation]"}]
 
     # FIX 1: abstract and highlights — try YAML first, then the section in the body
@@ -266,15 +267,23 @@ def render_one(paper_name: str, include_figures: bool = True,
                     "add it to the document if the journal asks for it")
     inline = inline_formatter(meta, own, blocks, bib)
     abstract = inline(meta.get("abstract") or " ".join(own["abstract"]))
-    highlights = [inline(h) for h in meta.get("highlights") or own["highlights"]]
+    highlights = [inline(h) for h in highlights_from_meta(meta) or own["highlights"]]
 
-    keywords = meta.get("keywords", [])
+    keywords = meta.get("keywords")
+    if isinstance(keywords, str):
+        keywords = re.split(r"\s*[;\n]\s*" if ";" in keywords else r"\s*[,\n]\s*", keywords.strip(" ,;\n"))
+    keywords = [str(keyword) for keyword in as_list(keywords) if keyword]
 
-    nomenclature_raw = meta.get("nomenclature", [])
     nomenclature = []
-    for item in nomenclature_raw:
-        if isinstance(item, (list, tuple)) and len(item) >= 3:
-            nomenclature.append((str(item[0]), str(item[1]), str(item[2])))
+    for item in as_list(meta.get("nomenclature")):
+        if isinstance(item, list) and len(item) >= 2:
+            entries = ["" if entry is None else str(entry) for entry in item]
+            if len(entries) == 2:  # without a unit
+                entries.insert(1, "")
+            # A comma in the meaning, as in [D, m, Diameter, outer], makes more entries of it
+            nomenclature.append((*entries[:2], ", ".join(entries[2:])))
+        else:
+            log.warning("nomenclature: write [symbol, unit, meaning] or [symbol, meaning], not %s", item)
 
     def plain(text: str) -> str:
         return re.sub(r"\s+", " ", re.sub(r"\\?\$", "", text)).lower()
@@ -287,7 +296,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         words = phrase.strip()
         return plain(phrase), plain(phrase.replace(words, _clean_markdown(words))) if words else ""
 
-    marks = {cid: [form for phrase in phrases for form in forms(phrase)]
+    marks = {cid: [form for phrase in as_list(phrases) for form in forms(phrase)]
              for cid, phrases in (revision_marks or {}).items()}
     marked: set[str] = set()  # the IDs in revision_marks whose phrases are in the text
 

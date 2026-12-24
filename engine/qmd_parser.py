@@ -48,7 +48,20 @@ def as_list(value) -> list:
     """An entry of a YAML header as a list. A single value may stand there without a list."""
     if value is None or value == "":
         return []
-    return value if isinstance(value, list) else [value]
+    return list(value) if isinstance(value, (list, tuple, set)) else [value]
+
+
+def title_from_meta(meta: dict, default: str) -> str:
+    """The title of the paper, with its subtitle behind a colon."""
+    return ": ".join(str(meta[key]) for key in ("title", "subtitle") if meta.get(key)) or default
+
+
+def highlights_from_meta(meta: dict) -> list[str]:
+    """The points of the YAML `highlights:` entry. In a text, each line is a point."""
+    given = meta.get("highlights")
+    if isinstance(given, str):
+        given = [re.sub(r"^\s*(?:[-*+\u2022]|\d+[.)])\s+", "", line).strip() for line in given.splitlines()]
+    return [str(point) for point in as_list(given) if point]
 
 
 # The parts of a name and of an affiliation in Quarto, in the order in which they are printed

@@ -235,6 +235,28 @@ def test_yaml_header():
         raise AssertionError("no error for a broken header")
 
 
+def test_header_entries_in_all_forms():
+    """A text instead of a list, a nomenclature row without a unit, a phrase without a list, a subtitle."""
+    import tempfile
+    from unittest import TestCase
+    from render_coverletter import render_coverletter
+    header = ("title: Mini\nsubtitle: A small test\nkeywords: piles, dense sand\nhighlights: One point\n"
+              "nomenclature:\n  - [D, Foundation diameter]\n  - [L, ~, Length, outer]\n  - only one")
+    with TestCase().assertLogs("render_paper", "WARNING") as logs:
+        text = _render("Text.", header=header, revision_marks={"R1": "not there"})
+    for line in ("Mini: A small test", "Keywords: piles; dense sand", "\u2022  One point", "Text."):
+        assert text.count(line) == 1, (line, text)
+    start = text.index("Symbol") + 3
+    assert text[start:start + 6] == ["D", "", "Foundation diameter", "L", "", "Length, outer"], text
+    assert ["only one" in line for line in logs.output if "nomenclature" in line] == [True]
+    assert any("no phrase of R1" in line for line in logs.output), "the letters of the phrase were looked for"
+    with tempfile.TemporaryDirectory() as tmp:
+        text = _read(render_coverletter(str(_mini_paper(tmp, f"---\n{header}\n---\n\nText.\n"))))
+    assert "Re: Mini: A small test" in text
+    text = _render("Text.", header='title: Mini\nsubtitle: ""\nkeywords: ""\nhighlights: " "\nnomenclature: ""')
+    assert "Mini" in text and not any(line.startswith(("Keywords", "Highlights", "Nomencl")) for line in text)
+
+
 def test_style_checker_gives_the_lines_of_the_file():
     """The YAML header counts, so that the number leads to the right line in an editor."""
     import tempfile
@@ -344,7 +366,7 @@ def test_phrases_can_be_copied_from_the_source():
     """With their dollar signs, stars, backslashes and backticks, and with the spaces around them."""
     from unittest import TestCase
     marks = {"R1": ["$\\pi_6$ stays"], "R2": ["a **bold** step of 5\\%"], "R3": ["see `__init__.py`"],
-             "R4": ["$5"], "R5": ["", " "], "R6": [" ste "], "R7": [" step\nof "]}
+             "R4": ("$5",), "R5": ["", " "], "R6": [" ste "], "R7": [" step\nof "]}
     with TestCase().assertLogs("render_paper", "WARNING") as logs:
         _render("Here $\\pi_6$ stays.\n\nIt is a **bold** step of 5\\%.\n\nNow see `__init__.py`.\n\nIt costs \\$5.",
                 revision_marks=marks)
@@ -813,6 +835,7 @@ def run_all():
         test_sample_exists,
         test_sample_parse,
         test_yaml_header,
+        test_header_entries_in_all_forms,
         test_style_checker_gives_the_lines_of_the_file,
         test_formulas_inside_text,
         test_formulas_have_no_empty_parts,
