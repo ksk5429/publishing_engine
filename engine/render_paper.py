@@ -5,7 +5,7 @@ Fixes from v1:
   1. Abstract: reads YAML string directly (no markdown parsing artifacts)
   2. References: parses .bib with pybtex, renders formatted bibliography
   3. Equations: native OMML via latex2mathml (fallback: italic text)
-  4. Citations: @citekey ��� (Author, Year) using bib data
+  4. Citations: @citekey → (Author, Year) using bib data
   5. Figures/tables: referenced by number only in main text
      (companion figures_and_tables.docx generated separately)
 
@@ -109,6 +109,59 @@ def _resolve_crossrefs(text: str, fig_map: dict, tbl_map: dict, eq_map: dict) ->
     return text
 
 
+# Sections that have no number: those of the title page and those at the end of a paper. The
+# patterns are whole phrases: "Competing failure modes" is an ordinary section.
+_SPECIAL_SECTIONS = {
+    "abstract": r"^abstract$",
+    "highlights": r"^highlights$",
+    "acknowledgements": r"\backnowledge?ment",
+    "ai_disclosure": r"(declaration|statement|disclosure) .*(generative ai|ai-assisted)"
+                     r"|(generative ai|ai-assisted) .*(declaration|statement|disclosure)"
+                     r"|^use of (generative ai|ai-assisted)( and ai-assisted)?( technolog\w+| tools)?$",
+    "credit": r"^credit$|\bcredit author|\bauthor(ship)? contribution",
+    "coi": r"\b(competing|conflicts?|conflicting) .*interest",
+    "references": r"^references$",
+}
+
+
+def _special_section(heading: str) -> str:
+    """Return the kind of a section without a number, such as "credit", else ""."""
+    return next((kind for kind, pattern in _SPECIAL_SECTIONS.items()
+                 if re.search(pattern, heading.strip(), re.IGNORECASE)), "")
+
+
+def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
+    """Take the sections out that the body does not show, and return their paragraphs."""
+    taken: dict[str, list[str]] = {"abstract": [], "highlights": [], "ai_disclosure": []}
+    kept, kind = [], ""
+    for block in blocks:
+        if block.type == "heading":
+            kind = _special_section(block.text)
+        if kind not in taken:
+            kept.append(block)
+        elif block.text and block.type != "heading":
+            taken[kind].append(block.text)
+    blocks[:] = kept
+    return taken
+
+
+def load_bib(paper_dir: Path, meta: dict) -> BibFormatter | None:
+    """Load the .bib file that the YAML header names, else references.bib."""
+    names = meta.get("bibliography") or "references.bib"
+    names = names if isinstance(names, list) else [names]
+    if len(names) > 1:
+        log.warning("only the first bibliography file is read: %s", names[0])
+    bib_path = paper_dir / names[0]
+    if not bib_path.exists():
+        log.warning("no bibliography file %s", bib_path)
+        bib_path = paper_dir / "references.bib"
+        if not bib_path.exists():
+            return None
+    bib = BibFormatter(bib_path, style=meta.get("citation_style", "authoryear"))
+    log.info("  loaded %d bib entries from %s", len(bib.db.entries), bib_path.name)
+    return bib
+
+
 def _shorten(caption: str, length: int = 80) -> str:
     """Cut a caption, but not inside a formula."""
     short = caption[:length]
@@ -131,41 +184,24 @@ def render_one(paper_name: str, include_figures: bool = True,
     meta, blocks = parse_qmd(qmd_path)
     log.info("parsed %s: %d blocks", paper_name, len(blocks))
 
-    # Load bibliography with citation style from YAML
-    bib_path = paper_dir / "references.bib"
-    citation_style = meta.get("citation_style", "authoryear")
-    bib = BibFormatter(bib_path, style=citation_style) if bib_path.exists() else None
-    if bib:
-        log.info("  loaded %d bib entries from %s", len(bib.db.entries), bib_path.name)
+    bib = load_bib(paper_dir, meta)
 
-    title = meta.get("title", paper_name)
+    title = str(meta.get("title") or paper_dir.name)
     authors = authors_from_meta(meta) or [{"name": "[Author names]", "affiliation": "[Affiliation]"}]
 
-    # FIX 1: abstract — try YAML first, then extract from body blocks
-    abstract = meta.get("abstract", "")
-    if isinstance(abstract, str):
-        # YAML multi-line strings have literal \n — join into one paragraph
-        abstract = " ".join(abstract.strip().split())
-    if not abstract:
-        # Extract from # Abstract section in body
-        in_abstract = False
-        abstract_parts = []
-        for block in blocks:
-            if block.type == "heading" and block.text.lower().strip() == "abstract":
-                in_abstract = True
-                continue
-            if in_abstract:
-                if block.type == "heading":
-                    break
-                if block.type == "paragraph":
-                    abstract_parts.append(block.text)
-        if abstract_parts:
-            abstract = " ".join(abstract_parts)
-            abstract = _clean_markdown(abstract, bib)
-            log.info("  extracted abstract from body (%d chars)", len(abstract))
+    # FIX 1: abstract and highlights — try YAML first, then the section in the body
+    own = take_sections(blocks)
+    for kind in ("abstract", "highlights"):
+        if own[kind] and meta.get(kind):
+            log.warning("%s: the YAML header is used, not the section in the text", kind)
+    if own["ai_disclosure"]:
+        # The author's choice: no AI disclosure section in the output
+        log.warning("the section that declares the use of generative AI is left out; "
+                    "add it to the document if the journal asks for it")
+    abstract = _clean_markdown(str(meta.get("abstract") or " ".join(own["abstract"])), bib)
+    highlights = [_clean_markdown(str(h), bib) for h in meta.get("highlights") or own["highlights"]]
 
     keywords = meta.get("keywords", [])
-    highlights = meta.get("highlights", [])
 
     nomenclature_raw = meta.get("nomenclature", [])
     nomenclature = []
@@ -209,47 +245,26 @@ def render_one(paper_name: str, include_figures: bool = True,
             if block.label:
                 eq_map[block.label] = _eq_n
 
-    skip_headings = {"abstract", "highlights"}  # rendered on the title page
-    skip_section = False  # True while inside a section whose body is not rendered here
-    eq_num = 0
+    special: set[str] = set()  # the special sections that the manuscript has
+
+    def references() -> None:
+        # FIX 2: render bibliography from .bib
+        if bib:
+            b.references_list(bib.get_cited_references() or bib.get_all_references())
+        else:
+            b.heading("References", level=1, numbered=False)
 
     for idx, block in enumerate(blocks):
         if block.type == "heading":
-            skip_section = False
-            h_lower = block.text.lower().strip()
-            if h_lower in skip_headings:
-                skip_section = True
-                continue
-            if "acknowledge" in h_lower:
-                nxt = blocks[idx + 1] if idx + 1 < len(blocks) else None
-                if nxt is not None and nxt.type == "paragraph":
-                    b.heading("Acknowledgements", level=1, numbered=False)  # manuscript's own text follows
-                else:
-                    b.acknowledgements(SHARED_BLOCKS["acknowledgements"])
-                continue
-            if "generative ai" in h_lower or "ai-assisted" in h_lower:
-                skip_section = True
-                continue  # The author's choice: no AI disclosure section in the output
-            if "credit" in h_lower:
-                b.credit(SHARED_BLOCKS["credit"])
-                continue
-            if "competing" in h_lower or "conflict" in h_lower:
-                b.coi(SHARED_BLOCKS["coi"])
-                continue
-            if h_lower == "references":
-                # FIX 2: render bibliography from .bib
-                if bib:
-                    refs = bib.get_cited_references()
-                    if not refs:
-                        refs = bib.get_all_references()
-                    b.references_list(refs)
-                else:
-                    b.heading("References", level=1, numbered=False)
-                continue
-            b.heading(block.text, level=block.level, numbered=block.numbered)
-
-        elif skip_section:
-            continue
+            kind = _special_section(block.text)
+            special.add(kind)
+            empty = idx + 1 == len(blocks) or blocks[idx + 1].type == "heading"
+            if kind == "references":
+                references()
+            elif kind and empty:
+                getattr(b, kind)(SHARED_BLOCKS[kind])
+            else:  # the manuscript's own text follows
+                b.heading(block.text, level=block.level, numbered=block.numbered and not kind)
 
         elif block.type == "paragraph":
             text = block.text
@@ -298,8 +313,12 @@ def render_one(paper_name: str, include_figures: bool = True,
             b.equation(block.latex)
 
     # Add end-matter if not already added by heading detection
-    b.credit(SHARED_BLOCKS["credit"])
-    b.coi(SHARED_BLOCKS["coi"])
+    for kind in ("credit", "coi"):
+        if kind not in special:
+            getattr(b, kind)(SHARED_BLOCKS[kind])
+            log.warning("no section for it in the manuscript, check the text: %s", SHARED_BLOCKS[kind])
+    if "references" not in special and bib and bib.get_cited_references():
+        references()
 
     # Journal word/page limits (configurable per paper via YAML `limits:`)
     limits = meta.get("limits", None)
