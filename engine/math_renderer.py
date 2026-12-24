@@ -1,3 +1,27 @@
+# This file comes from markdocx 10.0.2 (https://pypi.org/project/markdocx/), markdocx/math_renderer.py.
+# Changed here: the shortcuts \R, \N, \Z, \Q and \C in _clean_latex.
+#
+# MIT License
+#
+# Copyright (c) 2026 shynneri
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
 """
 Math formula renderer.
 Chuyển đổi công thức LaTeX thành OMML (Office Math Markup Language)
@@ -25,14 +49,8 @@ def _clean_latex(latex_str):
     """
     s = latex_str.strip()
 
-    # Normalize common shortcuts
-    s = s.replace(r"\R", r"\mathbb{R}")
-    s = s.replace(r"\N", r"\mathbb{N}")
-    s = s.replace(r"\Z", r"\mathbb{Z}")
-    s = s.replace(r"\Q", r"\mathbb{Q}")
-    s = s.replace(r"\C", r"\mathbb{C}")
-
-    return s
+    # Normalize common shortcuts, but not the first letter of a command such as \Rightarrow
+    return re.sub(r"\\([RNZQC])(?![A-Za-z])", r"\\mathbb{\1}", s)
 
 
 def latex_to_mathml(latex_str):

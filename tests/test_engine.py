@@ -57,6 +57,17 @@ def test_math_renderer_import():
     assert latex_to_omml is not None
 
 
+def test_formula_converters():
+    """Both converters keep commands whose first letter is also a shortcut for a set."""
+    import math_renderer
+    for transform in (math_renderer._load_ms_xslt(), False):
+        math_renderer._MS_XSLT_TRANSFORM = transform
+        for latex, shown in ((r"a \Rightarrow b", "a⇒b"), (r"x \in \R", "x∈ℝ"),
+                             (r"\Delta f_1", "Δf1")):
+            assert "".join(math_renderer.latex_to_omml(latex).itertext()) == shown, latex
+    math_renderer._MS_XSLT_TRANSFORM = None
+
+
 def test_clean_markdown():
     """_clean_markdown should strip markdown formatting."""
     from render_paper import _clean_markdown
@@ -284,6 +295,7 @@ def run_all():
         test_bib_formatter_author_parsing,
         test_docx_engine_import,
         test_math_renderer_import,
+        test_formula_converters,
         test_clean_markdown,
         test_clean_markdown_code_spans,
         test_clean_markdown_crossrefs,
