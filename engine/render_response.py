@@ -102,6 +102,19 @@ def parse_comments(txt_path: Path) -> list[dict]:
     return items
 
 
+def load_responses(path: Path) -> dict:
+    """Read responses.yaml: one entry for each comment ID. Without the file there are no answers."""
+    if not path.exists():
+        return {}
+    try:
+        responses = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as e:
+        raise ValueError(f"{path} is not valid: {e}") from e
+    if not isinstance(responses, dict) or not all(isinstance(cid, str) for cid in responses):
+        raise ValueError(f'{path}: write the ID of the comment before each answer, such as "R1.1:"')
+    return responses
+
+
 def _answer(entry) -> dict[str, str]:
     """One entry of responses.yaml. "R1.1: Done." stands for "response: Done."."""
     entry = entry if isinstance(entry, dict) else {"response": entry}
@@ -118,8 +131,7 @@ def build_response(paper_dir: Path, responses: dict[str, dict] | None = None) ->
     log.info("parsed %d reviewer comments from %s", len(items), comments_path.name)
 
     if responses is None:
-        path = paper_dir / "responses.yaml"
-        responses = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
+        responses = load_responses(paper_dir / "responses.yaml")
     responses = {cid: _answer(entry) for cid, entry in responses.items()}
     ids = [item["id"] for item in items]
     if missing := [i for i in ids if "response" not in responses.get(i, {})]:
@@ -290,8 +302,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("paper", help="Paper directory")
     args = parser.parse_args()
-    paper_dir = PAPERS_DIR / args.paper
-    build_response(paper_dir)
+    try:
+        build_response(PAPERS_DIR / args.paper)
+    except (FileNotFoundError, ValueError) as e:
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

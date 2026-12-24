@@ -763,6 +763,32 @@ def test_companion_documents_hold_nothing_of_the_sample():
         assert word not in text, word
 
 
+def test_message_on_an_unreadable_responses_file():
+    """A list, numbers instead of the IDs, or broken YAML: the program ends with what to do."""
+    import tempfile
+    import render_response
+    argv = sys.argv
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp)
+        sys.argv = ["render_response.py", str(paper)]
+        try:
+            for name, content, message in (
+                    ("notes.txt", "", "No Reviewers_Comments.txt"),
+                    ("Reviewers_Comments.txt", "R1.1: Too short.\n", None),
+                    ("responses.yaml", "- id: R1.1\n  response: Done.\n", 'such as "R1.1:"'),
+                    ("responses.yaml", "1.1: Done.\n", 'such as "R1.1:"'),
+                    ("responses.yaml", "R1.1: Done: now\n", "line 1")):
+                (paper / name).write_text(content, encoding="utf-8")
+                try:
+                    render_response.main()
+                except SystemExit as e:
+                    assert message and message in e.code, (message, e.code)
+                else:
+                    assert message is None, f"no message for {content}"
+        finally:
+            sys.argv = argv
+
+
 def test_figures_and_tables_match_the_manuscript():
     """The companion document has the numbers and the formatted captions of the manuscript."""
     import tempfile
@@ -948,6 +974,7 @@ def run_all():
         test_only_the_corresponding_author_has_a_star,
         test_companion_documents_use_the_files_of_the_paper,
         test_companion_documents_hold_nothing_of_the_sample,
+        test_message_on_an_unreadable_responses_file,
         test_figures_and_tables_match_the_manuscript,
         test_all_documents_show_the_numbers_of_the_reference_list,
         test_credit_bolds_the_manuscript_authors,
