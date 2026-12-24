@@ -12,8 +12,7 @@ Each table gets a full page with:
   - Caption (italic)
 
 Usage:
-    python _shared/render_figures_tables.py paperB_buckingham_pi
-    python _shared/render_figures_tables.py --all
+    python engine/render_figures_tables.py sample
 """
 from __future__ import annotations
 
@@ -24,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import DocxBuilder
-from qmd_parser import parse_qmd
+from qmd_parser import parse_qmd, authors_from_meta
 
 PAPERS_DIR = Path(__file__).parent.parent
 
@@ -40,9 +39,7 @@ def render_figures_tables(paper_name: str) -> Path:
     title = meta.get("title", paper_name)
     b = DocxBuilder(
         title=f"Figures and Tables — {title[:60]}...",
-        authors=[{"name": "Kyeong-Sun Kim", "affiliation": "Seoul National University",
-                  "email": "kyeongsunkim@snu.ac.kr", "corresponding": True},
-                 {"name": "Sung-Ryul Kim", "affiliation": "Seoul National University"}],
+        authors=authors_from_meta(meta),
         running_header=f"Figures & Tables — {paper_name}",
         abstract="This companion document contains all figures and tables for the manuscript, "
                  "presented at full page width for review. Figure and table numbers correspond "
@@ -73,9 +70,6 @@ def render_figures_tables(paper_name: str) -> Path:
     return out_path
 
 
-PAPER_NAMES = ["paperB_buckingham_pi", "paperV2_shm_sage", "paperOp3_aes"]
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("paper", nargs="?")
@@ -83,7 +77,7 @@ def main():
     args = parser.parse_args()
 
     if args.all:
-        for name in PAPER_NAMES:
+        for name in sorted(p.parent.name for p in PAPERS_DIR.glob("*/manuscript.qmd")):
             try:
                 render_figures_tables(name)
             except Exception as e:

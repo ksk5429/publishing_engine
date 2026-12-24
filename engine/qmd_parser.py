@@ -30,6 +30,19 @@ class Block:
     numbered: bool = True
 
 
+def authors_from_meta(meta: dict) -> list[dict]:
+    """Author dicts for DocxBuilder from the YAML `author:` list."""
+    authors = []
+    for a in meta.get("author") or []:
+        if isinstance(a, dict):
+            email = a.get("email", "")
+            authors.append({"name": a.get("name", ""), "affiliation": a.get("affiliation", ""),
+                            "email": email, "corresponding": bool(email)})
+        elif isinstance(a, str):
+            authors.append({"name": a, "affiliation": ""})
+    return authors
+
+
 def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     text = qmd_path.read_text(encoding="utf-8")
 

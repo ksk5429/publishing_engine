@@ -5,7 +5,7 @@ Scans a manuscript.qmd for common AI-generated writing patterns
 and flags them for human revision.
 
 Usage:
-    python _shared/style_checker.py paperB_buckingham_pi
+    python engine/style_checker.py sample
 """
 from __future__ import annotations
 import argparse, logging, re
@@ -67,8 +67,7 @@ def main():
     parser.add_argument("--all", action="store_true")
     args = parser.parse_args()
 
-    papers = ["paperB_buckingham_pi", "paperA_dt_decision", "paperV1_jcshm",
-              "paperV2_shm_sage", "paperOp3_aes"]
+    papers = sorted(p.parent.name for p in PAPERS_DIR.glob("*/manuscript.qmd"))
     targets = papers if args.all else ([args.paper] if args.paper else papers)
 
     total = 0

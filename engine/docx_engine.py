@@ -31,7 +31,6 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
-from tempfile import mkdtemp
 
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
@@ -135,7 +134,6 @@ class DocxBuilder:
         self._fig_num = 0
         self._tbl_num = 0
         self._eq_num = 0
-        self._eq_tmp = Path(mkdtemp(prefix="eq_"))
         self._configure()
         self._title_page()
 
@@ -579,9 +577,11 @@ class DocxBuilder:
         p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
         # Bold author names, regular contribution text
         import re
-        parts = re.split(r'(Kyeong-Sun Kim|Sung-Ryul Kim)', text)
+        names = [a["name"] for a in self.authors if a.get("name")]
+        pattern = "(" + "|".join(re.escape(n) for n in names) + ")" if names else r"(?!x)x"
+        parts = re.split(pattern, text)
         for part in parts:
-            if part in ("Kyeong-Sun Kim", "Sung-Ryul Kim"):
+            if part in names:
                 r = p.add_run(part)
                 r.font.name = BODY_FONT
                 r.font.size = BODY_SIZE

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,15 +47,9 @@ def _try_markdocx(latex: str) -> etree._Element | None:
 
 def _try_pandoc(latex: str) -> etree._Element | None:
     """Use pandoc subprocess to convert LaTeX → OMML."""
-    pandoc_paths = [
-        Path(r"C:/Users/geolab/AppData/Local/Pandoc/pandoc.exe"),
-        Path(r"C:/Program Files/Pandoc/pandoc.exe"),
-    ]
-    pandoc = None
-    for p in pandoc_paths:
-        if p.exists():
-            pandoc = str(p)
-            break
+    pandoc = shutil.which("pandoc")
+    if pandoc is None and Path(r"C:/Program Files/Pandoc/pandoc.exe").exists():
+        pandoc = r"C:/Program Files/Pandoc/pandoc.exe"
     if pandoc is None:
         return None
 

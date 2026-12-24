@@ -104,6 +104,176 @@ def test_sample_parse():
     assert "title" in meta
 
 
+# ── Rendering behaviour (writes only into a temporary folder) ─────────
+
+_MINI_QMD = """---
+title: "Mini"
+author:
+  - name: Pat Tester
+    affiliation: Example Lab
+    email: pat@example.org
+  - name: Lee Second
+    affiliation: Example Lab
+---
+
+# Abstract
+
+Unique abstract sentence for the test.
+
+# Introduction
+
+Body text that marks a revision here.
+
+# Declaration of Generative AI and AI-Assisted Technologies {.unnumbered}
+
+Unique AI declaration sentence.
+
+# Acknowledgements {.unnumbered}
+
+Unique acknowledgement sentence.
+
+# References {.unnumbered}
+"""
+
+
+def _docx_text(path):
+    from docx import Document
+    doc = Document(str(path))
+    parts = [p.text for p in doc.paragraphs]
+    for tbl in doc.tables:
+        for row in tbl.rows:
+            parts.extend(c.text for c in row.cells)
+    return "\n".join(parts)
+
+
+def _mini_paper(tmp, qmd=_MINI_QMD):
+    paper = Path(tmp) / "mini"
+    paper.mkdir()
+    (paper / "manuscript.qmd").write_text(qmd, encoding="utf-8")
+    return paper
+
+
+def test_render_sections_once():
+    """Abstract once (title page), manuscript acknowledgement once, AI section not orphaned."""
+    import tempfile
+    from render_paper import render_one, SHARED_BLOCKS
+    with tempfile.TemporaryDirectory() as tmp:
+        text = _docx_text(render_one(str(_mini_paper(tmp)), include_figures=True))
+    assert text.count("Unique abstract sentence") == 1, "abstract rendered twice"
+    assert text.count("Unique acknowledgement sentence") == 1
+    assert SHARED_BLOCKS["acknowledgements"] not in text, "default text added next to the manuscript's own"
+    assert "Unique AI declaration sentence" not in text, "paragraph of a dropped section leaked into another"
+
+
+def test_empty_acknowledgements_uses_neutral_default():
+    """An empty Acknowledgements section gets the default, which names no sponsor."""
+    import tempfile
+    from render_paper import render_one, SHARED_BLOCKS
+    qmd = _MINI_QMD.replace("Unique acknowledgement sentence.\n", "")
+    with tempfile.TemporaryDirectory() as tmp:
+        text = _docx_text(render_one(str(_mini_paper(tmp, qmd)), include_figures=True))
+    assert SHARED_BLOCKS["acknowledgements"] in text
+    assert SHARED_BLOCKS["acknowledgements"].startswith("[")  # a placeholder, not a real sponsor
+
+
+def test_revision_author_is_first_author():
+    """Track-change marks carry the manuscript's first author, not a fixed name."""
+    import tempfile
+    import zipfile
+    from render_paper import render_one
+    with tempfile.TemporaryDirectory() as tmp:
+        out = render_one(str(_mini_paper(tmp)), include_figures=True,
+                         revision_marks={"R1": ["marks a revision"]})
+        xml = zipfile.ZipFile(out).read("word/document.xml").decode("utf-8")
+    assert 'w:author="Pat Tester"' in xml
+
+
+def test_companion_documents_use_manuscript_authors():
+    """Figures/tables, supplementary and cover letter take the authors from the manuscript."""
+    import tempfile
+    from render_figures_tables import render_figures_tables
+    from render_supplementary import render_supplementary
+    from render_coverletter import render_coverletter
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = str(_mini_paper(tmp))
+        for render in (render_figures_tables, render_supplementary, render_coverletter):
+            text = _docx_text(render(paper))
+            assert "Pat Tester" in text, render.__name__
+
+
+def test_credit_bolds_the_manuscript_authors():
+    """CRediT names in bold are the manuscript's authors, not fixed names."""
+    from docx_engine import DocxBuilder
+    b = DocxBuilder(title="T", authors=[{"name": "Pat Tester"}], running_header="T")
+    b.credit("Pat Tester: software, writing.")
+    bold = [r.text for r in b.doc.paragraphs[-1].runs if r.bold]  # the CRediT paragraph
+    assert bold == ["Pat Tester"], bold
+
+
+def test_builder_leaves_no_temp_folder():
+    """Each DocxBuilder used to leave an empty eq_* folder in the temp directory."""
+    import tempfile
+    from docx_engine import DocxBuilder
+    tmp = Path(tempfile.gettempdir())
+    before = set(tmp.glob("eq_*"))
+    DocxBuilder(title="T", authors=[], running_header="T")
+    assert set(tmp.glob("eq_*")) == before
+
+
+def test_all_discovers_paper_folders():
+    """--all renders every folder with a manuscript.qmd (the sample at least)."""
+    from render_paper import _paper_names
+    assert "sample" in _paper_names()
+
+
+def test_pandoc_found_on_path():
+    """The pandoc fallback looks on PATH, not in one user's folder."""
+    import equation_handler
+    calls = []
+
+    class _Done:
+        returncode = 1
+
+    old_which, old_run = equation_handler.shutil.which, equation_handler.subprocess.run
+    equation_handler.shutil.which = lambda name: "fake-pandoc" if name == "pandoc" else None
+    equation_handler.subprocess.run = lambda cmd, **kw: calls.append(cmd) or _Done()
+    try:
+        assert equation_handler._try_pandoc("x^2") is None
+    finally:
+        equation_handler.shutil.which, equation_handler.subprocess.run = old_which, old_run
+    assert calls and calls[0][0] == "fake-pandoc"
+
+
+def test_manuscript_without_authors_gets_a_placeholder():
+    """No fixed person may end up on somebody else's title page."""
+    import tempfile
+    qmd = "---\ntitle: Demo\n---\n\n# Introduction\n\nText.\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        from render_paper import render_one
+        text = _docx_text(render_one(str(_mini_paper(tmp, qmd))))
+    assert "[Author names]" in text
+    assert "University" not in text and "@" not in text
+
+
+def test_no_fixed_person_in_the_engine():
+    """The engine holds no e-mail address, no university and no fixed list of manuscripts."""
+    import re
+    for path in (Path(__file__).parent.parent / "engine").glob("*.py"):
+        code = path.read_text(encoding="utf-8")
+        found = re.findall(r"[\w.-]+@[\w-]+\.[\w.]+|\w+ University|paper[A-Z]\w*_\w+", code)
+        assert not found, f"{path.name}: {found}"
+
+
+def test_sample_authors_are_invented():
+    """The sample names invented people with example.org addresses and no ORCID."""
+    from qmd_parser import parse_qmd
+    meta, _ = parse_qmd(Path(__file__).parent.parent / "sample" / "manuscript.qmd")
+    for author in meta["author"]:
+        assert "orcid" not in author
+        email = author.get("email", "")
+        assert not email or email.endswith("@example.org"), email
+
+
 # ── Runner ────────────────────────────────────────────────────────────
 
 def run_all():
@@ -119,6 +289,17 @@ def run_all():
         test_clean_markdown_crossrefs,
         test_sample_exists,
         test_sample_parse,
+        test_render_sections_once,
+        test_empty_acknowledgements_uses_neutral_default,
+        test_revision_author_is_first_author,
+        test_companion_documents_use_manuscript_authors,
+        test_credit_bolds_the_manuscript_authors,
+        test_builder_leaves_no_temp_folder,
+        test_all_discovers_paper_folders,
+        test_pandoc_found_on_path,
+        test_manuscript_without_authors_gets_a_placeholder,
+        test_no_fixed_person_in_the_engine,
+        test_sample_authors_are_invented,
     ]
 
     passed = 0

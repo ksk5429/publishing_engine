@@ -10,8 +10,8 @@ Fixes from v1:
      (companion figures_and_tables.docx generated separately)
 
 Usage:
-    python _shared/render_paper.py paperB_buckingham_pi
-    python _shared/render_paper.py --all
+    python engine/render_paper.py sample
+    python engine/render_paper.py --all   # every folder with a manuscript.qmd
 """
 from __future__ import annotations
 
@@ -23,17 +23,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import DocxBuilder
-from qmd_parser import parse_qmd, Block
+from qmd_parser import parse_qmd, authors_from_meta, Block
 from bib_formatter import BibFormatter
 
 PAPERS_DIR = Path(__file__).parent.parent
 
 SHARED_BLOCKS = {
     "credit": (
-        "Kyeong-Sun Kim: conceptualisation, methodology, software, formal analysis, "
-        "investigation, data curation, validation, writing \u2014 original draft, visualisation. "
-        "Sung-Ryul Kim: conceptualisation, resources, supervision, writing \u2014 review and "
-        "editing, funding acquisition."
+        "[CRediT statement: replace with each author's name and contributions, for example "
+        "conceptualisation, methodology, software, writing \u2014 original draft.]"
     ),
     "coi": (
         "The authors declare no competing financial or personal interests that could "
@@ -48,10 +46,8 @@ SHARED_BLOCKS = {
         "edited all content and take full responsibility for the publication."
     ),
     "acknowledgements": (
-        "This work was supported by the KEPCO Research Institute through the collaborative "
-        "research agreement with Seoul National University. The authors thank the MMB "
-        "consortium for site geotechnical investigation data and Unison Heavy Industries "
-        "Corporation for turbine operational data and engineering support."
+        "[Acknowledgements: name the funding sources, grant numbers and the people or "
+        "organisations that supported this work.]"
     ),
 }
 
@@ -206,25 +202,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         log.info("  loaded %d bib entries from %s", len(bib.db.entries), bib_path.name)
 
     title = meta.get("title", paper_name)
-    authors_raw = meta.get("author", [])
-    authors = []
-    for a in authors_raw:
-        if isinstance(a, dict):
-            email = a.get("email", "")
-            if "ksk5429" in email:
-                email = "kyeongsunkim@snu.ac.kr"
-            authors.append({
-                "name": a.get("name", ""),
-                "affiliation": a.get("affiliation", "Seoul National University"),
-                "email": email,
-                "corresponding": bool(email),
-            })
-    if not authors:
-        authors = [
-            {"name": "Kyeong-Sun Kim", "affiliation": "Seoul National University",
-             "email": "kyeongsunkim@snu.ac.kr", "corresponding": True},
-            {"name": "Sung-Ryul Kim", "affiliation": "Seoul National University"},
-        ]
+    authors = authors_from_meta(meta) or [{"name": "[Author names]", "affiliation": "[Affiliation]"}]
 
     # FIX 1: abstract — try YAML first, then extract from body blocks
     abstract = meta.get("abstract", "")
@@ -294,19 +272,27 @@ def render_one(paper_name: str, include_figures: bool = True,
             if block.label:
                 eq_map[block.label] = _eq_n
 
-    skip_headings = {"abstract", "highlights"}
+    skip_headings = {"abstract", "highlights"}  # rendered on the title page
+    skip_section = False  # True while inside a section whose body is not rendered here
     eq_num = 0
 
-    for block in blocks:
+    for idx, block in enumerate(blocks):
         if block.type == "heading":
+            skip_section = False
             h_lower = block.text.lower().strip()
             if h_lower in skip_headings:
+                skip_section = True
                 continue
             if "acknowledge" in h_lower:
-                b.acknowledgements(SHARED_BLOCKS["acknowledgements"])
+                nxt = blocks[idx + 1] if idx + 1 < len(blocks) else None
+                if nxt is not None and nxt.type == "paragraph":
+                    b.heading("Acknowledgements", level=1, numbered=False)  # manuscript's own text follows
+                else:
+                    b.acknowledgements(SHARED_BLOCKS["acknowledgements"])
                 continue
             if "generative ai" in h_lower or "ai-assisted" in h_lower:
-                continue  # Removed per KSK review — no AI disclosure section
+                skip_section = True
+                continue  # The author's choice: no AI disclosure section in the output
             if "credit" in h_lower:
                 b.credit(SHARED_BLOCKS["credit"])
                 continue
@@ -324,6 +310,9 @@ def render_one(paper_name: str, include_figures: bool = True,
                     b.heading("References", level=1, numbered=False)
                 continue
             b.heading(block.text, level=block.level, numbered=block.numbered)
+
+        elif skip_section:
+            continue
 
         elif block.type == "paragraph":
             text = block.text
@@ -359,7 +348,7 @@ def render_one(paper_name: str, include_figures: bool = True,
                     # Add Track Changes w:ins wrapper
                     ins = _El("w:ins")
                     ins.set(_qn("w:id"), str(hash(text) % 100000))
-                    ins.set(_qn("w:author"), "Kyeong-Sun Kim")
+                    ins.set(_qn("w:author"), authors[0]["name"] if authors else "Author")
                     ins.set(_qn("w:date"), _dt.now().strftime("%Y-%m-%dT%H:%M:%SZ"))
 
                     r_el = _El("w:r")
@@ -428,12 +417,9 @@ def render_one(paper_name: str, include_figures: bool = True,
     return out_path
 
 
-PAPER_NAMES = [
-    "paperB_buckingham_pi",
-    "paperA_dt_decision",
-    "paperV2_shm_sage",
-    "paperOp3_aes",
-]
+def _paper_names() -> list[str]:
+    """Every folder next to engine/ that holds a manuscript.qmd (used by --all)."""
+    return sorted(p.parent.name for p in PAPERS_DIR.glob("*/manuscript.qmd"))
 
 
 def _run_pre_render_check(paper_name: str, threshold: float = 0.0) -> bool | None:
@@ -501,7 +487,7 @@ def main():
     args = parser.parse_args()
 
     if args.all:
-        for name in PAPER_NAMES:
+        for name in _paper_names():
             try:
                 if args.validate:
                     check_result = _run_pre_render_check(name, args.threshold)
