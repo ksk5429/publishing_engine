@@ -71,6 +71,25 @@ def test_citations():
         assert len(bib.get_cited_references()) == 2
 
 
+def test_latex_in_bib_files():
+    """Braces and commands of LaTeX are not printed, and a "%" does not cut a title."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        bib_path.write_text(r"""@misc{dnv, author = {{DNV}}, title = {{DNV-RP-C212}: Offshore soil mechanics}, year = {2021}}
+@article{m, author = {M{\"u}ller, {\'E}mile and O{\textquoteright}Brien, Pat}, year = {2019},
+  title = {Effect of 5% fines \& \textit{E. coli} in {CO$_2$} at $x_{max}$}, journal = {G{\'e}otechnique},
+  volume = {1}, pages = {1--9}, doi = {10.1000/a\_b--c}}
+""", encoding="utf-8")
+        bib = BibFormatter(bib_path)
+        assert bib.resolve_citations("[@dnv] and [@m]") == "(DNV, 2021) and (Müller and O\u2019Brien, 2019)"
+        assert bib.get_cited_references() == [
+            "DNV (2021). DNV-RP-C212: Offshore soil mechanics.",
+            "Müller, É., O\u2019Brien, P. (2019). Effect of 5% fines & E. coli in CO$_2$ at $x_{max}$. "
+            "Géotechnique, 1, 1\u20139. https://doi.org/10.1000/a_b--c"]
+
+
 def test_docx_engine_import():
     """DocxBuilder should import without errors."""
     from docx_engine import DocxBuilder
@@ -825,6 +844,7 @@ def run_all():
         test_bib_formatter_import,
         test_bib_formatter_author_parsing,
         test_citations,
+        test_latex_in_bib_files,
         test_docx_engine_import,
         test_cell_properties_are_in_order,
         test_math_renderer_import,

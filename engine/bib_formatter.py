@@ -8,19 +8,46 @@ Reads a .bib file, provides:
 """
 from __future__ import annotations
 
+import codecs
 import logging
 import re
 from pathlib import Path
 
+import latexcodec  # noqa: F401  (comes with pybtex and brings the decoder "ulatex")
 from pybtex.database import parse_file as parse_bib_file
 
+from qmd_parser import FORMULA
+
 log = logging.getLogger("bib_formatter")
+
+# Quotation marks that the decoder does not know. Zotero writes them this way
+_QUOTES = {"textquoteright": "\u2019", "textquoteleft": "\u2018",
+           "textquotedblright": "\u201d", "textquotedblleft": "\u201c"}
 
 # A citation key as in Pandoc: "Doe2020", "doe-2020", "DBLP:conf/x". Not a key: the
 # cross-references of Quarto (@fig-x), and an "@" inside a word, as in an e-mail address.
 _KEY = r"(?<!\w)@(?!(?:fig|tbl|eq|sec)-)(\w(?:[\w:./+-]*\w)?)"
 _GROUP = re.compile(r"\[([^\[\]]*" + _KEY + r"[^\[\]]*)\]")
 _GROUP_PART = re.compile(r"\s*(.*?)\s*(-?)" + _KEY + r"(.*)")
+
+
+def _plain(latex: str) -> str:
+    """Return a text of a .bib file without its LaTeX: M{\\"u}ller is Müller, and {DNV} is DNV.
+
+    For DocxBuilder a formula stays as $...$, and any other dollar sign as \\$.
+    """
+    parts = FORMULA.split(latex)  # every second part is a formula
+    text = "".join(f"\x00{i}\x00" if i % 2 else part for i, part in enumerate(parts))
+    # A "%" without a backslash starts a comment in LaTeX: the decoder would leave out the rest
+    text = codecs.decode(re.sub(r"(?<!\\)%", r"\\%", text), "ulatex", "ignore")
+    text = re.sub(r"\\(textquote\w+) ?", lambda m: _QUOTES.get(m[1], m[0]), text)
+    # Commands around a text, as in \emph{x} and {\it x}, and spaces such as "\,"
+    text = re.sub(r"\\[A-Za-z]+\s*(?=\{[^}])|\\(?:it|em|bf|sc|rm|tt|sl|sf|relax)\b", "", text)
+    text = re.sub(r"\\[\\,;:]", " ", text)
+    text = re.sub(r"(?<!\\)[{}]|\\[/!]|\xad", "", text)
+    text = re.sub(r"\\([{}@])", r"\1", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\x00(\d+)\x00", lambda m: f"${parts[int(m[1])]}$", text)
 
 
 class BibFormatter:
@@ -38,8 +65,8 @@ class BibFormatter:
             return ""
         names = []
         for p in persons:
-            last = " ".join(p.last_names)
-            firsts = " ".join(n[0] + "." for n in p.first_names if n)
+            last = _plain(" ".join(p.last_names))
+            firsts = " ".join(n[0] + "." for n in _plain(" ".join(p.first_names)).split())
             names.append(f"{last}, {firsts}".strip(", "))
         if len(names) <= 3:
             return ", ".join(names)
@@ -48,12 +75,11 @@ class BibFormatter:
     def _short_author(self, persons) -> str:
         if not persons:
             return "?"
-        first = persons[0]
-        last = " ".join(first.last_names)
+        last = _plain(" ".join(persons[0].last_names))
         if len(persons) > 2:
             return f"{last} et al."
         elif len(persons) == 2:
-            second = " ".join(persons[1].last_names)
+            second = _plain(" ".join(persons[1].last_names))
             return f"{last} and {second}"
         return last
 
@@ -80,30 +106,18 @@ class BibFormatter:
         persons = entry.persons.get("author", [])
         fields = entry.fields
         year = fields.get("year", "?")
-        title = fields.get("title", "").strip("{}")
-        journal = fields.get("journal", fields.get("booktitle", "")).strip("{}")
-        volume = fields.get("volume", "")
-        pages = fields.get("pages", "").replace("--", "\u2013")
-        doi = fields.get("doi", "")
-        note = fields.get("note", "")
+        title = _plain(fields.get("title", ""))
+        journal = _plain(fields.get("journal", fields.get("booktitle", "")))
+        volume = _plain(fields.get("volume", ""))
+        pages = _plain(fields.get("pages", ""))
+        doi = fields.get("doi", "").replace("\\", "")
+        note = _plain(fields.get("note", ""))
 
-        # Clean LaTeX special chars
-        def _clean_latex(s: str) -> str:
-            s = s.replace(r"{\~n}", "\u00f1").replace(r"{\'e}", "\u00e9")
-            s = s.replace(r"{\'a}", "\u00e1").replace(r"{\'i}", "\u00ed")
-            s = s.replace(r"{\'o}", "\u00f3").replace(r"{\'u}", "\u00fa")
-            s = s.replace(r"{\~a}", "\u00e3").replace(r"{\o}", "\u00f8")
-            s = s.replace(r"{\~A}", "\u00c3").replace(r"{\O}", "\u00d8")
-            s = s.replace(r"\textendash", "\u2013").replace("--", "\u2013")
-            # Remove all remaining LaTeX braces: {API} -> API, {DNV GL} -> DNV GL
-            s = re.sub(r'\{([^}]*)\}', r'\1', s)
-            return s
-
-        parts = [_clean_latex(self._author_str(persons))]
+        parts = [self._author_str(persons)]
         parts.append(f"({year}).")
-        parts.append(f"{_clean_latex(title)}.")
+        parts.append(f"{title}.")
         if journal:
-            j_str = _clean_latex(journal)
+            j_str = journal
             if volume:
                 j_str += f", {volume}"
             if pages:
@@ -112,7 +126,7 @@ class BibFormatter:
         if doi:
             parts.append(f"https://doi.org/{doi}")
         elif note:
-            parts.append(_clean_latex(note))
+            parts.append(note)
         return " ".join(parts)
 
     def _cite_part(self, part: str) -> str:
