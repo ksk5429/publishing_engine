@@ -632,6 +632,23 @@ def test_bibliography_file_of_the_header():
             (paper / name).unlink()
 
 
+def test_several_bibliography_files():
+    """All files of the header are read, and a key that stands in two of them has one entry."""
+    import tempfile
+    from render_paper import render_one
+    qmd = "---\ntitle: Mini\nbibliography: [a.bib, missing.bib, b.bib]\n---\n\nSee @doe2020 and @roe2021.\n"
+    entry = "@misc{%s, author = {%s, Jane}, title = {%s}, year = {%s}}\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, qmd)
+        (paper / "a.bib").write_text(entry % ("doe2020", "Doe", "Things", 2020), encoding="utf-8")
+        (paper / "b.bib").write_text(entry % ("doe2020", "Doe", "Other", 2020)
+                                     + entry % ("roe2021", "Roe", "More", 2021), encoding="utf-8")
+        text = _read(render_one(str(paper)))
+    assert "See (Doe, 2020) and (Roe, 2021)." in text, text
+    assert [line for line in text if "Jane" in line or ", J. (" in line] == [
+        "Doe, J. (2020). Things.", "Roe, J. (2021). More."]
+
+
 def test_empty_acknowledgements_uses_neutral_default():
     """An empty Acknowledgements section gets the default, which names no sponsor."""
     import tempfile
@@ -923,6 +940,7 @@ def run_all():
         test_usual_headings_of_the_statements_are_known,
         test_only_special_sections_are_special,
         test_bibliography_file_of_the_header,
+        test_several_bibliography_files,
         test_empty_acknowledgements_uses_neutral_default,
         test_revision_author_is_first_author,
         test_companion_documents_use_manuscript_authors,

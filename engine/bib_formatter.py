@@ -81,6 +81,12 @@ class BibFormatter:
         self._cited: list[str] = []
         self._cited_set: set[str] = set()
 
+    def add_file(self, bib_path: Path) -> None:
+        """Add the entries of another file. A key that is there already keeps its entry."""
+        for key, entry in parse_bib_file(str(bib_path)).entries.items():
+            if key not in self.db.entries:
+                self.db.entries[key] = entry
+
     def _author_str(self, persons) -> str:
         return _join([_full_name(p) for p in persons], 3, ", ")
 

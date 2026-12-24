@@ -211,19 +211,19 @@ def inline_formatter(meta: dict, own: dict[str, list[str]], blocks: list[Block],
 
 
 def load_bib(paper_dir: Path, meta: dict) -> BibFormatter | None:
-    """Load the .bib file that the YAML header names, else references.bib."""
-    names = meta.get("bibliography") or "references.bib"
-    names = names if isinstance(names, list) else [names]
-    if len(names) > 1:
-        log.warning("only the first bibliography file is read: %s", names[0])
-    bib_path = paper_dir / names[0]
-    if not bib_path.exists():
-        log.warning("no bibliography file %s", bib_path)
-        bib_path = paper_dir / "references.bib"
-        if not bib_path.exists():
-            return None
-    bib = BibFormatter(bib_path, style=meta.get("citation_style", "authoryear"))
-    log.info("  loaded %d bib entries from %s", len(bib.db.entries), bib_path.name)
+    """Load the .bib file or files that the YAML header names, else references.bib."""
+    paths = [paper_dir / name for name in as_list(meta.get("bibliography")) or ["references.bib"]]
+    for path in paths:
+        if not path.exists():
+            log.warning("no bibliography file %s", path)
+    default = paper_dir / "references.bib"
+    paths = [path for path in paths if path.exists()] or [default]
+    if not paths[0].exists():
+        return None
+    bib = BibFormatter(paths[0], style=meta.get("citation_style", "authoryear"))
+    for path in paths[1:]:
+        bib.add_file(path)
+    log.info("  loaded %d bib entries from %s", len(bib.db.entries), ", ".join(p.name for p in paths))
     return bib
 
 
