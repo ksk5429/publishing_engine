@@ -82,11 +82,15 @@ def main():
     args = parser.parse_args()
 
     if args.all:
+        failed = 0
         for name in sorted(p.parent.name for p in PAPERS_DIR.glob("*/manuscript.qmd")):
             try:
                 render_figures_tables(name)
             except Exception as e:
                 log.error("FAILED %s: %s", name, e)
+                failed += 1
+        if failed:
+            sys.exit(1)
     elif args.paper:
         render_figures_tables(args.paper)
     else:

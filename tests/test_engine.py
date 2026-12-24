@@ -498,6 +498,32 @@ def test_all_discovers_paper_folders():
     assert "sample" in _paper_names()
 
 
+def test_exit_code_after_a_failure():
+    """--all goes on with the next paper, and the exit code says that one failed."""
+    import tempfile
+    import render_figures_tables
+    import render_paper
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, body in (("a_bad", "$$a = b"), ("b_good", "New text.")):
+            (Path(tmp) / name).mkdir()
+            (Path(tmp) / name / "manuscript.qmd").write_text(f"---\ntitle: Mini\n---\n\n{body}\n",
+                                                             encoding="utf-8")
+        good = Path(tmp) / "b_good"
+        (good / "revision_marks.py").write_text('REVISION_MARKS = {"R1": ["new text"]}\n', encoding="utf-8")
+        for module, documents in ((render_paper, 3), (render_figures_tables, 4)):
+            folder, argv = module.PAPERS_DIR, sys.argv
+            module.PAPERS_DIR, sys.argv = Path(tmp), [module.__name__, "--all"]
+            try:
+                module.main()
+                code = 0
+            except SystemExit as e:
+                code = e.code
+            finally:
+                module.PAPERS_DIR, sys.argv = folder, argv
+            assert code == 1, module.__name__
+            assert len(list((good / "_output").glob("*.docx"))) == documents
+
+
 def test_pandoc_found_on_path():
     """The pandoc fallback looks on PATH, not in one user's folder."""
     import equation_handler
@@ -584,6 +610,7 @@ def run_all():
         test_credit_bolds_the_manuscript_authors,
         test_builder_leaves_no_temp_folder,
         test_all_discovers_paper_folders,
+        test_exit_code_after_a_failure,
         test_pandoc_found_on_path,
         test_manuscript_without_authors_gets_a_placeholder,
         test_no_fixed_person_in_the_engine,

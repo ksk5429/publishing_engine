@@ -368,7 +368,7 @@ def _run_pre_render_check(paper_name: str, threshold: float = 0.0) -> bool | Non
     Returns:
         True  — checker ran and passed
         False — checker ran and FAILED threshold
-        None  — checker not available (silent pass)
+        None  — no result (checker not found, or it failed): the paper is rendered
     """
     import subprocess, json, os
 
@@ -383,13 +383,13 @@ def _run_pre_render_check(paper_name: str, threshold: float = 0.0) -> bool | Non
     ]
     checker_path = next((p for p in checker_candidates if (p / "cli.py").exists()), None)
     if not checker_path:
-        log.debug("[PRE-CHECK] ai_style_checker not found in sibling directories")
+        log.warning("[PRE-CHECK] not checked: no ai_style_checker folder beside %s", PAPERS_DIR)
         return None
 
     try:
         result = subprocess.run(
             [sys.executable, str(checker_path / "cli.py"), str(qmd_path), "--format", "json"],
-            capture_output=True, text=True, cwd=str(checker_path),
+            capture_output=True, encoding="utf-8", cwd=str(checker_path),
             env={**os.environ, "PYTHONUTF8": "1"}, timeout=30,
         )
         if result.returncode != 0:
@@ -416,6 +416,20 @@ def _run_pre_render_check(paper_name: str, threshold: float = 0.0) -> bool | Non
         return None
 
 
+def render_versions(paper_name: str) -> None:
+    """Render the full version, the text-only one and, with revision_marks.py, the revised one."""
+    render_one(paper_name, include_figures=True)
+    render_one(paper_name, include_figures=False)
+    marks_path = PAPERS_DIR / paper_name / "revision_marks.py"
+    if marks_path.exists():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("marks", str(marks_path))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        marks = getattr(mod, "REVISION_MARKS", {})
+        render_one(paper_name, include_figures=True, revision_marks=marks)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Render .qmd -> styled DOCX (v2)")
     parser.add_argument("paper", nargs="?", help="Paper directory name")
@@ -426,39 +440,23 @@ def main():
                         help="Block render if AI score exceeds this (requires --validate)")
     args = parser.parse_args()
 
-    if args.all:
-        for name in _paper_names():
-            try:
-                if args.validate:
-                    check_result = _run_pre_render_check(name, args.threshold)
-                    if check_result is False:
-                        log.error("BLOCKED %s: exceeded threshold. Skipping.", name)
-                        continue
-                render_one(name, include_figures=True)
-                render_one(name, include_figures=False)
-            except Exception as e:
-                log.error("FAILED %s: %s", name, e)
-                import traceback
-                traceback.print_exc()
-    elif args.paper:
-        if args.validate:
-            check_result = _run_pre_render_check(args.paper, args.threshold)
-            if check_result is False:
-                log.error("Pre-render validation BLOCKED: AI score exceeded threshold. Aborting.")
-                sys.exit(1)
-
-        render_one(args.paper, include_figures=True)
-        render_one(args.paper, include_figures=False)
-        marks_path = (PAPERS_DIR / args.paper / "revision_marks.py")
-        if marks_path.exists():
-            import importlib.util
-            spec = importlib.util.spec_from_file_location("marks", str(marks_path))
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            marks = getattr(mod, "REVISION_MARKS", {})
-            render_one(args.paper, include_figures=True, revision_marks=marks)
-    else:
+    if not (args.all or args.paper):
         parser.print_help()
+        return
+
+    failed = 0
+    for name in _paper_names() if args.all else [args.paper]:
+        try:
+            if args.validate and _run_pre_render_check(name, args.threshold) is False:
+                log.error("BLOCKED %s: AI score exceeded threshold. Skipping.", name)
+                failed += 1
+                continue
+            render_versions(name)
+        except Exception:
+            log.exception("FAILED %s", name)
+            failed += 1
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
