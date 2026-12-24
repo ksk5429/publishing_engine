@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -52,6 +53,14 @@ def _fill_gaps(omml: etree._Element | None) -> etree._Element | None:
     return omml
 
 
+def _name_unknown_commands(latex: str, omml: etree._Element) -> None:
+    """Warn about commands such as \\SI: math_renderer prints what it does not know as typed."""
+    shown = "".join(omml.itertext())
+    unknown = [command for command in re.findall(r"\\(?:[A-Za-z]+|.)", latex) if command in shown]
+    if unknown:
+        log.warning("not known, printed as typed: %s in the formula %s", " ".join(unknown), latex)
+
+
 def _try_markdocx(latex: str) -> etree._Element | None:
     """Use markdocx's MathML→OMML converter (pure Python)."""
     try:
@@ -76,6 +85,7 @@ def inline_equation(latex: str, size, color=None) -> etree._Element | None:
         return None
     if omml is None:
         return None
+    _name_unknown_commands(latex, omml)
 
     def run_props():
         props = OxmlElement("w:rPr")
@@ -153,6 +163,7 @@ def add_equation(doc: Document, latex: str, eq_num: int) -> bool:
         omml = _try_pandoc(clean)
 
     if omml is not None:
+        _name_unknown_commands(clean, omml)
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.LEFT
         p.paragraph_format.first_line_indent = Pt(0)

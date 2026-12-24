@@ -305,6 +305,16 @@ def test_signs_drawn_by_word_look_like_the_text():
     assert seen >= {"acc", "d", "f", "nary", "rad"}, seen
 
 
+def test_unknown_commands_in_formulas_are_named():
+    """They are printed as typed. A warning names them, for a formula in the text and for an equation."""
+    from unittest import TestCase
+    with TestCase().assertLogs("equation_handler", "WARNING") as logs:
+        text = _render("It is $\\SI{5}{kN}$ for $A \\backslash B$.\n\n$$a = \\text{5\\%} \\qty{5}{kN}$$")
+    assert "It is \\SI5kN for A\\B." in text, text
+    assert [line.split("typed: ")[1] for line in logs.output] == [
+        "\\SI in the formula \\SI{5}{kN}", "\\% \\qty in the formula a = \\text{5\\%} \\qty{5}{kN}"]
+
+
 def test_display_equations_are_printed_once():
     """Also one that cannot be converted, here with two exponents: it stands there as typed."""
     text = _render(r"$$\begin{aligned} a &= b \\ c &= d \end{aligned}$$" "\n\n$$x^a^b$$")
@@ -717,6 +727,7 @@ def run_all():
         test_formulas_inside_text,
         test_formulas_have_no_empty_parts,
         test_signs_drawn_by_word_look_like_the_text,
+        test_unknown_commands_in_formulas_are_named,
         test_display_equations_are_printed_once,
         test_revised_text_is_marked,
         test_numbers_and_cross_references,
