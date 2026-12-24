@@ -13,23 +13,24 @@ Features:
   - Section numbering (1, 1.1, 2, 2.1, ...)
   - Figures embedded with numbered captions
   - Booktabs tables (header shading, no vertical borders)
-  - Equations rendered as PNG via matplotlib mathtext
+  - Native Word equations: display equations, and $...$ inside any text
   - Running header + page numbers in footer
   - CRediT, COI, AI disclosure, Acknowledgements blocks
   - Hanging-indent reference list
 
 Usage by per-paper renderers:
-    from _shared.docx_engine import DocxBuilder
+    from docx_engine import DocxBuilder
     b = DocxBuilder(title="...", authors=[...], running_header="...")
     b.heading("Introduction", level=1)
     b.paragraph("Body text...")
-    b.figure("figures/fig1.png", "Fig. 1", "Caption text.")
+    b.figure("figures/fig1.png", "Caption text.")
     b.save("manuscript_styled.docx")
 """
 from __future__ import annotations
 
 import logging
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 from docx import Document
@@ -38,6 +39,9 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 from docx.shared import Pt, Inches, RGBColor
+
+from equation_handler import add_equation, inline_equation
+from qmd_parser import FORMULA
 
 BODY_FONT = "Times New Roman"
 BODY_SIZE = Pt(11)
@@ -51,10 +55,31 @@ NAVY = RGBColor(0x00, 0x33, 0x66)
 DARK_NAVY = RGBColor(0x1F, 0x38, 0x64)
 INK = RGBColor(0x20, 0x20, 0x20)
 GREY = RGBColor(0x55, 0x55, 0x55)
+RED = RGBColor(0xC6, 0x28, 0x28)
 HEADER_FILL = "D9E1F2"
 ALT_ROW_FILL = "F5F7FB"
 
 log = logging.getLogger("docx_engine")
+
+
+def _add_text(p, text: str, size, italic: bool | None = None, bold: bool | None = None,
+              color: RGBColor | None = None) -> None:
+    """Add text to a paragraph. A formula in $...$ becomes a native Word formula."""
+    for i, part in enumerate(FORMULA.split(text)):
+        if i % 2:
+            omml = inline_equation(part, size, color)
+            if omml is not None:
+                p._p.append(omml)
+                continue
+            log.warning("formula written as plain text: %s", part)
+        if part:
+            r = p.add_run(part.replace(r"\$", "$"))
+            r.font.name = BODY_FONT
+            r.font.size = size
+            r.font.italic = italic
+            r.font.bold = bold
+            if color is not None:
+                r.font.color.rgb = color
 
 
 # The file format fixes the order of the properties of a table cell
@@ -143,6 +168,7 @@ class DocxBuilder:
         self._fig_num = 0
         self._tbl_num = 0
         self._eq_num = 0
+        self._ins_num = 0
         self._configure()
         self._title_page()
 
@@ -181,11 +207,7 @@ class DocxBuilder:
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.first_line_indent = Pt(0)
         p.paragraph_format.space_before = Pt(48)
-        r = p.add_run(self.title)
-        r.font.name = BODY_FONT
-        r.font.size = Pt(16)
-        r.font.bold = True
-        r.font.color.rgb = NAVY
+        _add_text(p, self.title, Pt(16), bold=True, color=NAVY)
 
         self.doc.add_paragraph()  # spacer
 
@@ -274,10 +296,7 @@ class DocxBuilder:
             p.paragraph_format.left_indent = Inches(0.4)
             p.paragraph_format.right_indent = Inches(0.4)
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-            r = p.add_run(self.abstract_text.strip())
-            r.font.name = BODY_FONT
-            r.font.size = Pt(10)
-            r.font.italic = True
+            _add_text(p, self.abstract_text.strip(), Pt(10), italic=True)
 
         # ── Keywords ──
         if self.keywords:
@@ -309,9 +328,7 @@ class DocxBuilder:
                 p.paragraph_format.left_indent = Inches(0.5)
                 p.paragraph_format.first_line_indent = Inches(-0.2)
                 p.paragraph_format.space_after = Pt(2)
-                r = p.add_run(f"\u2022  {h}")
-                r.font.name = BODY_FONT
-                r.font.size = Pt(10)
+                _add_text(p, f"\u2022  {h}", Pt(10))
 
         self.doc.add_page_break()
 
@@ -374,28 +391,32 @@ class DocxBuilder:
         p.paragraph_format.space_before = Pt(14 if level == 1 else 10)
         p.paragraph_format.space_after = Pt(6)
         p.paragraph_format.first_line_indent = Pt(0)
-        r = p.add_run(display)
-        r.font.name = BODY_FONT
-        r.font.bold = True
         if level <= 2:
-            r.font.size = H1_SIZE if level == 1 else H2_SIZE
-            r.font.color.rgb = NAVY
+            _add_text(p, display, H1_SIZE if level == 1 else H2_SIZE, bold=True, color=NAVY)
         else:
-            r.font.size = H3_SIZE
-            r.font.italic = True
+            _add_text(p, display, H3_SIZE, bold=True, italic=True)
         return display
 
     def paragraph(self, text: str, indent: bool = True, italic: bool = False,
-                  center: bool = False, bold: bool = False) -> None:
+                  center: bool = False, bold: bool = False, color: RGBColor | None = None):
         p = self.doc.add_paragraph()
         if not indent:
             p.paragraph_format.first_line_indent = Pt(0)
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER if center else WD_ALIGN_PARAGRAPH.JUSTIFY
-        r = p.add_run(text)
-        r.font.name = BODY_FONT
-        r.font.size = BODY_SIZE
-        r.font.italic = italic
-        r.font.bold = bold
+        _add_text(p, text, BODY_SIZE, italic=italic, bold=bold, color=color)
+        return p
+
+    def mark_inserted(self, p, author: str) -> None:
+        """Mark the text of a paragraph as a tracked insertion by this author."""
+        date = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for r in p.runs:
+            self._ins_num += 1
+            ins = OxmlElement("w:ins")
+            ins.set(qn("w:id"), str(self._ins_num))
+            ins.set(qn("w:author"), author)
+            ins.set(qn("w:date"), date)
+            r._r.addprevious(ins)
+            ins.append(r._r)
 
     def figure(self, path: str | Path, caption_text: str,
                width: float = 6.5) -> str:
@@ -429,10 +450,7 @@ class DocxBuilder:
         p.paragraph_format.space_before = Pt(4)
         p.paragraph_format.space_after = Pt(12)
         p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-        r = p.add_run(f"{label}. {caption_text}")
-        r.font.name = BODY_FONT
-        r.font.size = CAP_SIZE
-        r.font.italic = True
+        _add_text(p, f"{label}. {caption_text}", CAP_SIZE, italic=True)
         return label
 
     def table(self, headers: list[str], rows: list[list[str]],
@@ -450,10 +468,7 @@ class DocxBuilder:
         r.font.size = CAP_SIZE
         r.font.bold = True
         if caption_text:
-            r2 = p.add_run(f" {caption_text}")
-            r2.font.name = BODY_FONT
-            r2.font.size = CAP_SIZE
-            r2.font.italic = True
+            _add_text(p, f" {caption_text}", CAP_SIZE, italic=True)
 
         tbl = self.doc.add_table(rows=1 + len(rows), cols=len(headers))
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -468,10 +483,7 @@ class DocxBuilder:
             p = cell.paragraphs[0]
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.paragraph_format.first_line_indent = Pt(0)
-            r = p.add_run(h)
-            r.font.name = BODY_FONT
-            r.font.size = Pt(9)
-            r.font.bold = True
+            _add_text(p, h, Pt(9), bold=True)
             _shade(cell, HEADER_FILL)
 
         for i, row_data in enumerate(rows):
@@ -482,9 +494,7 @@ class DocxBuilder:
                 p = cell.paragraphs[0]
                 p.paragraph_format.first_line_indent = Pt(0)
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                r = p.add_run(str(val))
-                r.font.name = BODY_FONT
-                r.font.size = Pt(9)
+                _add_text(p, str(val), Pt(9))
                 if i % 2 == 1:
                     _shade(cell, ALT_ROW_FILL)
 
@@ -494,28 +504,7 @@ class DocxBuilder:
 
     def equation(self, latex: str) -> str:
         self._eq_num += 1
-        clean = latex.strip()
-        if not clean:
-            return f"Eq. ({self._eq_num})"
-
-        try:
-            from equation_handler import add_equation
-            success = add_equation(self.doc, clean, self._eq_num)
-            if success:
-                return f"Eq. ({self._eq_num})"
-        except ImportError:
-            pass
-
-        # Fallback: italic text with equation number
-        p = self.doc.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.paragraph_format.first_line_indent = Pt(0)
-        p.paragraph_format.space_before = Pt(6)
-        p.paragraph_format.space_after = Pt(6)
-        r = p.add_run(f"  {clean}    ({self._eq_num})")
-        r.font.name = BODY_FONT
-        r.font.size = BODY_SIZE
-        r.font.italic = True
+        add_equation(self.doc, latex, self._eq_num)
         return f"Eq. ({self._eq_num})"
 
     def nomenclature(self, items: list[tuple[str, str, str]]) -> None:
@@ -530,7 +519,7 @@ class DocxBuilder:
         word_count = 0
         para_count = 0
         for p in self.doc.paragraphs:
-            text = p.text.strip()
+            text = "".join(t.text or "" for t in p._p.iter(qn("w:t"))).strip()
             if text:
                 para_count += 1
                 word_count += len(text.split())
@@ -619,9 +608,7 @@ class DocxBuilder:
             p.paragraph_format.left_indent = Inches(0.5)
             p.paragraph_format.first_line_indent = Inches(-0.5)
             p.paragraph_format.space_after = Pt(3)
-            r = p.add_run(ref)
-            r.font.name = BODY_FONT
-            r.font.size = Pt(10)
+            _add_text(p, ref, Pt(10))
 
     def page_break(self):
         self.doc.add_page_break()

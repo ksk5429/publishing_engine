@@ -15,6 +15,11 @@ import yaml
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Inline formula, with the rules of Pandoc: no space inside the dollar signs and no digit after
+# them, so that "between $5 and $10" stays text. Only a single command or sign, as in "$\pm$5",
+# may stand before a digit. A dollar sign can also be written as \$.
+FORMULA = re.compile(r"(?<!\\)\$(?=\S)((?:\\[A-Za-z]+|[<>=~])(?=\$\d)|(?:\\.|[^$\\])+?(?<=\S)(?=\$(?!\d)))\$")
+
 
 @dataclass
 class Block:

@@ -205,6 +205,42 @@ def _mini_paper(tmp, qmd=_MINI_QMD):
     return paper
 
 
+def _read(path):
+    """The text of every paragraph and table cell, with its formulas in their place."""
+    from docx import Document
+    from docx.oxml.ns import qn
+    return ["".join(" " if el.tag == qn("w:tab") else el.text or ""
+                    for el in p.iter(qn("w:t"), qn("m:t"), qn("w:tab")))
+            for p in Document(str(path)).element.body.iter(qn("w:p"))]
+
+
+def _render(body, header="title: Mini", **options):
+    """Render an invented manuscript and return its text."""
+    import tempfile
+    from render_paper import render_one
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, f"---\n{header}\n---\n\n{body}\n")
+        return _read(render_one(str(paper), **options))
+
+
+def test_formulas_inside_text():
+    """A formula in $...$ is shown completely, an amount of money stays text."""
+    text = _render("With $\\Delta f_1$ and $\\alpha_2 = 5$ it costs between $5 and $10.\n\n"
+                   "It is $\\pm$2 mm, $<$3 % or $5-$10.\n\n| $\\beta$ |\n|---|\n| $\\frac{a}{b}$ |")
+    assert "With Δf1 and α2=5 it costs between $5 and $10." in text, text
+    assert "It is ±2 mm, <3 % or $5-$10." in text, text
+    assert "β" in text and "ab" in text
+    text = _render("Now $\\Delta f_1$ is new.", revision_marks={"R1": ["is new"]})
+    assert "Now Δf1 is new." in text
+
+
+def test_display_equations_are_printed_once():
+    """Also one that cannot be converted, here with two exponents: it stands there as typed."""
+    text = _render(r"$$\begin{aligned} a &= b \\ c &= d \end{aligned}$$" "\n\n$$x^a^b$$")
+    assert [line for line in text if "(1)" in line or "(2)" in line] == ["(1)", "  x^a^b    (2)"]
+    assert "a=bc=d" in text, text
+
+
 def test_render_sections_once():
     """Abstract once (title page), manuscript acknowledgement once, AI section not orphaned."""
     import tempfile
@@ -344,6 +380,8 @@ def run_all():
         test_clean_markdown_crossrefs,
         test_sample_exists,
         test_sample_parse,
+        test_formulas_inside_text,
+        test_display_equations_are_printed_once,
         test_render_sections_once,
         test_empty_acknowledgements_uses_neutral_default,
         test_revision_author_is_first_author,

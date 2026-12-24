@@ -45,6 +45,33 @@ def _try_markdocx(latex: str) -> etree._Element | None:
         return None
 
 
+def inline_equation(latex: str, size, color=None) -> etree._Element | None:
+    """Return a formula inside a line of text as native OMML, in the size of that text."""
+    try:
+        from math_renderer import latex_to_omml
+        omml = latex_to_omml(latex)
+    except Exception as e:
+        log.debug("markdocx math_renderer failed: %s", e)
+        return None
+    if omml is None:
+        return None
+    for text in omml.iter(f"{{{OMML_NS}}}t"):
+        props = OxmlElement("w:rPr")
+        fonts = OxmlElement("w:rFonts")
+        fonts.set(qn("w:ascii"), "Cambria Math")
+        fonts.set(qn("w:hAnsi"), "Cambria Math")
+        props.append(fonts)
+        if color is not None:
+            el = OxmlElement("w:color")
+            el.set(qn("w:val"), str(color))
+            props.append(el)
+        el = OxmlElement("w:sz")
+        el.set(qn("w:val"), str(int(size.pt * 2)))
+        props.append(el)
+        text.addprevious(props)
+    return omml
+
+
 def _try_pandoc(latex: str) -> etree._Element | None:
     """Use pandoc subprocess to convert LaTeX → OMML."""
     pandoc = shutil.which("pandoc")
@@ -85,8 +112,9 @@ def add_equation(doc: Document, latex: str, eq_num: int) -> bool:
     if not clean:
         return False
 
-    # Try markdocx first (fast, pure Python), then pandoc (subprocess)
-    omml = _try_markdocx(clean)
+    # Try markdocx first (fast, pure Python), then pandoc (subprocess).
+    # markdocx does not know "aligned"; inside one equation "split" means the same.
+    omml = _try_markdocx(clean.replace("{aligned}", "{split}"))
     if omml is None:
         log.debug("markdocx failed for eq %d, trying pandoc...", eq_num)
         omml = _try_pandoc(clean)

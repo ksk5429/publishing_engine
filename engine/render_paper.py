@@ -22,8 +22,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from docx_engine import DocxBuilder
-from qmd_parser import parse_qmd, authors_from_meta, Block
+from docx_engine import RED, DocxBuilder
+from qmd_parser import FORMULA, parse_qmd, authors_from_meta, Block
 from bib_formatter import BibFormatter
 
 PAPERS_DIR = Path(__file__).parent.parent
@@ -56,89 +56,20 @@ log = logging.getLogger("render_paper")
 
 
 def _clean_markdown(text: str, bib: BibFormatter | None = None) -> str:
+    """Remove inline Markdown and resolve citations. Formulas stay as $...$ for DocxBuilder."""
+    # Take the formulas out first: a "*" inside a formula is not Markdown
+    formulas: list[str] = []
+
+    def _take_out(m):
+        formulas.append(m.group())
+        return f"\x00{len(formulas) - 1}\x00"
+
+    text = FORMULA.sub(_take_out, text)
     # Bold/italic markdown
     text = re.sub(r'\*\*(.+?)\*\*', r'\1', text)
     text = re.sub(r'\*(.+?)\*', r'\1', text)
     # Code spans
     text = re.sub(r'`(.+?)`', r'\1', text)
-    # Inline math: $...$ → keep the content but make it readable
-    # Common substitutions for readability in plain text
-    def _math_to_text(m):
-        s = m.group(1)
-        s = s.replace(r'\pi_6', '\u03C0\u2086')
-        s = s.replace(r'\pi', '\u03C0')
-        s = s.replace(r'\Pi_1', '\u03A0\u2081')
-        s = s.replace(r'\Pi_2', '\u03A0\u2082')
-        s = s.replace(r'\Pi_3', '\u03A0\u2083')
-        s = s.replace(r'\Pi_4', '\u03A0\u2084')
-        s = s.replace(r'\Pi_5', '\u03A0\u2085')
-        s = s.replace(r'\Pi_6', '\u03A0\u2086')
-        s = s.replace(r'\Pi_7', '\u03A0\u2087')
-        s = s.replace(r'\Pi_8', '\u03A0\u2088')
-        s = s.replace(r'\Pi_9', '\u03A0\u2089')
-        s = s.replace(r'\varphi_1', '\u03C6\u2081')
-        s = s.replace(r'\varphi_2', '\u03C6\u2082')
-        s = s.replace(r'\varphi_3', '\u03C6\u2083')
-        s = s.replace(r'\varphi_4', '\u03C6\u2084')
-        s = s.replace(r'\varphi_5', '\u03C6\u2085')
-        s = s.replace(r'\sigma', '\u03C3')
-        s = s.replace(r'\gamma', '\u03B3')
-        s = s.replace(r'\varepsilon', '\u03B5')
-        s = s.replace(r'\leq', '\u2264')
-        s = s.replace(r'\geq', '\u2265')
-        s = s.replace(r'\approx', '\u2248')
-        s = s.replace(r'\times', '\u00D7')
-        s = s.replace(r'\pm', '\u00B1')
-        s = s.replace(r'\infty', '\u221E')
-        s = s.replace(r'\alpha', '\u03B1')
-        s = s.replace(r'\beta', '\u03B2')
-        s = s.replace(r'\delta', '\u03B4')
-        s = s.replace(r'\eta', '\u03B7')
-        s = s.replace(r'\theta', '\u03B8')
-        s = s.replace(r'\lambda', '\u03BB')
-        s = s.replace(r'\mu', '\u03BC')
-        s = s.replace(r'\rho', '\u03C1')
-        s = s.replace(r'\xi', '\u03BE')
-        s = s.replace(r'\phi', '\u03C6')
-        s = s.replace(r'\psi', '\u03C8')
-        s = s.replace(r'\omega', '\u03C9')
-        s = s.replace(r'\nu', '\u03BD')
-        s = s.replace(r'\kappa', '\u03BA')
-        # Fix em-dash rendering (-- → en-dash)
-        s = s.replace('--', '\u2013')
-        # Clean remaining LaTeX commands
-        s = re.sub(r'\\(?:mathrm|text|mathit|mathbf|textit|textbf)\{([^}]*)\}', r'\1', s)
-        s = re.sub(r'\\operatorname\{([^}]*)\}', r'\1', s)
-        s = re.sub(r'\\(?:left|right|Big|big|bigg)[()|\[\]{}.]?', '', s)
-        s = re.sub(r'\\(?:quad|qquad|,|;|!)', ' ', s)
-        s = re.sub(r'\\frac\{([^}]*)\}\{([^}]*)\}', r'(\1/\2)', s)
-        s = re.sub(r'\\sqrt\{([^}]*)\}', r'sqrt(\1)', s)
-        s = re.sub(r'\\bar\{([^}]*)\}', r'\1', s)
-        s = re.sub(r'\\hat\{([^}]*)\}', r'\1', s)
-        s = re.sub(r'\\tilde\{([^}]*)\}', r'\1', s)
-        s = re.sub(r'\\overline\{([^}]*)\}', r'\1', s)
-        # Subscript: _{text} → _text (simplified)
-        s = re.sub(r'_\{([^}]*)\}', r'_\1', s)
-        # Superscript: ^{text} → ^text
-        s = re.sub(r'\^\{([^}]*)\}', r'^\1', s)
-        # Remove remaining backslash commands
-        s = re.sub(r'\\[a-zA-Z]+', '', s)
-        # Remove remaining braces
-        s = re.sub(r'[{}]', '', s)
-        s = s.replace(r'\mathrm{', '').replace('}', '')
-        s = re.sub(r'\\(?:text|mathit|mathbf)\{([^}]*)\}', r'\1', s)
-        s = s.replace(r'\,', ' ')
-        s = s.replace(r'\\', '')
-        s = re.sub(r'_\{([^}]*)\}', lambda m2: ''.join(
-            chr(0x2080 + int(c)) if c.isdigit() else c for c in m2.group(1)
-        ) if m2.group(1).isdigit() else '_' + m2.group(1), s)
-        s = re.sub(r'_(\d)', lambda m2: chr(0x2080 + int(m2.group(1))), s)
-        s = re.sub(r'\^(\d)', lambda m2: chr(0x2070 + int(m2.group(1))) if int(m2.group(1)) not in (1,) else '\u00B9', s)
-        s = s.replace('^2', '\u00B2').replace('^3', '\u00B3')
-        s = re.sub(r'\\[a-zA-Z]+', '', s)
-        s = re.sub(r'[{}]', '', s)
-        return s.strip()
-    text = re.sub(r'\$(.+?)\$', _math_to_text, text)
     # Quarto cross-ref and attribute tags
     text = re.sub(r'\{#[\w-]+\}', '', text)
     text = re.sub(r'\{[^}]*width=[^}]*\}', '', text)
@@ -150,7 +81,7 @@ def _clean_markdown(text: str, bib: BibFormatter | None = None) -> str:
         text = re.sub(r'@(\w+)', r'[\1]', text)
     # Cleanup
     text = re.sub(r'\s+', ' ', text).strip()
-    return text
+    return re.sub(r"\x00(\d+)\x00", lambda m: formulas[int(m.group(1))], text)
 
 
 def _resolve_crossrefs(text: str, fig_map: dict, tbl_map: dict, eq_map: dict) -> str:
@@ -176,6 +107,12 @@ def _resolve_crossrefs(text: str, fig_map: dict, tbl_map: dict, eq_map: dict) ->
     text = re.sub(r'§sec-([\w-]+)', r'§\1', text)
     text = re.sub(r'#sec-([\w-]+)', '', text)
     return text
+
+
+def _shorten(caption: str, length: int = 80) -> str:
+    """Cut a caption, but not inside a formula."""
+    short = caption[:length]
+    return short[:short.rindex("$")] if short.count("$") % 2 else short
 
 
 def render_one(paper_name: str, include_figures: bool = True,
@@ -325,7 +262,7 @@ def render_one(paper_name: str, include_figures: bool = True,
                 # Check if this paragraph matches any revision marker
                 is_revised = False
                 if revision_marks:
-                    text_lower = text.lower()
+                    text_lower = text.replace("$", "").lower()
                     for cid, phrases in revision_marks.items():
                         for phrase in phrases:
                             if phrase.lower() in text_lower:
@@ -334,44 +271,9 @@ def render_one(paper_name: str, include_figures: bool = True,
                         if is_revised:
                             break
 
+                p = b.paragraph(text, indent=not is_revised, color=RED if is_revised else None)
                 if is_revised:
-                    from docx.shared import Pt as _Pt, RGBColor as _RGB
-                    from docx.enum.text import WD_ALIGN_PARAGRAPH as _ALIGN
-                    from docx.oxml.ns import qn as _qn
-                    from docx.oxml import OxmlElement as _El
-                    from datetime import datetime as _dt
-
-                    p = b.doc.add_paragraph()
-                    p.paragraph_format.first_line_indent = _Pt(0)
-                    p.alignment = _ALIGN.JUSTIFY
-
-                    # Add Track Changes w:ins wrapper
-                    ins = _El("w:ins")
-                    ins.set(_qn("w:id"), str(hash(text) % 100000))
-                    ins.set(_qn("w:author"), authors[0]["name"] if authors else "Author")
-                    ins.set(_qn("w:date"), _dt.now().strftime("%Y-%m-%dT%H:%M:%SZ"))
-
-                    r_el = _El("w:r")
-                    rPr = _El("w:rPr")
-                    rFonts = _El("w:rFonts")
-                    rFonts.set(_qn("w:ascii"), "Times New Roman")
-                    rFonts.set(_qn("w:hAnsi"), "Times New Roman")
-                    rPr.append(rFonts)
-                    sz = _El("w:sz")
-                    sz.set(_qn("w:val"), "22")
-                    rPr.append(sz)
-                    color = _El("w:color")
-                    color.set(_qn("w:val"), "C62828")
-                    rPr.append(color)
-                    r_el.append(rPr)
-                    t = _El("w:t")
-                    t.set(_qn("xml:space"), "preserve")
-                    t.text = text
-                    r_el.append(t)
-                    ins.append(r_el)
-                    p._p.append(ins)
-                else:
-                    b.paragraph(text, indent=True)
+                    b.mark_inserted(p, authors[0]["name"])
 
         elif block.type == "figure":
             fig_path = paper_dir / block.path
@@ -381,7 +283,7 @@ def render_one(paper_name: str, include_figures: bool = True,
             else:
                 b._fig_num += 1
                 b.paragraph(
-                    f"[Fig. {b._fig_num}. {clean_caption[:80]} — see companion figures document]",
+                    f"[Fig. {b._fig_num}. {_shorten(clean_caption)} — see companion figures document]",
                     indent=False, italic=True,
                 )
 
