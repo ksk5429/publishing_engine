@@ -366,7 +366,7 @@ class DocxBuilder:
         self.doc.add_page_break()
 
     def heading(self, text: str, level: int = 1, numbered: bool = True) -> str:
-        if numbered:
+        if numbered and level <= 3:
             if level == 1:
                 self._section_counters[0] += 1
                 self._section_counters[1] = 0
@@ -404,6 +404,14 @@ class DocxBuilder:
             p.paragraph_format.first_line_indent = Pt(0)
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER if center else WD_ALIGN_PARAGRAPH.JUSTIFY
         _add_text(p, text, BODY_SIZE, italic=italic, bold=bold, color=color)
+        return p
+
+    def list_item(self, text: str, marker: str = "\u2022", color: RGBColor | None = None):
+        p = self.doc.add_paragraph()
+        p.paragraph_format.left_indent = Inches(0.5)
+        p.paragraph_format.first_line_indent = Inches(-0.25)
+        p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        _add_text(p, f"{marker}\t{text}", BODY_SIZE, color=color)
         return p
 
     def mark_inserted(self, p, author: str) -> None:
@@ -454,21 +462,20 @@ class DocxBuilder:
         return label
 
     def table(self, headers: list[str], rows: list[list[str]],
-              caption_text: str = "") -> str:
-        self._tbl_num += 1
-        label = f"Table {self._tbl_num}"
+              caption_text: str = "", numbered: bool = True) -> str:
+        label = ""
+        if numbered:
+            self._tbl_num += 1
+            label = f"Table {self._tbl_num}"
 
-        # Caption ABOVE the table
-        p = self.doc.add_paragraph()
-        p.paragraph_format.first_line_indent = Pt(0)
-        p.paragraph_format.space_before = Pt(12)
-        p.paragraph_format.space_after = Pt(4)
-        r = p.add_run(f"{label}.")
-        r.font.name = BODY_FONT
-        r.font.size = CAP_SIZE
-        r.font.bold = True
-        if caption_text:
-            _add_text(p, f" {caption_text}", CAP_SIZE, italic=True)
+            # Caption ABOVE the table
+            p = self.doc.add_paragraph()
+            p.paragraph_format.first_line_indent = Pt(0)
+            p.paragraph_format.space_before = Pt(12)
+            p.paragraph_format.space_after = Pt(4)
+            _add_text(p, f"{label}.", CAP_SIZE, bold=True)
+            if caption_text:
+                _add_text(p, f" {caption_text}", CAP_SIZE, italic=True)
 
         tbl = self.doc.add_table(rows=1 + len(rows), cols=len(headers))
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -508,11 +515,11 @@ class DocxBuilder:
         return f"Eq. ({self._eq_num})"
 
     def nomenclature(self, items: list[tuple[str, str, str]]) -> None:
-        """Add a nomenclature table. Items: [(symbol, units, meaning), ...]"""
+        """Add a nomenclature table, without a table number. Items: [(symbol, units, meaning), ...]"""
         self.heading("Nomenclature", level=1, numbered=False)
         headers = ["Symbol", "Units", "Description"]
         rows = [[s, u, m] for s, u, m in items]
-        self.table(headers, rows, caption_text="")
+        self.table(headers, rows, numbered=False)
 
     def get_stats(self) -> dict:
         """Return word count, paragraph count, figure count, table count, equation count."""

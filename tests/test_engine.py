@@ -262,6 +262,72 @@ def test_display_equations_are_printed_once():
     assert "a=bc=d" in text, text
 
 
+def test_numbers_and_cross_references():
+    """Labels are read, not printed, and a reference has the number of the caption or heading."""
+    text = _render(r"""# Introduction {#sec-intro}
+
+See @fig-setup and [@fig-main-result], @tbl-params, @eq-energy and @eq-long-name in @sec-methods.
+
+![The setup.](a.png){#fig-setup width=80%}
+
+![The result.](b.png){#fig-main-result}
+
+# Methods for $x_{1}$ {#sec-methods}
+
+## Part
+
+### First
+
+#### Detail {#sec-detail}
+
+### Second {#sec-second}
+
+See @sec-second and @sec-detail.
+
+$$E = m c^2$$ {#eq-energy}
+
+$$
+a = b
+$$ {#eq-long-name}
+
+| A |
+|---|
+| 1 |
+
+: Parameters used. {#tbl-params}
+""", header='title: Mini\nnomenclature:\n  - ["$E$", "J", "Energy"]')
+    assert "See Fig. 1 and Fig. 2, Table 1, Eq. (1) and Eq. (2) in Section 2." in text
+    for part in ("2. Methods for x1", "Detail", "2.1.2. Second", "See Section 2.1.2 and Section 2.1.1.",
+                 "E=mc2", "a=b", "Table 1. Parameters used."):
+        assert text.count(part) == 1, part
+    assert text[text.index("a=b") + 1] == "(2)"
+    assert any(line.startswith("[Fig. 2. The result.") for line in text)
+
+
+def test_text_beside_other_blocks():
+    """List items stay apart, comments are not printed, and no text gets lost."""
+    text = _render("<!-- a note\nfor the author -->\n1. First\n   point\n2. Second point\n- Third point\n\n"
+                   "$$a = b$$ {#eq-a} where $a$ is\nnew.\n\n| A |\n|---|\n| 1 |\nBelow.\n\n: no caption\n\n"
+                   "[A note [2] in brackets]\n\n[1] is _the_ __first__ snake_case_name in [2]\n\n"
+                   "| B | C |\n|---|---|\n| $|x|$ | y \\| z |")
+    for line in ("1. First point", "2. Second point", "\u2022 Third point", "a=b", "where a is new.",
+                 "Below.", ": no caption", "[1] is the first snake_case_name in [2]", "|x|", "y | z"):
+        assert text.count(line) == 1, line
+    assert "note" not in "".join(text)
+
+
+def test_errors_name_the_place():
+    """An equation without its closing "$$", and a table row with too many cells."""
+    for body, place in (("$$a = b\n\nMore text.", "$$a = b"),
+                        ("| A |\n|---|\n| 1 | 2 |", "| 1 | 2 |")):
+        try:
+            _render(body)
+        except ValueError as e:
+            assert place in str(e), str(e)
+        else:
+            raise AssertionError(f"no error for {place}")
+
+
 def test_render_sections_once():
     """Abstract once (title page), manuscript acknowledgement once, AI section not orphaned."""
     import tempfile
@@ -446,6 +512,9 @@ def run_all():
         test_style_checker_gives_the_lines_of_the_file,
         test_formulas_inside_text,
         test_display_equations_are_printed_once,
+        test_numbers_and_cross_references,
+        test_text_beside_other_blocks,
+        test_errors_name_the_place,
         test_render_sections_once,
         test_own_statements_replace_the_defaults,
         test_only_special_sections_are_special,

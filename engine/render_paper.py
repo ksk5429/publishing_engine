@@ -68,6 +68,7 @@ def _clean_markdown(text: str, bib: BibFormatter | None = None) -> str:
     # Bold/italic markdown
     text = re.sub(r'\*\*(.+?)\*\*', r'\1', text)
     text = re.sub(r'\*(.+?)\*', r'\1', text)
+    text = re.sub(r'(?<!\w)(__?)(?=\S)(.+?)(?<=\S)\1(?!\w)', r'\2', text)
     # Code spans
     text = re.sub(r'`(.+?)`', r'\1', text)
     # Quarto cross-ref and attribute tags
@@ -76,34 +77,37 @@ def _clean_markdown(text: str, bib: BibFormatter | None = None) -> str:
     # Citations
     if bib:
         text = bib.resolve_citations(text)
-    else:
-        text = re.sub(r'\[@[\w;,\s@]+\]', '', text)
-        text = re.sub(r'@(\w+)', r'[\1]', text)
     # Cleanup
     text = re.sub(r'\s+', ' ', text).strip()
     return re.sub(r"\x00(\d+)\x00", lambda m: formulas[int(m.group(1))], text)
 
 
-def _resolve_crossrefs(text: str, fig_map: dict, tbl_map: dict, eq_map: dict) -> str:
-    """Replace @fig-label, @tbl-label, @eq-label with auto-numbered references."""
-    def _fig_repl(m):
-        label = m.group(1)
-        num = fig_map.get(label, "?")
-        return f"Fig. {num}"
-    def _tbl_repl(m):
-        label = m.group(1)
-        num = tbl_map.get(label, "?")
-        return f"Table {num}"
-    def _eq_repl(m):
-        label = m.group(1)
-        num = eq_map.get(label, "?")
-        return f"Eq. ({num})"
-    text = re.sub(r'@fig-([\w-]+)', _fig_repl, text)
-    text = re.sub(r'@tbl-([\w-]+)', _tbl_repl, text)
-    text = re.sub(r'@eq-([\w-]+)', _eq_repl, text)
-    # Clean section references: §\ref{sec-*}, [sec]-*, §sec-*
+def _is_note(text: str) -> bool:
+    """A paragraph in square brackets as a whole, such as "[TODO: add a figure]", is a note."""
+    depth = 0
+    for i, char in enumerate(text):
+        depth += (char == "[") - (char == "]")
+        if depth <= 0:
+            return i > 0 and i == len(text) - 1
+    return False
+
+
+def _resolve_crossrefs(text: str, maps: dict[str, dict[str, str]]) -> str:
+    """Replace @fig-label, @tbl-label, @eq-label and @sec-label with "Fig. 1", "Table 1", ..."""
+    forms = {"fig": "Fig. {}", "tbl": "Table {}", "eq": "Eq. ({})", "sec": "Section {}"}
+    reference = r"(?<!\w)@(fig|tbl|eq|sec)-(\w(?:[\w-]*\w)?)"
+
+    def _number(m):
+        kind, label = m.groups()
+        if label not in maps[kind]:
+            log.warning("no label for the cross-reference @%s-%s", kind, label)
+        return forms[kind].format(maps[kind].get(label, "?"))
+
+    # Brackets as in [@fig-a; @fig-b] are part of the reference, not of the text
+    text = re.sub(r"\[([^\[\]]*" + reference + r"[^\[\]]*)\]", r"\1", text)
+    text = re.sub(reference, _number, text)
+    # Clean section references: §\ref{sec-*}, §sec-*
     text = re.sub(r'§?\\ref\{sec-([\w-]+)\}', r'§\1', text)
-    text = re.sub(r'\[sec\]-([\w-]+)', r'§\1', text)
     text = re.sub(r'§sec-([\w-]+)', r'§\1', text)
     text = re.sub(r'#sec-([\w-]+)', '', text)
     return text
@@ -143,6 +147,36 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
             taken[kind].append(block.text)
     blocks[:] = kept
     return taken
+
+
+def _number_blocks(blocks: list[Block]) -> dict[str, dict[str, str]]:
+    """Map the labels of figures, tables, equations and sections to the numbers in the document."""
+    maps: dict[str, dict[str, str]] = {"fig": {}, "tbl": {}, "eq": {}, "sec": {}}
+    counts = {"figure": 0, "table": 0, "equation": 0}
+    section = [0, 0, 0]
+    for block in blocks:
+        if block.type == "heading" and block.numbered and not _special_section(block.text):
+            if block.level <= 3:
+                section[block.level - 1] += 1
+                section[block.level:] = [0] * (3 - block.level)
+                number = section[:block.level]
+            else:  # it has no number: a reference names the section that it stands in
+                number = [n for n in section if n]
+            maps["sec"][block.label] = ".".join(str(n) for n in number)
+        elif block.type in counts and (block.type != "table" or block.headers):
+            counts[block.type] += 1
+            label = block.label
+            if block.type == "figure" and not label:
+                label = Path(block.path).stem.replace("fig_", "").replace("fig", "")
+            kind = {"figure": "fig", "table": "tbl", "equation": "eq"}[block.type]
+            maps[kind][label] = str(counts[block.type])
+    return maps
+
+
+def inline_formatter(blocks: list[Block], bib: BibFormatter | None):
+    """Return a function that prepares text for DocxBuilder: Markdown removed, references resolved."""
+    maps = _number_blocks(blocks)
+    return lambda text: _resolve_crossrefs(_clean_markdown(str(text), bib), maps)
 
 
 def load_bib(paper_dir: Path, meta: dict) -> BibFormatter | None:
@@ -198,8 +232,9 @@ def render_one(paper_name: str, include_figures: bool = True,
         # The author's choice: no AI disclosure section in the output
         log.warning("the section that declares the use of generative AI is left out; "
                     "add it to the document if the journal asks for it")
-    abstract = _clean_markdown(str(meta.get("abstract") or " ".join(own["abstract"])), bib)
-    highlights = [_clean_markdown(str(h), bib) for h in meta.get("highlights") or own["highlights"]]
+    inline = inline_formatter(blocks, bib)
+    abstract = inline(meta.get("abstract") or " ".join(own["abstract"]))
+    highlights = [inline(h) for h in meta.get("highlights") or own["highlights"]]
 
     keywords = meta.get("keywords", [])
 
@@ -224,27 +259,6 @@ def render_one(paper_name: str, include_figures: bool = True,
         b.nomenclature(nomenclature)
         b.page_break()
 
-    # Pre-scan blocks to build cross-reference maps
-    fig_map: dict[str, int] = {}
-    tbl_map: dict[str, int] = {}
-    eq_map: dict[str, int] = {}
-    _fig_n = _tbl_n = _eq_n = 0
-    for block in blocks:
-        if block.type == "figure":
-            _fig_n += 1
-            label = re.search(r'\{#fig-([\w-]+)\}', block.caption + " " + block.label) if block.label else None
-            if not label and block.path:
-                label_guess = Path(block.path).stem.replace("fig_", "").replace("fig", "")
-                fig_map[label_guess] = _fig_n
-            if label:
-                fig_map[label.group(1)] = _fig_n
-        elif block.type == "table" and block.headers:
-            _tbl_n += 1
-        elif block.type == "equation":
-            _eq_n += 1
-            if block.label:
-                eq_map[block.label] = _eq_n
-
     special: set[str] = set()  # the special sections that the manuscript has
 
     def references() -> None:
@@ -264,15 +278,15 @@ def render_one(paper_name: str, include_figures: bool = True,
             elif kind and empty:
                 getattr(b, kind)(SHARED_BLOCKS[kind])
             else:  # the manuscript's own text follows
-                b.heading(block.text, level=block.level, numbered=block.numbered and not kind)
+                b.heading(inline(block.text), level=block.level,
+                          numbered=block.numbered and not kind)
 
-        elif block.type == "paragraph":
+        elif block.type in ("paragraph", "list_item"):
             text = block.text
-            if text.startswith("[") and text.endswith("]"):
+            if block.type == "paragraph" and _is_note(text):
                 continue
             # FIX 4: resolve citations + cross-references
-            text = _clean_markdown(text, bib)
-            text = _resolve_crossrefs(text, fig_map, tbl_map, eq_map)
+            text = inline(text)
             if text:
                 # Check if this paragraph matches any revision marker
                 is_revised = False
@@ -286,13 +300,19 @@ def render_one(paper_name: str, include_figures: bool = True,
                         if is_revised:
                             break
 
-                p = b.paragraph(text, indent=not is_revised, color=RED if is_revised else None)
+                color = RED if is_revised else None
+                if block.type == "list_item":
+                    p = b.list_item(text, marker=block.label, color=color)
+                else:
+                    p = b.paragraph(text, indent=not is_revised, color=color)
                 if is_revised:
                     b.mark_inserted(p, authors[0]["name"])
 
         elif block.type == "figure":
             fig_path = paper_dir / block.path
-            clean_caption = _clean_markdown(block.caption, bib)
+            clean_caption = inline(block.caption)
+            if not fig_path.exists():
+                log.warning("figure not found: %s", fig_path)
             if include_figures and fig_path.exists():
                 b.figure(fig_path, clean_caption)
             else:
@@ -304,10 +324,9 @@ def render_one(paper_name: str, include_figures: bool = True,
 
         elif block.type == "table":
             if block.headers:
-                # Clean LaTeX in table cells
-                clean_headers = [_clean_markdown(h) for h in block.headers]
-                clean_rows = [[_clean_markdown(cell) for cell in row] for row in block.rows]
-                b.table(clean_headers, clean_rows, caption_text=block.caption)
+                b.table([inline(h) for h in block.headers],
+                        [[inline(cell) for cell in row] for row in block.rows],
+                        caption_text=inline(block.caption))
 
         elif block.type == "equation":
             b.equation(block.latex)
