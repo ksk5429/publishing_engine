@@ -8,16 +8,23 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
       - name: Install dependencies
-        run: pip install python-docx pybtex latex2mathml lxml pyyaml
-      - name: Verify imports
+        run: pip install -r requirements.txt
+      - name: Run tests
+        run: python tests/test_engine.py
+      - name: Render all seven sample documents
         run: |
-          cd engine
-          python -c "from docx_engine import DocxBuilder; print('DocxBuilder OK')"
-          python -c "from qmd_parser import parse_qmd; print('qmd_parser OK')"
-          python -c "from bib_formatter import BibFormatter; print('BibFormatter OK')"
+          python engine/render_paper.py sample
+          python engine/render_figures_tables.py sample
+          python engine/render_response.py sample
+          python engine/render_coverletter.py sample
+          python engine/render_supplementary.py sample
+          test "$(ls sample/_output/*.docx | wc -l)" -eq 7
