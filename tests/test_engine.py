@@ -322,6 +322,24 @@ $$ {#eq-long-name}
     assert any(line.startswith("[Fig. 2. The result.") for line in text)
 
 
+def test_table_captions():
+    """As in Pandoc: a caption stands above or below its table and may go over several lines."""
+    import tempfile
+    from render_figures_tables import render_figures_tables
+    body = (": Soil layers. {#tbl-soil}\n\n| A |\n|---|\n| 1 |\n\n"
+            "Table: Loads in the\ntest. {#tbl-loads}\n| B |\n|---|\n| 2 |\n\n"
+            "| C |\n|---|\n| 3 |\n\n: Piles and\n  their lengths {#tbl-piles}\n\n"
+            "See @tbl-soil, @tbl-loads and @tbl-piles.")
+    captions = ["Table 1. Soil layers.", "Table 2. Loads in the test.", "Table 3. Piles and their lengths"]
+    text = _render(body)
+    assert [line for line in text if line in captions or line in ("A", "B", "C")] == [
+        captions[0], "A", captions[1], "B", captions[2], "C"], text
+    assert "See Table 1, Table 2 and Table 3." in text
+    with tempfile.TemporaryDirectory() as tmp:
+        text = _read(render_figures_tables(str(_mini_paper(tmp, f"---\ntitle: Mini\n---\n\n{body}\n"))))
+    assert [line for line in text if line in captions] == captions, text
+
+
 def test_text_beside_other_blocks():
     """List items stay apart, comments are not printed, and no text gets lost."""
     text = _render("<!-- a note\nfor the author -->\n1. First\n   point\n2. Second point\n- Third point\n\n"
@@ -614,6 +632,7 @@ def run_all():
         test_display_equations_are_printed_once,
         test_revised_text_is_marked,
         test_numbers_and_cross_references,
+        test_table_captions,
         test_text_beside_other_blocks,
         test_errors_name_the_place,
         test_render_sections_once,

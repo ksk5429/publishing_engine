@@ -17,6 +17,7 @@ from pathlib import Path
 # YAML header: from a "---" on the first line to the next line that is only "---" or "..."
 _FRONTMATTER = re.compile(r"---[ \t]*\n((?:.*\n)*?)(?:---|\.\.\.)[ \t]*(?:\n|$)")
 _LIST_ITEM = re.compile(r"([-*+]|\d+[.)])\s+(.+)")
+_TABLE_CAPTION = re.compile(r"(?:[Tt]able)?:(?!:)\s*")
 
 # Inline formula, with the rules of Pandoc: no space inside the dollar signs and no digit after
 # them, so that "between $5 and $10" stays text. Only a single command or sign, as in "$\pm$5",
@@ -58,6 +59,12 @@ def _label(text: str, prefix: str) -> str:
     return match.group(1) if match else ""
 
 
+def _goes_on(line: str) -> bool:
+    """Whether a line goes on with the paragraph above it: it is not blank and starts no other block."""
+    line = line.strip()
+    return line != "" and not line.startswith(("#", "|", "$$", "![", ":::", "```"))
+
+
 def split_frontmatter(path: Path) -> tuple[dict, str]:
     """Read a file and split it into its YAML header and the text below."""
     text = path.read_text(encoding="utf-8-sig")
@@ -81,6 +88,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     lines = body.split("\n")
     i = 0
     table_lines: list[str] = []
+    above = ("", "")  # the caption and label in front of the next table
 
     while i < len(lines):
         line = lines[i]
@@ -88,8 +96,8 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
 
         # Any other line ends a table
         if table_lines and not stripped.startswith("|"):
-            blocks.append(_parse_table(table_lines))
-            table_lines = []
+            blocks.append(_parse_table(table_lines, above))
+            table_lines, above = [], ("", "")
 
         # Blank line
         if not stripped:
@@ -153,13 +161,25 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             i += 1
             continue
 
-        # Table caption (: text {#tbl-label}), directly below the table or after a blank line
-        if (re.match(r":(?!:)", stripped) and blocks and blocks[-1].type == "table"
-                and not blocks[-1].caption):
-            blocks[-1].caption = re.sub(r"\s*\{[^{}]*\}$", "", stripped[1:].strip())
-            blocks[-1].label = _label(stripped, "tbl")
-            i += 1
-            continue
+        # Table caption (: text {#tbl-label}), up to its label or a blank line. As in Pandoc, it
+        # belongs to the table in front of it or, if that one has a caption, to the next table
+        if _TABLE_CAPTION.match(stripped):
+            text, end = stripped, i + 1
+            while (not _label(text, "tbl") and end < len(lines) and _goes_on(lines[end])
+                   and not _TABLE_CAPTION.match(lines[end].strip())):
+                text += " " + lines[end].strip()
+                end += 1
+            caption = (re.sub(r"\s*\{[^{}]*\}$", "", _TABLE_CAPTION.sub("", text, count=1)),
+                       _label(text, "tbl"))
+            last = blocks[-1] if blocks else Block(type="")
+            if last.type == "table" and not (last.caption or last.label):
+                last.caption, last.label = caption
+                i = end
+                continue
+            if next((s.strip() for s in lines[end:] if s.strip()), "").startswith("|"):
+                above = caption
+                i = end
+                continue
 
         # ::: refs block (skip)
         if stripped.startswith(":::"):
@@ -170,10 +190,8 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
         item = _LIST_ITEM.match(stripped)
         para_lines = [item.group(2) if item else stripped]
         i += 1
-        while i < len(lines):
+        while i < len(lines) and _goes_on(lines[i]):
             s = lines[i].strip()
-            if not s or s.startswith(("#", "|", "$$", "![", ":::", "```")):
-                break
             if item and _LIST_ITEM.match(s):
                 break
             para_lines.append(s)
@@ -185,7 +203,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             blocks.append(Block(type="paragraph", text=" ".join(para_lines)))
 
     if table_lines:
-        blocks.append(_parse_table(table_lines))
+        blocks.append(_parse_table(table_lines, above))
 
     return meta, blocks
 
@@ -196,7 +214,7 @@ def _cells(row: str) -> list[str]:
     return [c.strip().replace("\x00", "|") for c in row.replace("\\|", "\x00").split("|")]
 
 
-def _parse_table(lines: list[str]) -> Block:
+def _parse_table(lines: list[str], above: tuple[str, str]) -> Block:
     data_rows = []
     headers = []
     for line in lines:
@@ -209,4 +227,4 @@ def _parse_table(lines: list[str]) -> Block:
             raise ValueError(f'more cells than columns in the table row "{line}"')
         else:
             data_rows.append(cells)
-    return Block(type="table", headers=headers, rows=data_rows)
+    return Block(type="table", headers=headers, rows=data_rows, caption=above[0], label=above[1])
