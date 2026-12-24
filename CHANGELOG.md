@@ -2,7 +2,29 @@
 
 ## Unreleased (2026-12-25)
 
+The documents change: render your papers again and read them before you send them.
+
+### Added
+- Formulas in `$...$` inside text, headings, captions and tables are native Word equations
+- `@sec-label` references, numbered and bulleted lists, headings to level 6 (numbered to level 3)
+- `responses.yaml`, `supplementary.yaml` and `cover_letter.md` in the paper folder. The demo text of the sample moved from the code into these files
+
 ### Fixed
+- A manuscript's own CRediT and competing-interest sections are used. Before, the default statement ("no competing financial or personal interests") was printed above them and again at the end
+- A section is special only if its heading says so: "Competing failure modes" or "Generative AI in design" stay in the paper
+- The reply to reviewers, the supplement and the cover letter of a paper no longer contain the text of the sample. Without a file of its own a paper gets placeholders, and an unanswered comment is "Open", not "Addressed"
+- Equations no longer show their label, one that cannot be converted is printed once instead of twice, and `aligned` is converted. References to figures, tables and equations get the right number
+- The nomenclature has no table number, so tables are numbered as in the text and in `figures_and_tables.docx`
+- Highlights written in the text and the file named in `bibliography:` are used. A manuscript without a "References" heading gets its reference list, too
+- A YAML header with `---` inside a value is read to its end. A broken header, an equation without its end and a table row with too many cells are errors that name the place. `author: Jane Doe` without a list is one author
+- Captions below a blank line are read, comments (`<!-- -->`) are not printed, and a heading is not cut at the braces of a formula
+- A `|` inside a formula does not end a table cell, `_word_` loses its marks, and a paragraph that begins and ends with a citation is not left out
+- The revised version marks the abstract, too. A comment in `revision_marks.py` whose phrases are not in the text gives a warning. Phrases are compared with the source: write `\pi_6`, not `π₆`
+- Citations with a hyphen in the key, with a page, or with "see"
+- LaTeX commands that begin with R, N, Z, Q or C, such as `\Rightarrow`
+- Borders and shading of tables follow the order of the file format
+- The exit code of `--all` is 1 if a paper could not be rendered or was blocked, and the revised version is rendered, too
+- `pip install .`, which now installs the dependencies
 - Abstract and highlights were rendered twice (title page and body); the body of a dropped AI-declaration section leaked into the previous section
 - The manuscript's own Acknowledgements text is used; the default (now a neutral placeholder) only fills an empty section
 - Companion documents and the cover letter take the authors from the manuscript instead of fixed names; track-change author is the first author
@@ -13,7 +35,10 @@
 
 ### Changed
 - Sample: invented authors (example.org), synthetic data and figures drawn by `sample/make_figures.py`, new reviewer comments and responses; sample documents rendered again
-- CI runs the 22 tests and renders all seven sample documents on Python 3.11 to 3.14 with actions v7
+- CI runs the 40 tests and renders all seven sample documents on Python 3.10 to 3.15 with actions v7
+- `--validate` gives a warning if ai_style_checker is not found
+- `pypandoc` is no longer required
+- `engine/math_renderer.py` names its source and license (markdocx, MIT)
 - README: status block, install line, document count and examples match the code
 
 ## 2026.04.2 (2026-04-17)

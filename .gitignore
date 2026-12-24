@@ -1,5 +1,6 @@
 __pycache__/
 *.pyc
-_output/*.docx
+**/_output/*
+!sample/_output/manuscript_*.docx
 *.tmp
 .DS_Store
