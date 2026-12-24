@@ -149,6 +149,26 @@ def test_references_name_the_publisher():
             assert BibFormatter(bib_path).format_reference("k") == reference
 
 
+def test_sources_without_an_author():
+    """The editors stand for the author, else the institution. A "?" says that there is nothing."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    entries = {
+        "@book{k, editor = {Doe, Jane and Roe, Max}, title = {A book}, publisher = {Example Press}, year = {2020}}":
+            ("(Doe and Roe, 2020)", "Doe, J., Roe, M. (Eds.) (2020). A book. Example Press."),
+        "@book{k, editor = {Doe, Jane}, title = {A book}, year = {2020}}":
+            ("(Doe, 2020)", "Doe, J. (Ed.) (2020). A book."),
+        "@techreport{k, title = {A rule}, institution = {Office of Soils, Rocks \\& {Sand}}, year = {2020}}":
+            ("(Office of Soils, Rocks & Sand, 2020)", "Office of Soils, Rocks & Sand (2020). A rule."),
+        "@misc{k, title = {No author}}": ("(?, ?)", "(?). No author.")}
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        for entry, (citation, reference) in entries.items():
+            bib_path.write_text(entry, encoding="utf-8")
+            bib = BibFormatter(bib_path)
+            assert (bib.format_citation("k"), bib.format_reference("k")) == (citation, reference), entry
+
+
 def test_docx_engine_import():
     """DocxBuilder should import without errors."""
     from docx_engine import DocxBuilder
@@ -967,6 +987,7 @@ def run_all():
         test_latex_in_bib_files,
         test_names_in_citations_and_references,
         test_references_name_the_publisher,
+        test_sources_without_an_author,
         test_docx_engine_import,
         test_cell_properties_are_in_order,
         test_math_renderer_import,

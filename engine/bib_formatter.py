@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 import latexcodec  # noqa: F401  (comes with pybtex and brings the decoder "ulatex")
-from pybtex.database import parse_file as parse_bib_file
+from pybtex.database import Person, parse_file as parse_bib_file
 
 from qmd_parser import FORMULA
 
@@ -64,6 +64,15 @@ def _full_name(person) -> str:
     return ", ".join(part for part in (_last_name(person), initials, lineage) if part)
 
 
+def _authors(entry) -> list[Person]:
+    """The authors of a source. If it names none: its editors, else the institution behind it."""
+    for role in ("author", "editor"):
+        if entry.persons.get(role):
+            return entry.persons[role]
+    body = entry.fields.get("institution") or entry.fields.get("organization")
+    return [Person("{" + body + "}")] if body else []
+
+
 def _join(names: list[str], most: int, sign: str) -> str:
     """Join names. More than `most`, and "and others" in the .bib file, are "et al."."""
     if len(names) > most or "others" in names[1:]:
@@ -105,9 +114,8 @@ class BibFormatter:
         if self.style == "numbered":
             idx = self._cited.index(key) + 1
             return f"[{idx}]"
-        persons = entry.persons.get("author", [])
         year = _plain(entry.fields.get("year", "")) or "?"
-        return f"({self._short_author(persons)}, {year})"
+        return f"({self._short_author(_authors(entry))}, {year})"
 
     def format_reference(self, key: str) -> str:
         entry = self.db.entries.get(key)
@@ -118,7 +126,10 @@ class BibFormatter:
             """The first of these fields that the entry has."""
             return next((_plain(entry.fields[name]) for name in names if entry.fields.get(name)), "")
 
-        author = self._author_str(entry.persons.get("author", []))
+        author = self._author_str(_authors(entry))
+        editors = [] if entry.persons.get("author") else entry.persons.get("editor", [])
+        if editors:
+            author += " (Eds.)" if len(editors) > 1 else " (Ed.)"
         journal = field("journal", "booktitle")
         if journal:
             journal = ", ".join(filter(None, (journal, field("volume"), field("pages"))))
