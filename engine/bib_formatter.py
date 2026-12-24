@@ -58,12 +58,13 @@ class BibFormatter:
         return last
 
     def format_citation(self, key: str) -> str:
+        entry = self.db.entries.get(key)
         if key not in self._cited_set:
             self._cited_set.add(key)
             self._cited.append(key)
-        entry = self.db.entries.get(key)
+            if not entry:
+                log.warning("no entry for the citation @%s", key)
         if not entry:
-            log.warning("no entry for the citation @%s", key)
             return f"[{key}]"
         if self.style == "numbered":
             idx = self._cited.index(key) + 1

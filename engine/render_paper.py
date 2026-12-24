@@ -173,9 +173,20 @@ def _number_blocks(blocks: list[Block]) -> dict[str, dict[str, str]]:
     return maps
 
 
-def inline_formatter(blocks: list[Block], bib: BibFormatter | None):
+def inline_formatter(meta: dict, own: dict[str, list[str]], blocks: list[Block],
+                     bib: BibFormatter | None):
     """Return a function that prepares text for DocxBuilder: Markdown removed, references resolved."""
     maps = _number_blocks(blocks)
+    if bib:
+        # Meet all citations now, in the order of the manuscript: the companion documents then
+        # show its numbers, and its reference list names the sources of an appendix behind it, too
+        texts = [meta.get("abstract") or " ".join(own["abstract"]),
+                 *(meta.get("highlights") or own["highlights"])]
+        for block in blocks:
+            if not (block.type == "paragraph" and _is_note(block.text)):
+                texts += [block.text, *block.headers, *(c for row in block.rows for c in row), block.caption]
+        for text in texts:
+            _clean_markdown(str(text), bib)
     return lambda text: _resolve_crossrefs(_clean_markdown(str(text), bib), maps)
 
 
@@ -232,7 +243,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         # The author's choice: no AI disclosure section in the output
         log.warning("the section that declares the use of generative AI is left out; "
                     "add it to the document if the journal asks for it")
-    inline = inline_formatter(blocks, bib)
+    inline = inline_formatter(meta, own, blocks, bib)
     abstract = inline(meta.get("abstract") or " ".join(own["abstract"]))
     highlights = [inline(h) for h in meta.get("highlights") or own["highlights"]]
 

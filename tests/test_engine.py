@@ -522,6 +522,29 @@ def test_figures_and_tables_match_the_manuscript():
         assert line in text, line
 
 
+def test_all_documents_show_the_numbers_of_the_reference_list():
+    """With numbered citations [2] is the same source everywhere. The list knows the appendix, too."""
+    import tempfile
+    from render_figures_tables import render_figures_tables
+    from render_paper import render_one
+    from render_supplementary import render_supplementary
+    qmd = ("---\ntitle: Mini\ncitation_style: numbered\n---\n\n# Highlights\n\n- After [@lee].\n\n# Text\n\n"
+           "[A note that cites [@cho]]\n\nBy [@kim].\n\n![Setup of [@kim].](a.png)\n\n# References\n\n"
+           "# Appendix\n\nBy [@cho].\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, qmd)
+        (paper / "references.bib").write_text("".join(
+            f"@article{{{name.lower()}, author = {{{name}, A.}}, title = {{T}}, year = {{2020}}}}\n"
+            for name in ("Cho", "Kim", "Lee")), encoding="utf-8")
+        (paper / "supplementary.yaml").write_text("methods: As [@kim] and [@cho] did.\n", encoding="utf-8")
+        text = _read(render_one(str(paper)))
+        assert [line for line in text if "(2020)" in line] == [
+            "[1] Lee, A. (2020). T.", "[2] Kim, A. (2020). T.", "[3] Cho, A. (2020). T."], text
+        assert "By [2]." in text and "By [3]." in text
+        assert "Fig. 1. Setup of [2]." in _read(render_figures_tables(str(paper)))
+        assert "As [2] and [3] did." in _read(render_supplementary(str(paper)))
+
+
 def test_credit_bolds_the_manuscript_authors():
     """CRediT names in bold are the manuscript's authors, not fixed names."""
     from docx_engine import DocxBuilder
@@ -659,6 +682,7 @@ def run_all():
         test_companion_documents_use_the_files_of_the_paper,
         test_companion_documents_hold_nothing_of_the_sample,
         test_figures_and_tables_match_the_manuscript,
+        test_all_documents_show_the_numbers_of_the_reference_list,
         test_credit_bolds_the_manuscript_authors,
         test_builder_leaves_no_temp_folder,
         test_all_discovers_paper_folders,

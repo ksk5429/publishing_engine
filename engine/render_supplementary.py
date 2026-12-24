@@ -29,8 +29,8 @@ PLACEHOLDER = {"methods": ["[Supplementary methods and tables: write them in sup
 def render_supplementary(paper_name: str) -> Path:
     paper_dir = PAPERS_DIR / paper_name
     meta, blocks = parse_qmd(paper_dir / "manuscript.qmd")
-    take_sections(blocks)
-    inline = inline_formatter(blocks, load_bib(paper_dir, meta))
+    own = take_sections(blocks)
+    inline = inline_formatter(meta, own, blocks, load_bib(paper_dir, meta))
     title = str(meta.get("title") or paper_dir.name)
 
     supp = meta.get("supplementary")

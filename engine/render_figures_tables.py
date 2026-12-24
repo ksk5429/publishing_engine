@@ -36,8 +36,8 @@ def render_figures_tables(paper_name: str) -> Path:
     paper_dir = PAPERS_DIR / paper_name
     qmd_path = paper_dir / "manuscript.qmd"
     meta, blocks = parse_qmd(qmd_path)
-    take_sections(blocks)
-    inline = inline_formatter(blocks, load_bib(paper_dir, meta))
+    own = take_sections(blocks)
+    inline = inline_formatter(meta, own, blocks, load_bib(paper_dir, meta))
 
     title = str(meta.get("title") or paper_dir.name)
     b = DocxBuilder(
