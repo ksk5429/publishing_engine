@@ -207,7 +207,7 @@ def render_one(paper_name: str, include_figures: bool = True,
     """Render a manuscript.
 
     revision_marks: if provided, maps comment IDs to lists of keyword phrases.
-    Any paragraph containing one of those phrases will be rendered in red,
+    The abstract and any paragraph containing one of those phrases will be rendered in red,
     producing a tracked-changes-style revised manuscript.
     """
     paper_dir = PAPERS_DIR / paper_name
@@ -244,6 +244,16 @@ def render_one(paper_name: str, include_figures: bool = True,
         if isinstance(item, (list, tuple)) and len(item) >= 3:
             nomenclature.append((str(item[0]), str(item[1]), str(item[2])))
 
+    marked: set[str] = set()  # the IDs in revision_marks whose phrases are in the text
+
+    def revised(text: str) -> bool:
+        """Whether a phrase of revision_marks is in this text."""
+        text = text.replace("$", "").lower()
+        found = {cid for cid, phrases in (revision_marks or {}).items()
+                 if any(phrase.lower() in text for phrase in phrases)}
+        marked.update(found)
+        return bool(found)
+
     short_title = title[:70] + "..." if len(title) > 70 else title
     b = DocxBuilder(
         title=title,
@@ -252,6 +262,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         abstract=abstract,
         keywords=keywords,
         highlights=highlights,
+        abstract_revised_by=authors[0]["name"] if revised(abstract) else "",
     )
 
     # Nomenclature table (after ToC, before body)
@@ -288,18 +299,7 @@ def render_one(paper_name: str, include_figures: bool = True,
             # FIX 4: resolve citations + cross-references
             text = inline(text)
             if text:
-                # Check if this paragraph matches any revision marker
-                is_revised = False
-                if revision_marks:
-                    text_lower = text.replace("$", "").lower()
-                    for cid, phrases in revision_marks.items():
-                        for phrase in phrases:
-                            if phrase.lower() in text_lower:
-                                is_revised = True
-                                break
-                        if is_revised:
-                            break
-
+                is_revised = revised(text)
                 color = RED if is_revised else None
                 if block.type == "list_item":
                     p = b.list_item(text, marker=block.label, color=color)
@@ -338,6 +338,9 @@ def render_one(paper_name: str, include_figures: bool = True,
             log.warning("no section for it in the manuscript, check the text: %s", SHARED_BLOCKS[kind])
     if "references" not in special and bib and bib.get_cited_references():
         references()
+    for cid in revision_marks or {}:
+        if cid not in marked:
+            log.warning("revision_marks.py: no phrase of %s is in the text", cid)
 
     # Journal word/page limits (configurable per paper via YAML `limits:`)
     limits = meta.get("limits", None)

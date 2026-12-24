@@ -262,6 +262,24 @@ def test_display_equations_are_printed_once():
     assert "a=bc=d" in text, text
 
 
+def test_revised_text_is_marked():
+    """A phrase marks its paragraph or the abstract. One that is not in the text gives a warning."""
+    import tempfile
+    from unittest import TestCase
+    from docx import Document
+    from docx.oxml.ns import qn
+    from render_paper import render_one
+    qmd = "---\ntitle: Mini\nabstract: A short summary.\n---\n\nNow $\\Delta f_1$ is new.\n\nThis is old.\n"
+    marks = {"R1": ["Short summary"], "R2": ["\\Delta f_1 is"], "R3": ["Δf₁"]}
+    with tempfile.TemporaryDirectory() as tmp, TestCase().assertLogs("render_paper", "WARNING") as logs:
+        path = render_one(str(_mini_paper(tmp, qmd)), revision_marks=marks)
+        inserted = [t.text for ins in Document(str(path)).element.body.iter(qn("w:ins"))
+                    for t in ins.iter(qn("w:t"))]
+    assert inserted == ["A short summary.", "Now ", " is new."]
+    assert [line for line in logs.output if "R1" in line or "R2" in line or "R3" in line] == [
+        "WARNING:render_paper:revision_marks.py: no phrase of R3 is in the text"]
+
+
 def test_numbers_and_cross_references():
     """Labels are read, not printed, and a reference has the number of the caption or heading."""
     text = _render(r"""# Introduction {#sec-intro}
@@ -594,6 +612,7 @@ def run_all():
         test_style_checker_gives_the_lines_of_the_file,
         test_formulas_inside_text,
         test_display_equations_are_printed_once,
+        test_revised_text_is_marked,
         test_numbers_and_cross_references,
         test_text_beside_other_blocks,
         test_errors_name_the_place,

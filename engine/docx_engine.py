@@ -156,12 +156,14 @@ class DocxBuilder:
         abstract: str = "",
         keywords: list[str] | None = None,
         highlights: list[str] | None = None,
+        abstract_revised_by: str = "",
     ):
         self.doc = Document()
         self.title = title
         self.authors = authors
         self.running_header = running_header
         self.abstract_text = abstract
+        self.abstract_revised_by = abstract_revised_by
         self.keywords = keywords or []
         self.highlights = highlights or []
         self._section_counters = [0, 0, 0]
@@ -296,7 +298,10 @@ class DocxBuilder:
             p.paragraph_format.left_indent = Inches(0.4)
             p.paragraph_format.right_indent = Inches(0.4)
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-            _add_text(p, self.abstract_text.strip(), Pt(10), italic=True)
+            _add_text(p, self.abstract_text.strip(), Pt(10), italic=True,
+                      color=RED if self.abstract_revised_by else None)
+            if self.abstract_revised_by:
+                self.mark_inserted(p, self.abstract_revised_by)
 
         # ── Keywords ──
         if self.keywords:
