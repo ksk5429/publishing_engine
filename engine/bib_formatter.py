@@ -100,38 +100,34 @@ class BibFormatter:
             idx = self._cited.index(key) + 1
             return f"[{idx}]"
         persons = entry.persons.get("author", [])
-        year = entry.fields.get("year", "?")
+        year = _plain(entry.fields.get("year", "")) or "?"
         return f"({self._short_author(persons)}, {year})"
 
     def format_reference(self, key: str) -> str:
         entry = self.db.entries.get(key)
         if not entry:
             return f"[{key}] — entry not found in .bib"
-        persons = entry.persons.get("author", [])
-        fields = entry.fields
-        year = fields.get("year", "?")
-        title = _plain(fields.get("title", ""))
-        journal = _plain(fields.get("journal", fields.get("booktitle", "")))
-        volume = _plain(fields.get("volume", ""))
-        pages = _plain(fields.get("pages", ""))
-        doi = fields.get("doi", "").replace("\\", "")
-        note = _plain(fields.get("note", ""))
 
-        parts = [self._author_str(persons)]
-        parts.append(f"({year}).")
-        parts.append(f"{title}.")
+        def field(*names: str) -> str:
+            """The first of these fields that the entry has."""
+            return next((_plain(entry.fields[name]) for name in names if entry.fields.get(name)), "")
+
+        author = self._author_str(entry.persons.get("author", []))
+        journal = field("journal", "booktitle")
         if journal:
-            j_str = journal
-            if volume:
-                j_str += f", {volume}"
-            if pages:
-                j_str += f", {pages}"
-            parts.append(f"{j_str}.")
-        if doi:
-            parts.append(f"https://doi.org/{doi}")
-        elif note:
-            parts.append(note)
-        return " ".join(parts)
+            journal = ", ".join(filter(None, (journal, field("volume"), field("pages"))))
+        # Who published a book or a report. "DNV (2021)" does not need the name a second time
+        publisher = "" if field("journal") else field("publisher", "institution", "school", "organization")
+        if publisher == author:
+            publisher = ""
+        doi = entry.fields.get("doi", "").replace("\\", "")
+        doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi)
+
+        parts = [author, f"({field('year') or '?'})."]
+        for text in (field("title"), journal, publisher):
+            parts.append(text if text.endswith((".", "?", "!")) else text and f"{text}.")
+        parts.append(f"https://doi.org/{doi}" if doi else field("note"))
+        return " ".join(part for part in parts if part)
 
     def _cite_part(self, part: str) -> str:
         """Format one part of a group: "see @Doe2020, p. 3" → "(see Doe, 2020, p. 3)"."""

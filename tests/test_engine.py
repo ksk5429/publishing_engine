@@ -110,6 +110,31 @@ def test_names_in_citations_and_references():
             assert bib.format_reference(f"k{i}") == f"{full} (2020). T.", names
 
 
+def test_references_name_the_publisher():
+    """Of a book, a report, a thesis and a paper in proceedings. A DOI may be a link in the .bib file."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    entries = {
+        "@book{k, author = {Doe, Jane}, title = {Is it soil?}, publisher = {Example Press, Inc.}, year = {{2020}}}":
+            "Doe, J. (2020). Is it soil? Example Press, Inc.",
+        "@techreport{k, author = {{ISO}}, title = {A rule}, institution = {{ISO}}, year = {2020}}":
+            "ISO (2020). A rule.",
+        "@phdthesis{k, author = {Doe, Jane}, title = {A thesis}, school = {Example University}, year = {2020}}":
+            "Doe, J. (2020). A thesis. Example University.",
+        "@inproceedings{k, author = {Doe, Jane}, title = {A talk}, booktitle = {Proc. Soils}, pages = {1--9}, "
+        "organization = {Example Society}, year = {2020}}":
+            "Doe, J. (2020). A talk. Proc. Soils, 1\u20139. Example Society.",
+        "@article{k, author = {Doe, Jane}, title = {A paper}, journal = {Soils}, publisher = {Example Press}, "
+        "year = {2020}, doi = {https://doi.org/10.1000/1}}":
+            "Doe, J. (2020). A paper. Soils. https://doi.org/10.1000/1",
+        "@misc{k, title = {No author}}": "(?). No author."}
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        for entry, reference in entries.items():
+            bib_path.write_text(entry, encoding="utf-8")
+            assert BibFormatter(bib_path).format_reference("k") == reference
+
+
 def test_docx_engine_import():
     """DocxBuilder should import without errors."""
     from docx_engine import DocxBuilder
@@ -866,6 +891,7 @@ def run_all():
         test_citations,
         test_latex_in_bib_files,
         test_names_in_citations_and_references,
+        test_references_name_the_publisher,
         test_docx_engine_import,
         test_cell_properties_are_in_order,
         test_math_renderer_import,
