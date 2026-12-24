@@ -1,5 +1,8 @@
 # Publishing Engine
 
+> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works for its sample: today the 22 tests pass and all seven documents render from `sample/`, with and without `--validate`.
+> Checked by an AI agent on Windows with Python 3.11, 3.12, 3.13 and 3.14; not checked by a person.
+
 Python-based manuscript rendering pipeline for generating publication-quality DOCX files for SCI journal submission. No Quarto or LaTeX dependency -- builds Word documents entirely from Python.
 
 ## Features
@@ -27,18 +30,18 @@ Python-based manuscript rendering pipeline for generating publication-quality DO
 ## Quick Start
 
 ```bash
-pip install python-docx pybtex latex2mathml lxml pypandoc
+pip install -r requirements.txt
 
-# Render all 7 documents for a manuscript
+# Render the manuscript: full, text-only, and revised (when revision_marks.py exists)
 python engine/render_paper.py sample
 
 # Render with AI style validation (blocks if score > threshold)
 python engine/render_paper.py sample --validate --threshold 30
 
-# Render all papers with validation
+# Render every folder that holds a manuscript.qmd, with validation
 python engine/render_paper.py --all --validate
 
-# Render companion documents
+# Render the four companion documents (7 documents in all)
 python engine/render_figures_tables.py sample
 python engine/render_response.py sample
 python engine/render_coverletter.py sample
@@ -51,10 +54,10 @@ The `--validate` flag automatically runs [ai_style_checker](https://github.com/k
 
 ```bash
 # Check + render (continues regardless of score)
-python engine/render_paper.py paperB --validate
+python engine/render_paper.py sample --validate
 
 # Gate: block render if AI score exceeds threshold
-python engine/render_paper.py paperB --validate --threshold 30
+python engine/render_paper.py sample --validate --threshold 30
 
 # Works with --all (skips papers exceeding threshold)
 python engine/render_paper.py --all --validate --threshold 30
@@ -81,8 +84,11 @@ publishing_engine/
 │   ├── render_response.py       # Response to reviewers
 │   ├── render_supplementary.py  # Supplementary material
 │   └── render_coverletter.py    # Cover letter
-├── protocol.py                  # ManuscriptProtocol for pipeline integration
-├── sample/                      # Demo manuscript
+├── protocol.py                  # ManuscriptProtocol (vendored copy; the engine itself does not import it)
+├── sample/                      # Demo manuscript: invented authors, synthetic data
+│   └── make_figures.py          # Draws the three sample figures from synthetic numbers
+├── tests/
+│   └── test_engine.py           # 22 tests
 ├── requirements.txt
 └── README.md
 ```
@@ -110,8 +116,10 @@ bibliography: references.bib
 
 ## Dependencies
 
-- Python 3.10+
-- python-docx, pybtex, latex2mathml, lxml, pypandoc
+- Python 3.10+ (CI tests 3.11 to 3.14)
+- python-docx, pybtex, latex2mathml, lxml, pyyaml, pypandoc (see `requirements.txt`)
+- Optional: Microsoft Word's `MML2OMML.XSL` (used when found on Windows; otherwise a built-in MathML-to-OMML converter is used) and `pandoc` on `PATH` as a last fallback for equations
+- The sample figures script needs numpy and matplotlib
 
 ## Ecosystem
 
