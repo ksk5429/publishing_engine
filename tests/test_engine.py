@@ -340,6 +340,18 @@ def test_revised_text_is_marked():
         "WARNING:render_paper:revision_marks.py: no phrase of R3 is in the text"]
 
 
+def test_phrases_can_be_copied_from_the_source():
+    """With their dollar signs, stars, backslashes and backticks, and with the spaces around them."""
+    from unittest import TestCase
+    marks = {"R1": ["$\\pi_6$ stays"], "R2": ["a **bold** step of 5\\%"], "R3": ["see `__init__.py`"],
+             "R4": ["$5"], "R5": ["", " "], "R6": [" ste "], "R7": [" step\nof "]}
+    with TestCase().assertLogs("render_paper", "WARNING") as logs:
+        _render("Here $\\pi_6$ stays.\n\nIt is a **bold** step of 5\\%.\n\nNow see `__init__.py`.\n\nIt costs \\$5.",
+                revision_marks=marks)
+    not_found = [line.split("no phrase of ")[1] for line in logs.output if "phrase" in line]
+    assert not_found == ["R5 is in the text", "R6 is in the text"], not_found
+
+
 def test_numbers_and_cross_references():
     """Labels are read, not printed, and a reference has the number of the caption or heading."""
     text = _render(r"""# Introduction {#sec-intro}
@@ -774,6 +786,7 @@ def run_all():
         test_unknown_commands_in_formulas_are_named,
         test_display_equations_are_printed_once,
         test_revised_text_is_marked,
+        test_phrases_can_be_copied_from_the_source,
         test_numbers_and_cross_references,
         test_table_captions,
         test_figures_stand_alone,

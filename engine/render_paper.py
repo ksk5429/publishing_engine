@@ -276,13 +276,25 @@ def render_one(paper_name: str, include_figures: bool = True,
         if isinstance(item, (list, tuple)) and len(item) >= 3:
             nomenclature.append((str(item[0]), str(item[1]), str(item[2])))
 
+    def plain(text: str) -> str:
+        return re.sub(r"\s+", " ", re.sub(r"\\?\$", "", text)).lower()
+
+    def forms(phrase: str) -> tuple[str, str]:
+        """A phrase as it is, and without its Markdown if it is copied from the source.
+
+        Spaces around it belong to it, so that " pi " does not find "piles".
+        """
+        words = phrase.strip()
+        return plain(phrase), plain(phrase.replace(words, _clean_markdown(words))) if words else ""
+
+    marks = {cid: [form for phrase in phrases for form in forms(phrase)]
+             for cid, phrases in (revision_marks or {}).items()}
     marked: set[str] = set()  # the IDs in revision_marks whose phrases are in the text
 
     def revised(text: str) -> bool:
         """Whether a phrase of revision_marks is in this text."""
-        text = text.replace("$", "").lower()
-        found = {cid for cid, phrases in (revision_marks or {}).items()
-                 if any(phrase.lower() in text for phrase in phrases)}
+        text = plain(text)
+        found = {cid for cid, phrases in marks.items() if any(p.strip() and p in text for p in phrases)}
         marked.update(found)
         return bool(found)
 
