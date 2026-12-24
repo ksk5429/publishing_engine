@@ -824,6 +824,23 @@ def test_all_documents_show_the_numbers_of_the_reference_list():
         assert "As [2] and [3] did." in _read(render_supplementary(str(paper)))
 
 
+def test_supplement_lists_the_sources_that_only_it_cites():
+    """The reference list of the manuscript does not name them. Without such a source there is no list."""
+    import tempfile
+    from render_supplementary import render_supplementary
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, "---\ntitle: Mini\ncitation_style: numbered\n---\n\nBy [@kim].\n")
+        (paper / "references.bib").write_text("".join(
+            f"@article{{{name.lower()}, author = {{{name}, A.}}, title = {{T}}, year = {{2020}}}}\n"
+            for name in ("Cho", "Kim")), encoding="utf-8")
+        for methods, sources in (("As [@kim] and [@cho] did.", ["References", "[2] Cho, A. (2020). T."]),
+                                 ("As [@kim] did.", [])):
+            (paper / "supplementary.yaml").write_text(f"methods: {methods}\n", encoding="utf-8")
+            text = _read(render_supplementary(str(paper)))
+            assert methods.replace("@kim", "1").replace("@cho", "2") in text
+            assert [line for line in text if line == "References" or "(2020)" in line] == sources
+
+
 def test_credit_bolds_the_manuscript_authors():
     """CRediT names in bold are the manuscript's authors, not fixed names."""
     from docx_engine import DocxBuilder
@@ -977,6 +994,7 @@ def run_all():
         test_message_on_an_unreadable_responses_file,
         test_figures_and_tables_match_the_manuscript,
         test_all_documents_show_the_numbers_of_the_reference_list,
+        test_supplement_lists_the_sources_that_only_it_cites,
         test_credit_bolds_the_manuscript_authors,
         test_builder_leaves_no_temp_folder,
         test_all_discovers_paper_folders,

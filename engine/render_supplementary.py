@@ -30,7 +30,9 @@ def render_supplementary(paper_name: str) -> Path:
     paper_dir = PAPERS_DIR / paper_name
     meta, blocks = parse_qmd(paper_dir / "manuscript.qmd")
     own = take_sections(blocks)
-    inline = inline_formatter(meta, own, blocks, load_bib(paper_dir, meta))
+    bib = load_bib(paper_dir, meta)
+    inline = inline_formatter(meta, own, blocks, bib)
+    in_manuscript = len(bib.get_cited_references()) if bib else 0
     title = title_from_meta(meta, paper_dir.name)
 
     supp = meta.get("supplementary")
@@ -63,6 +65,10 @@ def render_supplementary(paper_name: str) -> Path:
         b.table([inline(h) for h in tbl_data["headers"]],
                 [[inline(cell) for cell in row] for row in tbl_data["rows"]],
                 caption_text=inline(tbl_data.get("caption", "")))
+
+    # The sources that only the supplement cites are not in the list of the manuscript
+    if bib and (more := bib.get_cited_references()[in_manuscript:]):
+        b.references_list(more)
 
     out_dir = paper_dir / "_output"
     out_dir.mkdir(parents=True, exist_ok=True)
