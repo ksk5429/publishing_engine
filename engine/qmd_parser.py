@@ -9,15 +9,20 @@ Block types: 'heading', 'paragraph', 'list_item', 'table', 'equation', 'figure'
 """
 from __future__ import annotations
 
+import logging
 import re
 import yaml
 from dataclasses import dataclass, field
 from pathlib import Path
 
+log = logging.getLogger("qmd_parser")
+
 # YAML header: from a "---" on the first line to the next line that is only "---" or "..."
 _FRONTMATTER = re.compile(r"---[ \t]*\n((?:.*\n)*?)(?:---|\.\.\.)[ \t]*(?:\n|$)")
 _LIST_ITEM = re.compile(r"([-*+]|\d+[.)])\s+(.+)")
 _TABLE_CAPTION = re.compile(r"(?:[Tt]able)?:(?!:)\s*")
+# A figure stands alone: behind its path there is nothing but its label. The path may hold "(1)"
+_FIGURE = re.compile(r"!\[((?:(?!!\[).)*)\]\(((?:[^()]|\([^()]*\))+)\)(?:\{.*\})?")
 
 # Inline formula, with the rules of Pandoc: no space inside the dollar signs and no digit after
 # them, so that "between $5 and $10" stays text. Only a single command or sign, as in "$\pm$5",
@@ -143,17 +148,22 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             i += 1
             continue
 
-        # Figure: ![caption](path){#fig-label}
-        m = re.match(r'^!\[(.*?)\]\((.+?)\)(?:\{.*\})?\s*$', stripped)
-        if m:
-            blocks.append(Block(
-                type="figure",
-                caption=m.group(1),
-                path=m.group(2),
-                label=_label(stripped, "fig"),
-            ))
-            i += 1
-            continue
+        # Figure: ![caption](path){#fig-label}. A long caption may go over several lines
+        if stripped.startswith("!["):
+            text, end = stripped, i + 1
+            while not (m := _FIGURE.fullmatch(text)) and end < len(lines) and _goes_on(lines[end]):
+                text += " " + lines[end].strip()
+                end += 1
+            if m:
+                blocks.append(Block(
+                    type="figure",
+                    caption=m.group(1),
+                    path=m.group(2),
+                    label=_label(text, "fig"),
+                ))
+                i = end
+                continue
+            log.warning("a picture that does not stand alone is printed as text: %s", stripped[:80])
 
         # Table row
         if stripped.startswith("|"):
