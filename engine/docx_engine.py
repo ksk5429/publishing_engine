@@ -41,7 +41,7 @@ from docx.oxml import OxmlElement
 from docx.shared import Pt, Inches, RGBColor
 
 from equation_handler import add_equation, inline_equation
-from qmd_parser import FORMULA
+from qmd_parser import FORMULA, as_list
 
 BODY_FONT = "Times New Roman"
 BODY_SIZE = Pt(11)
@@ -215,12 +215,9 @@ class DocxBuilder:
 
         # Build affiliation map: unique affiliations → letter labels (a, b, c...)
         affil_map: dict[str, str] = {}
-        label_idx = 0
         for au in self.authors:
-            aff = au.get("affiliation", "")
-            if aff and aff not in affil_map:
-                affil_map[aff] = chr(ord("a") + label_idx)
-                label_idx += 1
+            for aff in as_list(au.get("affiliation")):
+                affil_map.setdefault(aff, chr(ord("a") + len(affil_map)))
 
         # Author names in single line: "Name^a, Name^a,*"
         p = self.doc.add_paragraph()
@@ -237,8 +234,7 @@ class DocxBuilder:
             r.font.size = Pt(11)
             r.font.bold = True
             # Superscript affiliation label
-            aff = au.get("affiliation", "")
-            label = affil_map.get(aff, "")
+            label = ",".join(affil_map[aff] for aff in as_list(au.get("affiliation")))
             sup_text = label
             if au.get("corresponding"):
                 sup_text += ",*" if label else "*"
@@ -263,23 +259,21 @@ class DocxBuilder:
             r2.font.size = Pt(10)
             r2.font.italic = True
 
-        # Corresponding author email
-        corr = [a for a in self.authors if a.get("corresponding")]
-        if corr:
-            email = corr[0].get("email", "")
-            if email:
-                p = self.doc.add_paragraph()
-                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                p.paragraph_format.first_line_indent = Pt(0)
-                p.paragraph_format.space_before = Pt(4)
-                r = p.add_run("* Corresponding author: ")
-                r.font.name = BODY_FONT
-                r.font.size = SMALL_SIZE
-                r.font.color.rgb = GREY
-                r2 = p.add_run(email)
-                r2.font.name = BODY_FONT
-                r2.font.size = SMALL_SIZE
-                r2.font.color.rgb = NAVY
+        # Email of the corresponding author, or of all of them
+        emails = [a["email"] for a in self.authors if a.get("corresponding") and a.get("email")]
+        if emails:
+            p = self.doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.first_line_indent = Pt(0)
+            p.paragraph_format.space_before = Pt(4)
+            r = p.add_run(f"* Corresponding author{'s' if len(emails) > 1 else ''}: ")
+            r.font.name = BODY_FONT
+            r.font.size = SMALL_SIZE
+            r.font.color.rgb = GREY
+            r2 = p.add_run(", ".join(emails))
+            r2.font.name = BODY_FONT
+            r2.font.size = SMALL_SIZE
+            r2.font.color.rgb = NAVY
 
         # ── Abstract block (italic, indented, reduced size) ──
         if self.abstract_text:

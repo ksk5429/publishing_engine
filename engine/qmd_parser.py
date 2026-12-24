@@ -44,17 +44,52 @@ class Block:
     numbered: bool = True
 
 
+def as_list(value) -> list:
+    """An entry of a YAML header as a list. A single value may stand there without a list."""
+    if value is None or value == "":
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+# The parts of a name and of an affiliation in Quarto, in the order in which they are printed
+_NAME = ("given", "dropping-particle", "non-dropping-particle", "family")
+_AFFILIATION = ("department", "group", "name", "address", "city", "region", "state", "postal-code", "country")
+
+
 def authors_from_meta(meta: dict) -> list[dict]:
-    """Author dicts for DocxBuilder from the YAML `author:` entry, a list or a single author."""
+    """Author dicts for DocxBuilder from the YAML `author:` entry, a list or a single author.
+
+    An affiliation is a text or, as in Quarto, a mapping such as {name: ..., city: ...} or {ref: id}.
+    """
+    listed = [a if isinstance(a, dict) else {"name": a} for a in as_list(meta.get("author"))]
+    given = [as_list(a.get("affiliation")) + as_list(a.get("affiliations")) for a in listed]
+    by_id = {str(place["id"]): place for places in (as_list(meta.get("affiliations")), *given)
+             for place in places if isinstance(place, dict) and "id" in place}
+
+    def one_line(place) -> str:
+        if not isinstance(place, dict):
+            return str(place)
+        place = by_id.get(str(place.get("ref")), place)
+        return ", ".join(str(place[key]) for key in _AFFILIATION if place.get(key))
+
     authors = []
-    listed = meta.get("author") or []
-    for a in listed if isinstance(listed, list) else [listed]:
-        if isinstance(a, dict):
-            email = a.get("email", "")
-            authors.append({"name": a.get("name", ""), "affiliation": a.get("affiliation", ""),
-                            "email": email, "corresponding": bool(email)})
-        elif isinstance(a, str):
-            authors.append({"name": a, "affiliation": ""})
+    for a, places in zip(listed, given):
+        name = a.get("name") or ""
+        if isinstance(name, dict):  # {given: Jane, family: Doe}
+            name = name.get("literal") or " ".join(str(name[key]) for key in _NAME if name.get(key))
+        lines = [one_line(place) for place in places]
+        if not all(lines):
+            log.warning("an affiliation of %s is not printed: %s", name, places)
+        attributes = a.get("attributes") if isinstance(a.get("attributes"), dict) else {}
+        authors.append({"name": str(name), "affiliation": [line for line in lines if line],
+                        "email": str(a.get("email") or ""),
+                        "corresponding": a.get("corresponding", attributes.get("corresponding"))})
+    # If the header names no corresponding author, it is the first one with an address
+    if not any(a["corresponding"] for a in authors):
+        for a in authors:
+            if a["email"] and a["corresponding"] is None:
+                a["corresponding"] = True
+                break
     return authors
 
 

@@ -128,7 +128,7 @@ def render_coverletter(paper_name: str) -> Path:
 
     p = doc.add_paragraph()
     p.paragraph_format.first_line_indent = Pt(0)
-    r = p.add_run("\n".join(x for x in (signer.get("affiliation"), signer.get("email")) if x))
+    r = p.add_run("\n".join(x for x in (*signer.get("affiliation", []), signer.get("email")) if x))
     r.font.name = BODY_FONT
     r.font.size = Pt(10)
     r.font.color.rgb = RGBColor(0x55, 0x55, 0x55)

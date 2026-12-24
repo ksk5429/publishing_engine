@@ -582,6 +582,40 @@ def test_companion_documents_use_manuscript_authors():
             assert "Pat Tester" in text, render.__name__
 
 
+def test_authors_and_affiliations_as_in_quarto():
+    """A name in parts, and an affiliation as a list, a mapping or a reference. None gets lost unseen."""
+    from unittest import TestCase
+    header = """title: Mini
+author:
+  - name: {given: Jane, family: Doe}
+    affiliations:
+      - ref: lab
+      - {name: Example University, department: Soils, city: Example City}
+  - name: Lee Second
+    affiliation: Example Lab
+  - name: Kim Third
+    affiliations: [{ref: nowhere}]
+affiliations:
+  - {id: lab, name: Example Lab}"""
+    with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
+        text = _render("Text.", header=header)
+    assert text[2:5] == ["Jane Doe a,b, Lee Second a, Kim Third", "a Example Lab",
+                         "b Soils, Example University, Example City"], text[:6]
+    assert ["Kim Third" in line for line in logs.output] == [True], logs.output
+
+
+def test_only_the_corresponding_author_has_a_star():
+    """The authors that the header names, else the first one with an address. Every star has its address."""
+    header = ("title: Mini\nauthor:\n  - {name: Ann One, email: ann@example.org%s}\n"
+              "  - {name: Bo Two, email: bo@example.org%s}")
+    named = ", corresponding: true"
+    for marks, names, emails in ((("", ""), "Ann One *, Bo Two", "author: ann@example.org"),
+                                 (("", named), "Ann One, Bo Two *", "author: bo@example.org"),
+                                 ((named, named), "Ann One *, Bo Two *", "authors: ann@example.org, bo@example.org")):
+        text = _render("Text.", header=header % marks)
+        assert names in text and f"* Corresponding {emails}" in text, text[:5]
+
+
 def test_companion_documents_use_the_files_of_the_paper():
     """Answers to the reviewers, supplement and cover letter come from the paper's folder."""
     import tempfile
@@ -802,6 +836,8 @@ def run_all():
         test_empty_acknowledgements_uses_neutral_default,
         test_revision_author_is_first_author,
         test_companion_documents_use_manuscript_authors,
+        test_authors_and_affiliations_as_in_quarto,
+        test_only_the_corresponding_author_has_a_star,
         test_companion_documents_use_the_files_of_the_paper,
         test_companion_documents_hold_nothing_of_the_sample,
         test_figures_and_tables_match_the_manuscript,
