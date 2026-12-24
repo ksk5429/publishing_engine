@@ -55,31 +55,45 @@ logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", date
 log = logging.getLogger("render_paper")
 
 
-def _clean_markdown(text: str, bib: BibFormatter | None = None) -> str:
-    """Remove inline Markdown and resolve citations. Formulas stay as $...$ for DocxBuilder."""
-    # Take the formulas out first: a "*" inside a formula is not Markdown
-    formulas: list[str] = []
+# Text in which nothing is Markdown: a formula, a code span, a sign or a space behind a backslash.
+# "\," is the thin space of LaTeX, as in "5\,kN"
+_LITERAL = re.compile(FORMULA.pattern + r"|(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)"
+                      r"|\\(?P<sign>[^\w\s]|[_ ])")
+
+
+def _clean_markdown(text: str, bib: BibFormatter | None = None,
+                    maps: dict[str, dict[str, str]] | None = None) -> str:
+    """Remove inline Markdown, resolve citations and, with maps, cross-references.
+
+    For DocxBuilder a formula stays as $...$, and any other dollar sign in a literal is \\$.
+    """
+    literals: list[str] = []
 
     def _take_out(m):
-        formulas.append(m.group())
-        return f"\x00{len(formulas) - 1}\x00"
+        if m["code"]:
+            literals.append(m["code"].strip().replace("$", r"\$"))
+        elif m["sign"]:
+            literals.append({"$": r"\$", " ": "\u00a0", ",": "\u00a0"}.get(m["sign"], m["sign"]))
+        else:
+            literals.append(m.group())
+        return f"\x00{len(literals) - 1}\x00"
 
-    text = FORMULA.sub(_take_out, text)
-    # Bold/italic markdown
-    text = re.sub(r'\*\*(.+?)\*\*', r'\1', text)
-    text = re.sub(r'\*(.+?)\*', r'\1', text)
+    text = _LITERAL.sub(_take_out, text)
+    # Bold/italic markdown. A star beside a space marks nothing: "5 * 3", "* p < 0.05"
+    text = re.sub(r"\*\*(?![\s*])(.+?)(?<![\s*])\*\*", r"\1", text)
+    text = re.sub(r"(?<!\*)\*(?![\s*])(.+?)(?<![\s*])\*(?!\*)", r"\1", text)
     text = re.sub(r'(?<!\w)(__?)(?=\S)(.+?)(?<=\S)\1(?!\w)', r'\2', text)
-    # Code spans
-    text = re.sub(r'`(.+?)`', r'\1', text)
     # Quarto cross-ref and attribute tags
     text = re.sub(r'\{#[\w-]+\}', '', text)
     text = re.sub(r'\{[^}]*width=[^}]*\}', '', text)
     # Citations
     if bib:
         text = bib.resolve_citations(text)
+    if maps:
+        text = _resolve_crossrefs(text, maps)
     # Cleanup
     text = re.sub(r'\s+', ' ', text).strip()
-    return re.sub(r"\x00(\d+)\x00", lambda m: formulas[int(m.group(1))], text)
+    return re.sub(r"\x00(\d+)\x00", lambda m: literals[int(m.group(1))], text)
 
 
 def _is_note(text: str) -> bool:
@@ -191,7 +205,7 @@ def inline_formatter(meta: dict, own: dict[str, list[str]], blocks: list[Block],
                 texts += [block.text, *block.headers, *(c for row in block.rows for c in row), block.caption]
         for text in texts:
             _clean_markdown(str(text), bib)
-    return lambda text: _resolve_crossrefs(_clean_markdown(str(text), bib), maps)
+    return lambda text: _clean_markdown(str(text), bib, maps)
 
 
 def load_bib(paper_dir: Path, meta: dict) -> BibFormatter | None:
@@ -213,8 +227,10 @@ def load_bib(paper_dir: Path, meta: dict) -> BibFormatter | None:
 
 def _shorten(caption: str, length: int = 80) -> str:
     """Cut a caption, but not inside a formula."""
-    short = caption[:length]
-    return short[:short.rindex("$")] if short.count("$") % 2 else short
+    for formula in FORMULA.finditer(caption):
+        if formula.start() < length < formula.end():
+            length = formula.start()
+    return caption[:length].rstrip("\\")
 
 
 def render_one(paper_name: str, include_figures: bool = True,

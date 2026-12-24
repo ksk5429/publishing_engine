@@ -425,6 +425,20 @@ def test_text_beside_other_blocks():
     assert "note" not in "".join(text)
 
 
+def test_literal_text_stays_as_typed():
+    """Code spans, a sign behind a backslash, and stars that mark nothing. As in Pandoc."""
+    text = _render("Use `__init__.py`, `@cite`, `@fig-a` and `a*b*c for $5`.\n\n"
+                   "A 5\\% slope, A \\& B, snake\\_case, mail\\@home, 5\\,kN and \\*no* star.\n\n"
+                   "5 * 3 * 2, but ***both*** and **bold *nested***; * p < 0.05; ** p < 0.01.\n\n"
+                   "| A |\n|---|\n| 0.51*** |\n\n"
+                   f"![It costs \\$5 and {'a' * 60} $x_1 = 5$.](a.png)")
+    for line in ("Use __init__.py, @cite, @fig-a and a*b*c for $5.",
+                 "A 5% slope, A & B, snake_case, mail@home, 5\u00a0kN and *no* star.",
+                 "5 * 3 * 2, but both and bold nested; * p < 0.05; ** p < 0.01.", "0.51***",
+                 f"[Fig. 1. It costs $5 and {'a' * 60}  \u2014 see companion figures document]"):
+        assert line in text, (line, text)
+
+
 def test_errors_name_the_place():
     """An equation without its closing "$$", and a table row with too many cells."""
     for body, place in (("$$a = b\n\nMore text.", "$$a = b"),
@@ -750,6 +764,7 @@ def run_all():
         test_table_captions,
         test_figures_stand_alone,
         test_text_beside_other_blocks,
+        test_literal_text_stays_as_typed,
         test_errors_name_the_place,
         test_render_sections_once,
         test_own_statements_replace_the_defaults,
