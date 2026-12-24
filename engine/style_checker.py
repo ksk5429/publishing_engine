@@ -8,8 +8,11 @@ Usage:
     python engine/style_checker.py sample
 """
 from __future__ import annotations
-import argparse, logging, re
+import argparse, logging, re, sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from qmd_parser import split_frontmatter
 
 PAPERS_DIR = Path(__file__).parent.parent
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", datefmt="%H:%M:%S")
@@ -37,12 +40,11 @@ STRUCTURAL_CHECKS = [
 
 def check_style(paper_name: str) -> list[dict]:
     qmd = PAPERS_DIR / paper_name / "manuscript.qmd"
-    text = qmd.read_text(encoding="utf-8", errors="replace")
-    if text.startswith("---"):
-        text = text[text.find("---", 3) + 3:]
+    _, text = split_frontmatter(qmd)
+    header_lines = len(qmd.read_text(encoding="utf-8").split("\n")) - len(text.split("\n"))
 
     issues = []
-    for line_num, line in enumerate(text.split("\n"), 1):
+    for line_num, line in enumerate(text.split("\n"), header_lines + 1):
         for pattern, description in AI_PATTERNS:
             for m in re.finditer(pattern, line, re.IGNORECASE):
                 issues.append({

@@ -223,6 +223,27 @@ def _render(body, header="title: Mini", **options):
         return _read(render_one(str(paper), **options))
 
 
+def test_yaml_header():
+    """A "---" inside the title does not end the header, and a broken header is an error."""
+    text = _render("Text.", header='title: "Frames --- a short test"\nauthor: Jane Doe')
+    assert text[0] == "Frames --- a short test" and text[2] == "Jane Doe", text[:3]
+    try:
+        _render("Text.", header="title: a: b")
+    except ValueError as e:
+        assert "YAML header" in str(e) and "line 2" in str(e)
+    else:
+        raise AssertionError("no error for a broken header")
+
+
+def test_style_checker_gives_the_lines_of_the_file():
+    """The YAML header counts, so that the number leads to the right line in an editor."""
+    import tempfile
+    from style_checker import check_style
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, "---\ntitle: Mini\n---\n\nMoreover, this is a test.\n")
+        assert [issue["line"] for issue in check_style(str(paper))] == [5]
+
+
 def test_formulas_inside_text():
     """A formula in $...$ is shown completely, an amount of money stays text."""
     text = _render("With $\\Delta f_1$ and $\\alpha_2 = 5$ it costs between $5 and $10.\n\n"
@@ -380,6 +401,8 @@ def run_all():
         test_clean_markdown_crossrefs,
         test_sample_exists,
         test_sample_parse,
+        test_yaml_header,
+        test_style_checker_gives_the_lines_of_the_file,
         test_formulas_inside_text,
         test_display_equations_are_printed_once,
         test_render_sections_once,

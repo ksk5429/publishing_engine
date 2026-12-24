@@ -15,6 +15,9 @@ import yaml
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# YAML header: from a "---" on the first line to the next line that is only "---" or "..."
+_FRONTMATTER = re.compile(r"---[ \t]*\n((?:.*\n)*?)(?:---|\.\.\.)[ \t]*(?:\n|$)")
+
 # Inline formula, with the rules of Pandoc: no space inside the dollar signs and no digit after
 # them, so that "between $5 and $10" stays text. Only a single command or sign, as in "$\pm$5",
 # may stand before a digit. A dollar sign can also be written as \$.
@@ -36,9 +39,10 @@ class Block:
 
 
 def authors_from_meta(meta: dict) -> list[dict]:
-    """Author dicts for DocxBuilder from the YAML `author:` list."""
+    """Author dicts for DocxBuilder from the YAML `author:` entry, a list or a single author."""
     authors = []
-    for a in meta.get("author") or []:
+    listed = meta.get("author") or []
+    for a in listed if isinstance(listed, list) else [listed]:
         if isinstance(a, dict):
             email = a.get("email", "")
             authors.append({"name": a.get("name", ""), "affiliation": a.get("affiliation", ""),
@@ -48,21 +52,21 @@ def authors_from_meta(meta: dict) -> list[dict]:
     return authors
 
 
-def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
-    text = qmd_path.read_text(encoding="utf-8")
+def split_frontmatter(path: Path) -> tuple[dict, str]:
+    """Read a file and split it into its YAML header and the text below."""
+    text = path.read_text(encoding="utf-8-sig")
+    header = _FRONTMATTER.match(text)
+    if not header:
+        return {}, text
+    try:
+        # "\n" stands for the first line, so that an error message names the line of the file
+        return yaml.safe_load("\n" + header.group(1)) or {}, text[header.end():]
+    except yaml.YAMLError as e:
+        raise ValueError(f"The YAML header of {path} is not valid: {e}") from e
 
-    # Split YAML frontmatter
-    if text.startswith("---"):
-        end = text.find("---", 3)
-        yaml_text = text[3:end]
-        body = text[end + 3:]
-        try:
-            meta = yaml.safe_load(yaml_text) or {}
-        except yaml.YAMLError:
-            meta = {}
-    else:
-        meta = {}
-        body = text
+
+def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
+    meta, body = split_frontmatter(qmd_path)
 
     blocks: list[Block] = []
     lines = body.split("\n")
