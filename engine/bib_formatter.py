@@ -50,6 +50,27 @@ def _plain(latex: str) -> str:
     return re.sub(r"\x00(\d+)\x00", lambda m: f"${parts[int(m[1])]}$", text)
 
 
+def _last_name(person) -> str:
+    """The family name with its particle, such as "van der Berg"."""
+    return _plain(" ".join(person.prelast_names + person.last_names))
+
+
+def _full_name(person) -> str:
+    """The family name and all initials: "Cross, E. J."."""
+    given = re.sub(r"\.(?=\w)", ". ", _plain(" ".join(person.first_names + person.middle_names)))
+    # Jean-Pierre is J.-P. A particle behind the first name, as in "Berg, Jan van den", stays
+    initials = re.sub(r"(?<= )[a-z]\w+|(\w)[\w'\u2019]*\.?", lambda m: f"{m[1]}." if m[1] else m[0], given)
+    lineage = _plain(" ".join(person.lineage_names))
+    return ", ".join(part for part in (_last_name(person), initials, lineage) if part)
+
+
+def _join(names: list[str], most: int, sign: str) -> str:
+    """Join names. More than `most`, and "and others" in the .bib file, are "et al."."""
+    if len(names) > most or "others" in names[1:]:
+        return f"{names[0]} et al."
+    return sign.join(names)
+
+
 class BibFormatter:
     def __init__(self, bib_path: Path, style: str = "authoryear"):
         """style: 'authoryear' → (Author, Year) or 'numbered' → [1]"""
@@ -61,27 +82,10 @@ class BibFormatter:
         self._cited_set: set[str] = set()
 
     def _author_str(self, persons) -> str:
-        if not persons:
-            return ""
-        names = []
-        for p in persons:
-            last = _plain(" ".join(p.last_names))
-            firsts = " ".join(n[0] + "." for n in _plain(" ".join(p.first_names)).split())
-            names.append(f"{last}, {firsts}".strip(", "))
-        if len(names) <= 3:
-            return ", ".join(names)
-        return f"{names[0]} et al."
+        return _join([_full_name(p) for p in persons], 3, ", ")
 
     def _short_author(self, persons) -> str:
-        if not persons:
-            return "?"
-        last = _plain(" ".join(persons[0].last_names))
-        if len(persons) > 2:
-            return f"{last} et al."
-        elif len(persons) == 2:
-            second = _plain(" ".join(persons[1].last_names))
-            return f"{last} and {second}"
-        return last
+        return _join([_last_name(p) for p in persons], 2, " and ") or "?"
 
     def format_citation(self, key: str) -> str:
         entry = self.db.entries.get(key)

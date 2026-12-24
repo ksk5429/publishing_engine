@@ -90,6 +90,26 @@ def test_latex_in_bib_files():
             "Géotechnique, 1, 1\u20139. https://doi.org/10.1000/a_b--c"]
 
 
+def test_names_in_citations_and_references():
+    """A particle, all initials, "Jr." and "and others" belong to the names."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    cases = {"Cross, Elizabeth J. and Worden, K.E.": ("Cross and Worden", "Cross, E. J., Worden, K. E."),
+             "van der Berg, Jean-Pierre": ("van der Berg", "van der Berg, J.-P."),
+             "Berg, Jan K. van den": ("Berg", "Berg, J. K. van den"),
+             "King, Jr., Martin Luther": ("King", "King, M. L., Jr."),
+             "Doe, Jane and others": ("Doe et al.", "Doe, J. et al."),
+             "One, A. and Two, B. and Three, C.": ("One et al.", "One, A., Two, B., Three, C.")}
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        bib_path.write_text("\n".join(f"@misc{{k{i}, author = {{{names}}}, title = {{T}}, year = {{2020}}}}"
+                                      for i, names in enumerate(cases)), encoding="utf-8")
+        bib = BibFormatter(bib_path)
+        for i, (names, (short, full)) in enumerate(cases.items()):
+            assert bib.resolve_citations(f"[@k{i}]") == f"({short}, 2020)", names
+            assert bib.format_reference(f"k{i}") == f"{full} (2020). T.", names
+
+
 def test_docx_engine_import():
     """DocxBuilder should import without errors."""
     from docx_engine import DocxBuilder
@@ -845,6 +865,7 @@ def run_all():
         test_bib_formatter_author_parsing,
         test_citations,
         test_latex_in_bib_files,
+        test_names_in_citations_and_references,
         test_docx_engine_import,
         test_cell_properties_are_in_order,
         test_math_renderer_import,
