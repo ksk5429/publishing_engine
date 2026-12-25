@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (2026-12-25)
+## Unreleased (2026-12-26)
 
 The documents change: render your papers again and read them before you send them.
 

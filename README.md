@@ -1,6 +1,6 @@
 # Publishing Engine
 
-> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works: today the 187 tests pass, and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016. 568 of 587 public manuscripts written for Quarto render as well; for the others the engine names the reason, mostly an included file that was not at hand.
+> **Status, 26 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works: today the 187 tests pass, and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016. 568 of 587 public manuscripts written for Quarto render as well; for the others the engine names the reason, mostly an included file that was not at hand.
 > Checked by an AI agent on Windows with Python 3.10 to 3.15; not checked by a person.
 
 Python-based manuscript rendering pipeline for generating publication-quality DOCX files for SCI journal submission. No Quarto or LaTeX dependency -- builds Word documents entirely from Python.
