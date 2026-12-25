@@ -30,6 +30,7 @@ The documents change: render your papers again and read them before you send the
 - A YAML header with `---` inside a value is read to its end, and one with tabs or `!expr` is read at all. `author: Jane Doe` without a list is one author
 - A broken header, an equation or a code block without its end and a table row with too many cells are errors that name the header, the equation, the block or the row. A file that is not UTF-8 is named, too
 - A paper whose sections begin with `##` has the numbers 1 and 1.1 instead of 0.1 and 0.1.1. A number that is typed in front of a heading or a caption is no longer printed beside that of the engine, "1. 1. 1." in a list is 1, 2, 3, and the title of a callout has no number
+- The hint how to fill the table of contents disappears when Word fills it
 - Comments (`<!-- -->`) and code between `~~~` or four backticks are not printed, nor is a line `---`
 - Code spans, web addresses, `\%` and `\&`, the stars in "5 * 3 * 2" and "0.51***", signs such as `&mu;`, spans such as `[mice]{.pkg}` and underlined headings are printed as Pandoc reads them
 
@@ -56,7 +57,7 @@ The documents change: render your papers again and read them before you send the
 - The caption of a table stands above or below it, also with a blank line between them, and a caption may go over several lines
 - A `|` inside a formula or a code span does not end a table cell, an empty cell keeps its place, and a line that begins with `|` is a table only above `|---|---|`
 - The nomenclature has no table number, so tables are numbered as in the text and in `figures_and_tables.docx`. A picture or a table without a caption and a label has none either
-- A picture and a table stay on one page with their captions, no picture is larger than the page, and `figures_and_tables.docx` and the supplement have no empty page
+- A picture and a table stay on one page with their captions, no picture is larger than the page, and `figures_and_tables.docx` and the supplement have no empty page. `figures_and_tables.docx` has no table of contents, which would be empty
 - The document shows the picture that the paper names, not an older PNG of the same name. A damaged picture gets a placeholder, and one that is stored in the text (`data:image/png;base64,`) is not printed as one endless word, at which Word hung
 - Borders and shading of tables follow the order of the file format
 
@@ -73,7 +74,7 @@ The documents change: render your papers again and read them before you send the
 
 ### Changed
 - Sample: invented authors (example.org), synthetic data and figures drawn by `sample/make_figures.py`, new reviewer comments and responses; sample documents rendered again
-- CI runs the 139 tests and renders all seven sample documents on Python 3.10 to 3.15 with actions v7
+- CI runs the 140 tests and renders all seven sample documents on Python 3.10 to 3.15 with actions v7
 - `--validate` gives a warning if ai_style_checker is not found
 - `pypandoc` is no longer required
 - `engine/math_renderer.py` names its source and license (markdocx, MIT)

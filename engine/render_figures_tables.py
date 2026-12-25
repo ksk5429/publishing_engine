@@ -47,6 +47,7 @@ def render_figures_tables(paper_name: str) -> Path:
         abstract="This companion document contains all figures and tables for the manuscript, "
                  "presented at full page width for review. Figure and table numbers correspond "
                  "to those cited in the main text.",
+        contents=False,  # it would list headings, and there are none
     )
 
     fig_count = 0
@@ -55,7 +56,7 @@ def render_figures_tables(paper_name: str) -> Path:
     for block in blocks:
         if block.type == "figure":
             fig_count += 1
-            if fig_count + tbl_count > 1:  # the first one stands on the page behind the contents
+            if fig_count + tbl_count > 1:  # the first one stands on the page behind the title
                 b.page_break()
             b.figure(find_picture(paper_dir, block.path), inline(block.caption), width=6.3,
                      numbered=block.numbered)

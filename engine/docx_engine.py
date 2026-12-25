@@ -192,6 +192,7 @@ class DocxBuilder:
         keywords: list[str] | None = None,
         highlights: list[str] | None = None,
         abstract_revised_by: str = "",
+        contents: bool = True,
     ):
         self.doc = Document()
         self.title = title
@@ -208,6 +209,8 @@ class DocxBuilder:
         self._ins_num = 0
         self._configure()
         self._title_page()
+        if contents:
+            self._table_of_contents()
 
     def _configure(self):
         section = self.doc.sections[0]
@@ -369,7 +372,8 @@ class DocxBuilder:
 
         self.doc.add_page_break()
 
-        # ── Table of Contents field (user updates in Word via F9) ──
+    def _table_of_contents(self):
+        """A field that the user updates in Word (F9). The contents then stand in the place of the hint."""
         p = self.doc.add_paragraph()
         p.paragraph_format.first_line_indent = Pt(0)
         r = p.add_run("Table of Contents")
@@ -398,7 +402,7 @@ class DocxBuilder:
         r._r.append(instr)
         r._r.append(fld_sep)
         toc_para._p.append(placeholder_r)
-        r._r.append(fld_end)
+        toc_para.add_run()._r.append(fld_end)
 
         self.doc.add_page_break()
 

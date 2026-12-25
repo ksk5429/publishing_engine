@@ -2352,7 +2352,22 @@ def test_companion_documents_have_no_empty_page():
         for render in (render_figures_tables, render_supplementary):
             breaks = ["page" in [b.get(qn("w:type")) for b in p.iter(qn("w:br"))]
                       for p in Document(str(render(str(paper)))).element.body]
-            assert sum(breaks) == 3 and [True, True] not in [breaks[i:i + 2] for i in range(len(breaks))]
+            # Behind the title, between the two tables or pictures, and behind the table of contents if there is one
+            assert sum(breaks) == (2 if render is render_figures_tables else 3), breaks
+            assert [True, True] not in [breaks[i:i + 2] for i in range(len(breaks))]
+
+
+def test_the_table_of_contents_takes_the_place_of_its_hint():
+    """Word writes it between the marks "separate" and "end". The hint stood behind them and stayed in the paper."""
+    import tempfile
+    from docx import Document
+    from docx.oxml.ns import qn
+    from render_paper import render_one
+    with tempfile.TemporaryDirectory() as tmp:
+        document = Document(str(render_one(str(_mini_paper(tmp)))))
+    field = next(p for p in document.element.body.iter(qn("w:p")) if any("TOC" in i.text for i in p.iter(qn("w:instrText"))))
+    parts = [part.text or part.get(qn("w:fldCharType")) for part in field.iter(qn("w:instrText"), qn("w:t"), qn("w:fldChar"))]
+    assert [part.split()[0] for part in parts] == ["begin", "TOC", "separate", "Right-click", "end"], parts
 
 
 def test_all_documents_show_the_numbers_of_the_reference_list():
