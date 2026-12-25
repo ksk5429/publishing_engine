@@ -1647,7 +1647,7 @@ def test_every_sentence_of_a_reviewer_is_kept_or_named():
     """Only a line without other words is a heading, and an ID may have a full stop behind it."""
     import tempfile
     from unittest import TestCase
-    from render_response import parse_comments
+    from render_response import log, parse_comments
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "Reviewers_Comments.txt"
         path.write_text("COMMENTS ON THE PAPER\n\nReviewer #1: The paper is good.\nMore of it.\nR1.1: One, as\n"
@@ -1656,12 +1656,36 @@ def test_every_sentence_of_a_reviewer_is_kept_or_named():
                         encoding="utf-8")
         with TestCase().assertLogs("response", "WARNING") as logs:
             items = parse_comments(path)
+
+        def read(text: str) -> tuple[list[str], str]:
+            path.write_text(text, encoding="utf-8")
+            with TestCase().assertLogs("response") as found:
+                log.info("-")  # assertLogs needs one message
+                comments = [item["comment"] for item in parse_comments(path)]
+            return comments, "\n".join(found.output)
+
+        for heading in ("Reviewer #2 (Public Review):", "Reviewer: 2", "Referee #2", "Reviewer B", "**Reviewer 2**",
+                        "Reviewer #2 (Evidence, reproducibility and clarity (Required)):", "Reviewer 2 (Major revision)",
+                        "Reviewer 2, Dr. Doe", "Minor comments:", "Editor:"):
+            comments, message = read(f"Reviewer 1\nR1.1: One.\n{heading}\nNot supported.\nR2.1: Two.\n")
+            assert comments == ["One.", "Two."] and "Not supported." in message, (heading, comments, message)
+        for line in ("2nd Reviewer", "Comments from Reviewer 2", "Major points", "Comment 2: Why?", "R1-2: Why?"):
+            comments, message = read(f"Reviewer 1\nR1.1: One.\n{line}\n")
+            assert comments == [f"One. {line}"] and f'"{line}" to R1.1' in message, (line, comments, message)
+        for comment in ("R1.2: Two", "R1.2 - Two", "(R1.2) Two", "[R1.2] Two", "**R1.2:** Two", "- r1.2: Two", "R 1.2: Two"):
+            assert read(f"Reviewer 1\nR1.1: One.\n{comment}\n") == (["One.", "Two"], "INFO:response:-"), comment
+        assert read("R1.1: -5 °C is low.\nR1.2: .05 is high.\nR1.3 ...and this?\nR1.4: It is\n= 5 kN.\nR1.5: As\nReviewer 2.\n")[0] == [
+            "-5 °C is low.", ".05 is high.", "...and this?", "It is = 5 kN.", "As Reviewer 2."]
+        comments, message = read("A title\n=======\nEditor:\nToo long.\nReviewer 2\nR1.1: One.\n")
+        assert comments == ["One."] and "Too long." in message and "A title" not in message, message
+        assert "R1.1 below Reviewer 2" in message, message
     assert [(item["reviewer"][-1], item["id"], item["comment"]) for item in items] == [
         ("1", "R1.1", "One, as Reviewer 2 also says, unclear."), ("1", "R1.2", "Two."), ("1", "R1.3a", "Three"),
         ("1", "R1.4", "Four, see R1.1. Table 1.2 is new."), ("2", "R2.1", "One."), ("3", "R3.1", "One."),
         ("3", "R3.1", "Two.")], items
-    assert "Reviewer #1: The paper is good. (and 1 more lines)" in logs.output[0], logs.output
-    assert "several comments have the ID R3.1" in logs.output[1] and len(logs.output) == 2, logs.output
+    assert "COMMENTS" not in logs.output[0] and "Reviewer #1: The paper is good. | More of it." in logs.output[0], logs.output
+    assert '"Reviewer 2 also says, unclear." to R1.1' in logs.output[1], logs.output
+    assert "several comments have the ID R3.1" in logs.output[2] and len(logs.output) == 3, logs.output
 
 
 def test_files_that_are_not_utf8_are_named():
