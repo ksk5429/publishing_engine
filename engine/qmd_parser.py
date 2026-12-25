@@ -171,6 +171,8 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
 
     # Comments are notes for the author, not part of the paper
     body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+    # The data of a picture that is stored in the text. Word hangs at such a long word
+    body = re.sub(r"(?<=;base64,)[A-Za-z0-9+/=]{99,}", "\u2026", body)
 
     blocks: list[Block] = []
     lines = body.split("\n")

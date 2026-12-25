@@ -679,12 +679,14 @@ def test_figures_stand_alone():
     with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
         text = _render("![The setup (plan view)\nof the test.](a.png){#fig-setup}\n![A result.](b (1).png)\n"
                        "See @fig-setup.\n\n![logo](c.png) is the\nlogo (small)\n\n![1](d.png) ![2](e.png)\n\n"
-                       "Our ![f logo](f.png).\n\n| ![g](g.png) |\n|---|\n| 1 |\n\nThe code `![h](h.png)` shows it.")
+                       "Our ![f logo](f.png).\n\n| ![g](g.png) |\n|---|\n| 1 |\n\nThe code `![h](h.png)` shows it.\n\n"
+                       f"- ![](j.png;base64,{'iVBO' * 5000})\n\n![Stored.](data:image/png;base64,{'iVBO' * 5000})")
     for line in ("[Fig. 1. The setup (plan view) of the test. — see companion figures document]",
                  "[Fig. 2. A result. — see companion figures document]", "See Fig. 1.",
-                 "![logo](c.png) is the logo (small)", "![1](d.png) ![2](e.png)"):
+                 "![logo](c.png) is the logo (small)", "![1](d.png) ![2](e.png)", "\u2022 ![](j.png;base64,\u2026)",
+                 "[Fig. 3. Stored. \u2014 see companion figures document]"):
         assert text.count(line) == 1, (line, text)
-    assert [line.split("](")[1][0] for line in logs.output] == ["c", "d", "f", "g"], logs.output
+    assert [line.split("](")[1][0] for line in logs.output] == ["c", "d", "f", "g", "j"], logs.output
 
 
 def test_text_beside_other_blocks():
