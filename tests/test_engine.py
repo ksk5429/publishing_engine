@@ -363,11 +363,31 @@ def _render(body, header="title: Mini", **options):
         return _read(render_one(str(paper), **options))
 
 
+def _render_file(text, name="render_paper", **files):
+    """Run one of the renderers on a manuscript with this text and, beside it, the files name__yaml=text."""
+    import importlib
+    import tempfile
+    module = importlib.import_module(name)
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, text)
+        for file, content in files.items():
+            (paper / file.replace("__", ".")).write_text(content, encoding="utf-8")
+        return _read(getattr(module, "render_one" if name == "render_paper" else name)(str(paper)))
+
+
 def test_yaml_header():
     """A "---" inside the title does not end the header, and a broken header is an error."""
     text = _render("Text.", header='title: "Frames --- a short test"\nauthor: \tJane Doe\t\nparams: {n: !expr nrow(x)}')
     assert text[0] == "Frames --- a short test" and text[2] == "Jane Doe", text[:3]
     assert "Text." in _render("Text.", header="title: Mini\ndate: 2023-02-29")  # not our matter
+    # Notes, empty lines and code can stand above it, and more entries below it
+    for above in ("\n\n", "<!-- a\nnote -->\n", "```{r}\nx <- 1\n```\n\n"):
+        for more in ("", "\n---\nnocite: |\n  @doe2020\n---\n", "\n---\nshort-title: S\n...\n\n"):
+            text = _render_file(f"{above}---\ntitle: Frames <!-- or\nPiles? -->\n---\n\nText.\n{more}\nMore.\n")
+            assert text[0] == "Frames" and [t for t in text if t in ("Text.", "More.")] == ["Text.", "More."], text
+            assert not any("---" in line or "@doe" in line for line in text), text
+    text = _render("One.\n\n---\nTwo, and no entry.\n---\n\nThree.\n\n---\n\nFour: yes.\n\n---\n")
+    assert "--- Two, and no entry. ---" in text and "Four: yes." in text, text
     for header, reason in (("title: a: b", "line 2"), ("title Mini", 'not "title Mini"'), ("- title", 'not "title"'),
                            ("title: a\nauthor: b\ntitle: c", 'title" stands there twice')):
         try:
@@ -1506,6 +1526,29 @@ def test_values_stay_as_they_are_typed():
         assert text[text.index("S1"):][:4] == ["S1", "No", "1:50", "1.50"], text
         text = _read(render_coverletter(str(paper)))
         assert 'Submission of "Mini"' in text and "In 2026 at {place}." in text and "EditorJournal X" in text, text
+
+
+def test_what_yaml_would_change_is_kept_or_named():
+    """An interval, "Null", a formula in double quotes, a value with " #2" and a note in <!-- -->."""
+    from unittest import TestCase
+    table = ("tables:\n  - headers: [Model, Interval]\n    rows:\n      - [Null, [0.12, 0.45]]\n"
+             "methods:\n  - We used sieve #200.  # a note\n  - 'We used sieve #300.' # 2\n  - B. <!-- C. -->\n")
+    with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
+        text = _render_file(_MINI_QMD, "render_supplementary", supplementary__yaml=table)
+    assert text[text.index("Null") + 1] == "[0.12, 0.45]" and "We used sieve #300." in text and "B." in text, text
+    assert len(logs.output) == 1 and 'line 6: YAML takes "#200.  # a note"' in logs.output[0], logs.output
+    names = {"alpha": "α", "beta": "β", "theta": "θ", "nu": "ν", "rho": "ρ", "Lambda": "Λ", "xi": "ξ", "upsilon": "υ", "gamma": "γ"}
+    text = _render("Text.", header='title: "Of $\\\\pi$ and $\\theta$"\nnomenclature:\n' + "".join(
+        f'  - ["$\\{name}$", "[\\"-\\"]", "Symbol\\t{name}, [0, 1]"]\n' for name in names))
+    assert text[0] == "Of π and θ", text[0]
+    for name, sign in names.items():
+        assert text[text.index(sign):][:3] == [sign, '["-"]', f"Symbol {name}, [0, 1]"], (name, text)
+    try:
+        _render("Text.", header='title: Mini\nabstract: "The angle \\alpha"')
+    except ValueError as e:
+        assert "line 3" in str(e) and "single quotes" in str(e), str(e)
+    else:
+        raise AssertionError("no error for a backslash in double quotes")
 
 
 def test_every_sentence_of_a_reviewer_is_kept_or_named():

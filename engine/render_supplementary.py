@@ -14,7 +14,7 @@ import argparse, logging, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import DocxBuilder
-from qmd_parser import as_list, authors_from_meta, parse_qmd, read_text, read_yaml, title_from_meta
+from qmd_parser import as_cell, as_list, authors_from_meta, parse_qmd, read_text, read_yaml, title_from_meta
 from render_paper import inline_formatter, load_bib, take_sections
 
 PAPERS_DIR = Path(__file__).parent.parent
@@ -80,7 +80,7 @@ def render_supplementary(paper_name: str) -> Path:
         if i or methods:
             b.page_break()
         b.table([inline(h) for h in tbl_data["headers"]],
-                [[inline(cell) for cell in row] for row in tbl_data["rows"]],
+                [[inline(as_cell(cell)) for cell in row] for row in tbl_data["rows"]],
                 caption_text=inline(tbl_data.get("caption", "")))
 
     # The sources that only the supplement cites are not in the list of the manuscript

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+import string
 import yaml
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,11 +20,15 @@ log = logging.getLogger("qmd_parser")
 
 # YAML header: from a "---" on the first line to the next line that is only "---" or "..."
 _FRONTMATTER = re.compile(r"---[ \t]*\n((?:.*\n)*?)(?:---|\.\.\.)[ \t]*(?:\n|$)")
+# What can stand above it: empty lines, notes and code
+_ABOVE_HEADER = re.compile(r"(?:[ \t]*\n|<!--.*?-->|```.*?\n[ \t]*```[ \t]*(?=\n|$))*", re.DOTALL)
 _LIST_ITEM = re.compile(r"([-*+]|\d+[.)])\s+(.+)")
 _TABLE_CAPTION = re.compile(r"(?:[Tt]able)?:(?!:)\s*")
 # A line that stands for the text of another file
 _INCLUDE = re.compile(r"\{\{<\s*include\s+([\"']?)(.+?)\1\s*>\}\}")
 _TEXT_FILES = (".qmd", ".md", ".rmd", ".markdown", ".txt")
+# A note for the author, not part of the paper
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 # Alone in a line: a page break, and what Pandoc prints as a line or as an empty line
 _PAGE_BREAK = re.compile(r"\\(?:newpage|pagebreak|clearpage)(?:\{\}|\[\d\])?|\{\{<\s*pagebreak\s*>\}\}")
 _RULE = re.compile(r"([-*_])(?: *\1){2,}|\\")
@@ -73,6 +78,11 @@ def as_text(value) -> str:
     if isinstance(value, (list, tuple)):
         return "\n".join(map(as_text, value))
     return "" if value is None else str(value)
+
+
+def as_cell(value) -> str:
+    """A value in a row of a table as a text. A list such as [0.12, 0.45] is an interval."""
+    return f"[{', '.join(map(as_cell, value))}]" if isinstance(value, (list, tuple)) else as_text(value)
 
 
 def title_from_meta(meta: dict, default: str) -> str:
@@ -332,12 +342,20 @@ def _paragraph(first: Block, lines: list[str], i: int, in_list: bool) -> tuple[l
         i += 1
 
 
+# Signs that no document can hold. They come with a text that was copied out of a PDF
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
 def read_text(path: Path) -> str:
     """Read a text file. It must be saved as UTF-8."""
     try:
-        return Path(path).read_text(encoding="utf-8-sig")
+        text = Path(path).read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as e:
         raise ValueError(f"{path} is not saved as UTF-8. Save it again with this encoding ({e})") from e
+    if found := _CONTROL.search(text):
+        log.warning("%s: control characters are left out, the first one is in line %d", path,
+                    text.count("\n", 0, found.start()) + 1)
+    return _CONTROL.sub("", text)
 
 
 class _Loader(yaml.SafeLoader):
@@ -346,6 +364,15 @@ class _Loader(yaml.SafeLoader):
     "!expr ...", the R code that Quarto takes in a header, is a text, too.
     """
     yaml_implicit_resolvers = {}
+
+    @property
+    def ESCAPE_REPLACEMENTS(self):
+        r"""What a sign behind a backslash means in double quotes. In a formula, "$\theta$" is no tab and "heta"."""
+        before = self.buffer[:self.pointer].rpartition("\n")[2].rpartition('"')[2]
+        behind = self.buffer[self.pointer:].partition("\n")[0].partition('"')[0]
+        if before.count("$") % 2 == 0 or "$" not in behind:
+            return yaml.SafeLoader.ESCAPE_REPLACEMENTS
+        return {**{sign: "\\" + sign for sign in string.ascii_letters + string.punctuation}, "\\": "\\", '"': '"'}
 
     def construct_mapping(self, node, deep=False):
         names = set()
@@ -356,33 +383,45 @@ class _Loader(yaml.SafeLoader):
         return super().construct_mapping(node, deep)
 
 
-_Loader.add_implicit_resolver("tag:yaml.org,2002:null", re.compile(r"(~|null|Null|NULL|)$"), ["~", "n", "N", ""])
+# "Null" is a text: the name of a model
+_Loader.add_implicit_resolver("tag:yaml.org,2002:null", re.compile(r"(~|null|NULL|)$"), ["~", "n", "N", ""])
 _Loader.add_implicit_resolver("tag:yaml.org,2002:merge", re.compile(r"<<$"), ["<"])
 _Loader.add_constructor("!expr", lambda loader, node: str(node.value))
 
 
 def read_yaml(text: str, source: str):
-    """Read YAML. An error names the source and the line."""
+    """Read YAML. An error names the source and the line, and so does a warning if a value ends at " #2"."""
+    text = _COMMENT.sub(lambda m: "\n" * m.group().count("\n"), text)
     # YAML allows a tab between and behind the entries of a line, but PyYAML does not
     text = re.sub(r"(?<=\S)[ \t]*\t[ \t]*", " ", text)
     try:
-        return yaml.load(text, Loader=_Loader) or {}
+        value = yaml.load(text, Loader=_Loader) or {}
+        values = [token for token in yaml.scan(text, Loader=_Loader) if isinstance(token, yaml.ScalarToken)]
     except yaml.YAMLError as e:
         raise ValueError(f"{source} is not valid: {e}") from e
+    for token in values:
+        line = token.start_mark.line + 1
+        if _CONTROL.search(token.value):
+            raise ValueError(f"{source}, line {line}: a backslash has a meaning of its own in double quotes, "
+                             f"write single quotes")
+        if not token.style and (cut := re.match(r"[ ]+(#\d.*)", text[token.end_mark.index:])):
+            log.warning('%s, line %d: YAML takes "%s" for a comment. Write the value in quotes', source, line, cut[1])
+    return value
 
 
 def split_frontmatter(path: Path) -> tuple[dict, str]:
     """Read a file and split it into its YAML header and the text below."""
     text = read_text(path)
-    header = _FRONTMATTER.match(text)
+    start = _ABOVE_HEADER.match(text).end()
+    header = _FRONTMATTER.match(text, start)
     if not header:
         return {}, text
-    # "\n" stands for the first line, so that an error message names the line of the file
-    meta = read_yaml("\n" + header.group(1), f"The YAML header of {path}")
+    # Empty lines stand for those above, so that an error message names the line of the file
+    meta = read_yaml("\n" * (text.count("\n", 0, start) + 1) + header.group(1), f"The YAML header of {path}")
     if not isinstance(meta, dict):
         raise ValueError(f'The YAML header of {path} is not valid: write a name and a colon in front of each '
                          f'entry, such as "title: ...", not "{as_text(meta)[:60]}"')
-    return meta, text[header.end():]
+    return meta, text[:start] + text[header.end():]
 
 
 def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] = ()) -> str:
@@ -390,8 +429,7 @@ def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] 
 
     As in Quarto, a path begins in the folder of the manuscript. `above` are the files that led here.
     """
-    # Comments are notes for the author, not part of the paper
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    text = _COMMENT.sub("", text)
     lines, code, above = [], False, (*above, path.resolve())
     for line in text.split("\n"):
         code = code != line.strip().startswith("```")
@@ -408,10 +446,23 @@ def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] 
     return "\n".join(lines)
 
 
+def _more_header(lines: list[str], i: int) -> tuple[dict, int]:
+    """The YAML block that begins with the line i, and the line behind it. {} if it is a text between two rules.
+
+    As in Pandoc, entries of the header can stand anywhere in the text, such as `nocite:` at its end.
+    """
+    end = next((n for n in range(i + 1, len(lines)) if lines[n].rstrip() in ("---", "...")), 0)
+    if not end or not lines[i + 1].strip():
+        return {}, i
+    try:
+        block = read_yaml("\n".join(lines[i + 1:end]), "")
+    except ValueError:
+        return {}, i
+    return (block, end + 1) if isinstance(block, dict) else ({}, i)
+
+
 def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     meta, body = split_frontmatter(qmd_path)
-    if not meta:
-        log.warning('%s does not begin with a YAML header between two lines "---": the paper has no title', qmd_path)
     body = _with_includes(body, qmd_path, qmd_path.parent)
     # The data of a picture that is stored in the text. Word hangs at such a long word
     body = re.sub(r"(?<=;base64,)[A-Za-z0-9+/=]{99,}", "\u2026", body)
@@ -428,6 +479,12 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
+        if blank and stripped == "---":
+            more, i = _more_header(lines, i)
+            if more:
+                log.info("read as entries of the header: %s", ", ".join(map(str, more)))
+                meta.update(more)
+                continue
         if blank and _RULE.fullmatch(stripped) and not "".join(lines[i + 1:i + 2]).strip():
             stripped = ""  # nothing of it is printed
         item = _LIST_ITEM.match(stripped)
@@ -475,6 +532,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             if i == len(lines):
                 raise ValueError(f'{qmd_path}: no closing "```" for the code block "{stripped}"')
             i += 1
+            blank = True
             continue
 
         # Display equation: $$...$$ on one line or over several, then optionally {#eq-label}
@@ -563,6 +621,8 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     if table_lines:
         blocks.append(_parse_table(table_lines, above))
 
+    if not meta:
+        log.warning('%s has no YAML header between two lines "---"', qmd_path)
     for block in blocks:
         for text in (block.text, *block.headers, *(cell for row in block.rows for cell in row)):
             if picture := re.search(r"!\[.*?\]\(.{0,60}", LITERAL.sub("", text)):

@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import RED, DocxBuilder
-from qmd_parser import (FORMULA, LITERAL, Block, as_list, as_text, authors_from_meta, highlights_from_meta,
+from qmd_parser import (FORMULA, LITERAL, Block, as_cell, as_list, as_text, authors_from_meta, highlights_from_meta,
                         parse_qmd, title_from_meta)
 from bib_formatter import BibFormatter
 
@@ -446,7 +446,7 @@ def render_one(paper_name: str, include_figures: bool = True,
     nomenclature = []
     for item in as_list(meta.get("nomenclature")):
         if isinstance(item, list) and len(item) >= 2:
-            entries = [as_text(entry) for entry in item]
+            entries = [as_cell(entry) for entry in item]
             if len(entries) == 2:  # without a unit
                 entries.insert(1, "")
             # A comma in the meaning, as in [D, m, Diameter, outer], makes more entries of it
