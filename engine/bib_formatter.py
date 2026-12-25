@@ -2,9 +2,10 @@
 BibTeX parser + citation resolver for the DOCX engine.
 
 Reads a .bib file, provides:
-  - format_citation(key) → "[Author, Year]" for inline text
+  - format_citation(key) → "(Author, Year)" or "[1]"
   - format_reference(key) → full hanging-indent reference string
-  - resolve_citations(text) → text with @citekey replaced by (Author, Year)
+  - resolve_citations(text) → text with the sources in the place of their keys: [@key] is (Author, Year)
+    and @key in the sentence is Author (Year)
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import unicodedata
 from pathlib import Path
 
 import latexcodec  # noqa: F401  (comes with pybtex and brings the decoder "ulatex")
+from pybtex import errors
 from pybtex.database import Person
 from pybtex.database.input.bibtex import Parser
 
@@ -30,6 +32,7 @@ _SIGNS = {"textquoteright": "\u2019", "textquoteleft": "\u2018",
           "texttimes": "\u00d7", "textminus": "\u2212", "texteuro": "\u20ac", "euro": "\u20ac",
           "textbraceleft": r"\{", "textbraceright": r"\}", "textasciicircum": "^", "uu": "\u016f",
           "textasciitilde": "~", "textunderscore": "_", "textsection": "\u00a7", "ast": "*", "newline": " ",
+          "textquestiondown": "\u00bf", "textexclamdown": "\u00a1",
           "LaTeX": "LaTeX", "TeX": "TeX", "BibTeX": "BibTeX",
           **{f"text{name}": letter for name, letter in zip(
               "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda nu xi omicron pi rho sigma "
@@ -45,18 +48,23 @@ _INNER = r"((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)"  # what stands in a pair of b
 _FORMULA = re.compile(r"\\\((.+?)\\\)|\\ensuremath\s*\{" + _INNER + r"\}")  # a formula without dollar signs
 # A web address, alone or in \url{...}: "~" and "--" are signs of it, not LaTeX
 _ADDRESS = re.compile(r"\\url\s*\{" + _INNER + r"\}"
-                      r"|https?://(?:\\textasciitilde ?|\$\\sim\$|\\[^\w\s]|\{[^{}\s$]*\}|[^\s{}\\$])+")
+                      r"|(?:https?://|\bwww\.)(?:\\textasciitilde ?|\$\\sim\$|\\[^\w\s]|\{[^{}\s$]*\}|[^\s{}\\$])+")
 # Commands around a text that is printed without them, as in \emph{x} and {\it x}
 _AROUND = re.compile(r"\\(?:emph|text(?:it|bf|rm|sf|tt|sc|sl|up|md|normal|subscript|superscript)|mkbib\w+|pkg|CRANpkg"
-                     r"|proglang|code|[mhf]box|(?:Make|text)?(?:upper|lower)case|NoCaseChange)\s*(?=\{)"
+                     r"|proglang|code|ce|[mhf]box|Make(?:Upper|Lower)case|(?:text)?(?:upper|lower)case|NoCaseChange)\s*(?=\{)"
                      r"|\\(?:it|em|bf|sc|rm|tt|sl|sf|(?:it|sl|sc|up)shape|bfseries|normalfont|relax|protect)\b")
 
-# A citation key as in Pandoc: "Doe2020", "doe-2020", "DBLP:conf/x". A sign in it stands alone: the "--"
-# in "@Doe2020--and" is a dash. Not a key: the cross-references of Quarto (@fig-x), and an "@" inside a
-# word, as in an e-mail address.
-_KEY = rf"(?<!\w)@(?!(?i:fig|tbl|eq|sec)-)({KEY})"
-_GROUP = re.compile(r"\[([^\[\]]*" + _KEY + r"[^\[\]]*)\]")
-_GROUP_PART = re.compile(r"\s*(.*?)\s*(-?)" + _KEY + r"(.*)")
+# A citation key as in Pandoc: "Doe2020", "doe-2020", "DBLP:conf/x", or any other one in braces, "@{10.1000/a(1)}".
+# A sign in it stands alone: the "--" in "@Doe2020--and" is a dash. Not a key: the cross-references of Quarto
+# (@fig-x), and an "@" inside a word, as in an e-mail address. A "-" in front asks for the year alone.
+_KEY = r"(?:(?<![\w-])-)?(?<![\w@])@(?!(?i:fig|tbl|eq|sec)-)(?:\{[^{}\s]+\}|\w(?:[:.#%&+?<>~/-]?\w)*)"
+IS_KEY = re.compile(_KEY)
+_CITATION = re.compile(
+    rf"(?<!\^)\[(?P<group>[^\[\]]*{_KEY}[^\[\]]*)\](?!\([^()\s]*[./#\x00])"  # the words of a link are no group
+    rf"|\((?P<round>\s*{_KEY}(?:\s*(?:[;,]|and|&)\s*{_KEY})*\s*)\)"
+    rf"|(?P<key>{_KEY})(?:[ ]?\[(?P<place>[^\[\]@]+)\](?![(\[{{:]))?")
+# Kinds of cross-references in Quarto that the documents have no numbers for
+OTHER_KIND = re.compile(r"(?i:lst|thm|lem|cor|prp|cnj|def|exm|exr|rem|sol|alg|nte|tip|wrn|imp|cau|apx|supp(?:fig|tbl)?)-")
 
 
 def _accented(m) -> str:
@@ -105,7 +113,7 @@ def _plain(latex: str) -> str:
     text = re.sub(r"\s+", " ", text).strip().replace("\x01", "\\")
     if command := re.search(r"\\[A-Za-z]+", text):
         log.warning("a command in the .bib file is printed as typed: %s", command[0])
-    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m[1])], text)
+    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m[1])], unicodedata.normalize("NFC", text))
 
 
 def _last_name(person) -> str:
@@ -116,12 +124,18 @@ def _last_name(person) -> str:
 
 def _full_name(person) -> str:
     """The family name and all initials: "Cross, E. J."."""
-    given = re.sub(r"\.(?=\w)", ". ", _plain(" ".join(person.first_names + person.middle_names)))
+    family, given = _last_name(person), _plain(" ".join(person.first_names + person.middle_names))
+    if given and unicodedata.category(given[0]) == "Lo":  # a script without capitals has no initials
+        together = re.match(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", given) and len(family) < 3
+        return f"{family}{'' if together else ', '}{given}"
+    given = re.sub(r"\.(?=\w)", ". ", given)
+    if not family.isupper():  # "Smith, JA" is Smith, J. A.
+        given = re.sub(r"\b[^\W\d_]{2,3}\b", lambda m: ". ".join(m[0]) + "." if m[0].isupper() else m[0], given)
     # Jean-Pierre is J.-P. A particle behind the first name, as in "Berg, Jan van den", stays
     initials = re.sub(r"(?<= )[a-z](?:\w+-?|['\u2019])(?!\w)|(\w)[\w'\u2019]*\.?",
                       lambda m: f"{m[1]}." if m[1] else m[0], given)
     lineage = _plain(" ".join(person.lineage_names))
-    return ", ".join(part for part in (_last_name(person), initials, lineage) if part)
+    return ", ".join(part for part in (family, initials, lineage) if part)
 
 
 def _whole(person) -> Person:
@@ -146,7 +160,7 @@ def _authors(entry) -> list[Person]:
 
 def _year(entry) -> str:
     """The year of a source. In a file for biblatex it stands at the beginning of the date."""
-    date = re.search(r"\d{4}", entry.fields.get("date", ""))
+    date = re.search(r"\d{4}(?:[a-z](?![a-z\d]))?", entry.fields.get("date", ""))
     return _plain(entry.fields.get("year", "")) or (date[0] if date else "?")
 
 
@@ -162,34 +176,43 @@ def _link(doi: str) -> str:
 
 
 def _load(path: Path):
-    """Read a .bib file."""
-    read_text(path)  # the message of pybtex on a file that is not UTF-8 does not name it
+    """Read a .bib file. A warning names the file and the entry of which a part cannot be read."""
+    text = read_text(path)
     parser = Parser()
     parser.data.entries = {}  # as in Quarto, "doe" and "Doe" are two sources. The dictionary of pybtex takes one
-    return parser.parse_file(str(path))
+    with errors.capture() as faults:
+        data = parser.parse_string(text)
+    for fault in faults:
+        if "family=" in str(fault) or "given=" in str(fault):  # see _whole
+            continue
+        above = "\n".join(text.split("\n")[:getattr(fault, "lineno", None) or 0])
+        entry = re.findall(r"^[ \t]*@\w+\s*[{(]\s*([^\s,]+)", above, re.MULTILINE)
+        log.warning("%s: %s%s", path.name, fault, f". What stands behind it in the entry {entry[-1]} is not read" if entry else "")
+    return data
 
 
 # The fields that a paper has from the proceedings or the book that its `crossref` names
-_INHERITED = ("year", "date", "volume", "publisher", "institution", "school", "organization", "journal", "journaltitle")
+_INHERITED = ("volume", "publisher", "institution", "school", "organization", "journal", "journaltitle")
 
 
 def _join(names: list[str], most: int, sign: str) -> str:
-    """Join names. More than `most`, and "and others" in the .bib file, are "et al."."""
-    if len(names) > most or "others" in names[1:]:
+    """Join names. More than `most` are the first one and "et al.", which also stands for "and others"."""
+    others = "others" in names[1:]
+    names = names[:names.index("others", 1)] if others else names
+    if len(names) > most:
         return f"{names[0]} et al."
-    return sign.join(names)
+    return sign.join(names) + " et al." * others
 
 
 class BibFormatter:
     def __init__(self, bib_path: Path, style: str = "authoryear"):
         """style: 'authoryear' → (Author, Year) or 'numbered' → [1]"""
-        from pybtex import errors as _pybtex_errors
-        _pybtex_errors.set_strict_mode(False)
         self.db = _load(bib_path)
         self.style = style
         self._cited: list[str] = []
         self._cited_set: set[str] = set()
         self._shown: dict[str, str] = {}  # the source behind each "(Author, Year)"
+        self._as_typed: set[str] = set()  # cross-references of a kind that is not known
 
     def add_file(self, bib_path: Path) -> None:
         """Add the entries of another file. A key that is there already keeps its entry."""
@@ -202,14 +225,16 @@ class BibFormatter:
         entries = self.db.entries
         return entries.get(key) or next((entries[k] for k in entries if k.lower() == key.lower()), None)
 
-    def _entry(self, key: str):
+    def _entry(self, key: str, above: tuple[str, ...] = ()):
         """The entry with this key, else None. What it does not say itself comes from the entry in its `crossref`."""
         entry = self._find(key)
-        if entry and (parent := self._find(entry.fields.get("crossref", ""))):
-            for name in _INHERITED:
+        parent = entry and entry.fields.get("crossref")
+        if parent and entry.key not in above and (parent := self._entry(parent, (*above, entry.key))):
+            dated = "year" in entry.fields or "date" in entry.fields
+            for name in _INHERITED + (() if dated else ("year", "date")):
                 if name in parent.fields and name not in entry.fields:
                     entry.fields[name] = parent.fields[name]
-            if "booktitle" not in entry.fields:
+            if "booktitle" not in entry.fields and entry.type.lower() not in ("proceedings", "collection"):
                 entry.fields["booktitle"] = parent.fields.get("booktitle") or parent.fields.get("title", "")
         return entry
 
@@ -217,9 +242,11 @@ class BibFormatter:
         return _join([_full_name(p) for p in persons], 3, ", ")
 
     def _short_author(self, persons) -> str:
-        return _join([_last_name(p) for p in persons], 2, " and ") or "?"
+        names = [_last_name(p) for p in persons]
+        return f"{names[0]} et al." if "others" in names[1:] else _join(names, 2, " and ") or "?"
 
-    def format_citation(self, key: str) -> str:
+    def _cite(self, key: str) -> tuple[str, str]:
+        """Note that a source is cited, and return its authors and its year, or "" and its number."""
         entry = self._entry(key)
         if entry:
             key = entry.key  # as in the .bib file
@@ -229,16 +256,24 @@ class BibFormatter:
             if not entry:
                 log.warning("no entry for the citation @%s", key)
         if not entry:
-            return f"[{key}]"
+            return "", f"[{key}]"
         if self.style == "numbered":
-            idx = self._cited.index(key) + 1
-            return f"[{idx}]"
-        cite = f"({self._short_author(_authors(entry))}, {_year(entry)})"
+            return "", str(self._cited.index(key) + 1)
+        authors, year = self._short_author(_authors(entry)), _year(entry)
+        cite = f"({authors}, {year})"
         if self._shown.setdefault(cite, key) != key and (cite, key) not in self._shown:
             self._shown[cite, key] = key
             log.warning('%s stands for two sources, @%s and @%s: write the years as "2020a" and "2020b" in the '
                         ".bib file", cite, self._shown[cite], key)
-        return cite
+        return authors, year
+
+    def _in_brackets(self, text: str) -> str:
+        if re.fullmatch(r"\[[^\[\]]*\]", text):  # a key that is not in the .bib file
+            return text
+        return f"[{text}]" if self.style == "numbered" else f"({text})"
+
+    def format_citation(self, key: str) -> str:
+        return self._in_brackets(", ".join(filter(None, self._cite(key))))
 
     def format_reference(self, key: str) -> str:
         entry = self._entry(key)
@@ -254,39 +289,86 @@ class BibFormatter:
         if editors:
             author += " (Eds.)" if len(editors) > 1 else " (Ed.)"
         journal = field("journal", "journaltitle", "booktitle")
+        title, volume, pages = field("title"), field("volume"), field("pages")
         if journal:
-            journal = ", ".join(filter(None, (journal, field("volume"), field("pages"))))
+            journal = ", ".join(filter(None, (journal, volume, pages)))
+        else:  # a single number is that of all pages of a book
+            pages = f"pp. {pages}" if re.search(r"\d\W+\d", pages) else ""
+            title = ", ".join(filter(None, (title, volume and f"vol. {volume}", pages)))
         # Who published a book or a report. "DNV (2021)" does not need the name a second time
         publisher = "" if field("journal", "journaltitle") else field(
             "publisher", "institution", "school", "organization")
         if publisher == author:
             publisher = ""
         parts = [author, f"({_year(entry)})."]
-        for text in (field("title"), journal, publisher):
+        for text in (title, journal, publisher):
             parts.append(text if text.endswith((".", "?", "!")) else text and f"{text}.")
         parts.append(_link(entry.fields.get("doi", "")) or field("note"))
         return " ".join(part for part in parts if part)
 
-    def _cite_part(self, part: str) -> str:
-        """Format one part of a group: "see @Doe2020, p. 3" → "(see Doe, 2020, p. 3)"."""
-        match = _GROUP_PART.fullmatch(part)
-        if not match:
-            return part.strip()
-        before, no_author, key, after = match.groups()
-        cite = self.format_citation(key)
-        if no_author and cite.startswith("("):
-            cite = f"({cite.rsplit(', ', 1)[1]}"
-        before = f"{before} " if before else ""
-        return f"{cite[0]}{before}{cite[1:-1]}{after.rstrip()}{cite[-1]}"
+    def _key(self, typed: str) -> tuple[str, str]:
+        """The key behind an "@", and what stands directly behind it. "" if it is no source but another kind of label.
+
+        "." or "~" and, as in Korean, letters without a space behind a key are no part of it.
+        """
+        typed = typed.partition("@")[2]
+        if typed[0] == "{":
+            return typed[1:-1], ""
+        ends = [m.start() for m in re.finditer(r"[^\w:-]|(?<=[!-~])[^\x00-\x7f]", typed)]
+        for end in (len(typed), *reversed(ends)):
+            if self._find(typed[:end]):
+                return typed[:end], typed[end:]
+        if OTHER_KIND.match(typed):
+            if typed not in self._as_typed:
+                self._as_typed.add(typed)
+                log.warning("printed as typed, only figures, tables, equations and sections have numbers: @%s", typed)
+            return "", ""
+        end = re.match(KEY, typed).end()
+        return typed[:end], typed[end:]
+
+    def _group(self, text: str) -> str:
+        """The citations in a bracket: "see @doe2020, p. 3; @roe2021" → "(see Doe, 2020, p. 3; Roe, 2021)".
+
+        As in Pandoc it is a text with its own brackets if one of the parts names no source.
+        """
+        # [@a, @b] are two sources as well, and "[(@a)]" needs one pair of brackets
+        inside = re.sub(r"^\s*\((.*)\)\s*$", r"\1", text)
+        parts = [(part, next((m for m in IS_KEY.finditer(part) if self._key(m[0])[0]), None))
+                 for part in re.split(rf"\s*;\s*|(?<=[\w}}])\s*,\s*(?={_KEY})", inside)]
+        if not all(m for _, m in parts):
+            return f"[{self.resolve_citations(text)}]"
+        cites, alone = [], True
+        for part, m in parts:
+            def cite(m) -> str:
+                key, behind = self._key(m[0])
+                authors, year = self._cite(key) if key else ("", m[0])
+                return (f"{authors}, " if authors and m[0][0] != "-" else "") + year + behind
+            before, after = part[:m.start()].strip(), IS_KEY.sub(cite, part[m.end():]).rstrip()
+            after = re.sub(r"^\s+(?=(?:pp?|ch(?:ap)?|sec|fig|eq)s?\.\s*\d)", ", ", after)
+            cites.append(f"{before} {cite(m)}{after}".lstrip())
+            alone = alone and not before and not after
+        if all(cite.startswith("[") for cite in cites):
+            return "; ".join(cites)
+        return self._in_brackets((", " if alone and self.style == "numbered" else "; ").join(cites))
 
     def resolve_citations(self, text: str) -> str:
         """Replace all citations in the order in which they stand there: that is their number."""
-        def _one(m):
-            text = "; ".join(self._cite_part(part) for part in m[1].split(";")) if m[1] else m[0]
-            # A part may hold a second key, as in [@a, @b]
-            return re.sub(_KEY, lambda k: self.format_citation(k[1]), text)
+        def one(m) -> str:
+            if m["group"]:
+                return self._group(m["group"])
+            if m["round"]:  # (@a) in round brackets, not (Doe (2020))
+                return self._group(re.sub(rf"\s*(?:[;,]|\band\b|&)\s*(?={_KEY})", ";", m["round"]))
+            key, behind = self._key(m["key"])
+            if not key:
+                return m[0]
+            authors, year = self._cite(key)
+            place = m["place"] if not behind else None
+            cite = self._in_brackets(f"{year}, {place}" if place else year)
+            if authors and m["key"][0] != "-":
+                cite = f"{authors} {cite}"
+            return cite + behind + (f" [{m['place']}]" if m["place"] and not place else "")
 
-        return re.sub(f"{_GROUP.pattern}|{_KEY}", _one, text)
+        return _CITATION.sub(one, text)
 
     def get_cited_references(self) -> list[str]:
         refs = []
@@ -296,10 +378,4 @@ class BibFormatter:
                 refs.append(f"[{i+1}] {ref_text}")
             else:
                 refs.append(ref_text)
-        return refs
-
-    def get_all_references(self) -> list[str]:
-        refs = []
-        for key in sorted(self.db.entries.keys()):
-            refs.append(self.format_reference(key))
         return refs

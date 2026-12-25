@@ -57,7 +57,7 @@ def test_citations():
         for style, cases in {
             "authoryear": {
                 "[@doe-2020]": "(Doe, 2020)",
-                "[@doe-2020; @roe2021]": "(Doe, 2020); (Roe and Doe, 2021)",
+                "[@doe-2020; @roe2021]": "(Doe, 2020; Roe and Doe, 2021)",
                 "[see @doe-2020, p. 3].": "(see Doe, 2020, p. 3).",
                 "Doe [-@doe-2020]": "Doe (2020)",
                 "write to jane@example.org": "write to jane@example.org",
@@ -71,6 +71,122 @@ def test_citations():
         assert len(bib.get_cited_references()) == 2
 
 
+def test_citations_in_a_sentence_and_in_brackets():
+    """As in Quarto "@doe2020" is Doe (2020), and a bracket is a citation only if each of its parts names a source."""
+    import tempfile
+    from render_paper import _clean_markdown
+    entries = ("@misc{doe2020, author = {Doe, Jane}, year = {2020}}", "@misc{roe2021, author = {Roe, Max}, year = {2021}}",
+               "@misc{10.1000/a(1)98, author = {Bly, B.}, year = {1998}}", "@misc{ash&co, author = {Ash, A.}, year = {2001}}")
+    with tempfile.TemporaryDirectory() as tmp:
+        bib = _bib(tmp, *entries)
+        for text, shown in {
+            "@doe2020 and Doe -@doe2020, as Roe (-@roe2021).": "Doe (2020) and Doe (2020), as Roe (2021).",
+            "So (@doe2020), (@doe2020; @roe2021), (@doe2020 and @roe2021).": "So (Doe, 2020), (Doe, 2020; Roe, 2021), (Doe, 2020; Roe, 2021).",
+            "@doe2020 [p. 5], @doe2020 [a blog](https://x.org), @doe2020 [@roe2021]":
+                "Doe (2020, p. 5), Doe (2020) [a blog](https://x.org), Doe (2020) (Roe, 2021)",
+            "[RF; @doe2020], [see @doe2020; p. 14], [as @doe2020](https://x.org)":
+                "[RF; Doe (2020)], [see Doe (2020); p. 14], [as Doe (2020)](https://x.org)",
+            "Piles.^[See @doe2020 for details.]": "Piles.^[See Doe (2020) for details.]",
+            "[@doe2020, @roe2021], [(@doe2020)], [@doe2020 p. 5; see -@roe2021], [@doe2020 and @roe2021]":
+                "(Doe, 2020; Roe, 2021), (Doe, 2020), (Doe, 2020, p. 5; see 2021), (Doe, 2020 and Roe, 2021)",
+            "[@{10.1000/a(1)98}], @{doe2020}s, @ash&co, @doe2020~and": "(Bly, 1998), Doe (2020)s, Ash (2001), Doe (2020)~and",
+            "[@doe2020]\uc740 @doe2020\uc740 @roe2021.The": "(Doe, 2020)\uc740 Doe (2020)\uc740 Roe (2021).The",
+            "@ann@x.org and [@no; @doe2020], @no2": "[ann]@x.org and ([no]; Doe, 2020), [no2]",
+        }.items():
+            assert _clean_markdown(text, bib) == shown, (text, _clean_markdown(text, bib))
+        bib = _bib(tmp, *entries, style="numbered")
+        for text, shown in {"[see @doe2020, p. 3; @roe2021], @doe2020 [p. 5]": "[see 1, p. 3; 2], [1, p. 5]",
+                            "(@doe2020, @roe2021), -@roe2021, [@no]": "[1, 2], [2], [no]"}.items():
+            assert _clean_markdown(text, bib) == shown, (text, _clean_markdown(text, bib))
+
+
+def test_other_kinds_of_labels_are_no_sources():
+    """A reference to a theorem or a listing got a line in the reference list, and a number."""
+    text, log = _log("See @thm-main, @thm-main and [@lst-code], and @doe [@def-1].", header="title: Mini\ncitation_style: Numbered",
+                     references__bib="@misc{doe, author = {Doe, J.}, title = {T}}\n@misc{def-1, author = {Roe, R.}, title = {U}}")
+    assert "See @thm-main, @thm-main and [@lst-code], and [1] [2]." in text and log.count("@thm-main") == 1 and "@lst-code" in log, (text, log)
+    assert [line for line in text if line.startswith("[") and "] " in line and "(?)" in line] == [
+        "[1] Doe, J. (?). T.", "[2] Roe, R. (?). U."], text
+
+
+def test_names_in_the_reference_list():
+    """Korean and Chinese names have no initials, "JA" are two, and the names in front of "and others" stay."""
+    import tempfile
+    for names, short, shown in (
+            ("\uae40, \ucca0\uc218 and \uc774, \uc601\ud76c", "\uae40 and \uc774", "\uae40\ucca0\uc218, \uc774\uc601\ud76c"),
+            ("\u5ddd\u53e3, \u5927\u53f8", "\u5ddd\u53e3", "\u5ddd\u53e3\u5927\u53f8"),
+            ("\uae40\ucca0\uc218, \uc774\uc601\ud76c", "\uae40\ucca0\uc218", "\uae40\ucca0\uc218, \uc774\uc601\ud76c"),
+            ("Dupont, E\u0301ric", "Dupont", "Dupont, \u00c9."), ("\u0936\u0930\u094d\u092e\u093e, \u0930\u093e\u091c\u0947\u0936", "\u0936\u0930\u094d\u092e\u093e",
+                                                                       "\u0936\u0930\u094d\u092e\u093e, \u0930\u093e\u091c\u0947\u0936"),
+            ("Smith, JA and Tennant, Peter WG and van der Berg, H-J", "Smith et al.", "Smith, J. A., Tennant, P. W. G., van der Berg, H.-J."),
+            ("DOE, ANN and Roe, Ann", "DOE and Roe", "DOE, A., Roe, A."),
+            ("Hoffman, Matthew D and Gelman, Andrew and others", "Hoffman et al.", "Hoffman, M. D., Gelman, A. et al."),
+            ("Abel, A. and Bohr, B. and Cole, C. and Doe, D. and others", "Abel et al.", "Abel, A. et al.")):
+        with tempfile.TemporaryDirectory() as tmp:
+            bib = _bib(tmp, f"@misc{{k, author = {{{names}}}, title = {{T}}, year = {{2020}}}}")
+            assert (bib.format_citation("k"), bib.format_reference("k")) == (f"({short}, 2020)", f"{shown} (2020). T."), names
+
+
+def test_what_a_source_says_and_what_it_inherits():
+    """Its own year goes before that of the proceedings, and a book has a volume."""
+    import tempfile
+    doe = "author = {Doe, Jane}, title = {T}"
+    for entries, shown in (
+            (("@inproceedings{k, %s, date = {2012-05-01}, crossref = {c}}" % doe, "@proceedings{c, title = {Proc.}, year = {2011}, crossref = {s}}",
+              "@book{s, title = {Series}, publisher = {Press}, volume = {7}}"), "Doe, J. (2012). T. Proc., 7. Press."),
+            (("@inproceedings{k, %s, crossref = {c}}" % doe, "@proceedings{c, title = {Proc}, date = {2011}, crossref = {k}}"), "Doe, J. (2011). T. Proc."),
+            (("@article{k, %s, journaltitle = {J}, date = {2020a}}" % doe,), "Doe, J. (2020a). T. J."),
+            (("@book{k, %s, year = 2007, volume = {2}, pages = {520}, publisher = {CUP}}" % doe,), "Doe, J. (2007). T, vol. 2. CUP."),
+            (("@incollection{k, %s, year = 2015, volume = {9}, pages = {234--241}}" % doe,), "Doe, J. (2015). T, vol. 9, pp. 234\u2013241."),
+            ((r"@misc{k, author = {Doe, Jane}, year = 2020, title = {Of \ce{CO2}, \MakeUppercase{ab}, \textquestiondown Qu\'e?}, note = {www.x.org/~doe}}",),
+             "Doe, J. (2020). Of CO2, ab, \u00bfQu\u00e9? www.x.org/~doe")):
+        with tempfile.TemporaryDirectory() as tmp:
+            bib = _bib(tmp, *entries)
+            assert bib.format_reference("k") == shown, bib.format_reference("k")
+
+
+def test_faults_in_a_bib_file_are_named():
+    """With the file and the entry, but not the names in parts that biblatex writes."""
+    import tempfile
+    from unittest import TestCase
+    with tempfile.TemporaryDirectory() as tmp, TestCase().assertLogs(level="WARNING") as logs:
+        bib = _bib(tmp, "@misc{a, author = {family=Dalen, given=Jan, prefix=van, useprefix=true}, title = {Bear\x02ing}, year = 2020}",
+                   "@misc{b,\n  author = {Doe, J.}, % to confirm\n  title = {T},\n  year = 2021\n}", "@misc{c, title = {U}}", "@misc{c, title = {V}}")
+        assert bib.format_reference("a") == "van Dalen, J. (2020). Bearing."
+        assert bib.format_reference("c") == "(?). U."
+    text = "\n".join(record.getMessage() for record in logs.records)
+    assert "refs.bib: syntax error in line 3" in text and "in the entry b is not read" in text, text
+    assert "refs.bib: control characters are left out" in text and "repeated bibliography entry: c" in text and "commas" not in text, text
+
+
+def test_what_the_header_says_about_the_bibliography():
+    """One file, several with names, one that is no .bib file, or none, which is no fault of a paper without citations."""
+    doe, roe = ("@misc{%s, author = {%s, J.}, title = {T}, year = 2020}" % (name.lower(), name) for name in ("Doe", "Roe"))
+    text, log = _log("By @doe and @roe.", "title: Mini\nauthor: A\nbibliography:\n  main: a.bib\n  more: [b.bib]", a__bib=doe, b__bib=roe)
+    assert "By Doe (2020) and Roe (2020)." in text and "bib" not in log, (text, log)
+    text, log = _log("By @doe.", "title: Mini\nauthor: A\nbibliography: refs.json\ncitation_style: numeric", refs__json="[]", references__bib=doe)
+    assert "By Doe (2020)." in text and "only .bib files are: " in log and 'not "numeric"' in log, (text, log)
+    assert "bib" not in _log("Text by a@b.org. See @thm-a.", "title: Mini\nauthor: A")[1]
+    assert "no file references.bib for 2 citations, they are printed as typed, such as @doe" in _log("By @doe and [@roe].")[1]
+    assert "no bibliography file" in _log("Text.", "title: Mini\nbibliography: no.bib")[1]
+
+
+def test_the_reference_list_of_a_paper_that_cites_nothing():
+    """It is empty, as in Quarto, and does not stand above a list that the authors typed."""
+    bib = "@misc{doe, author = {Doe, J.}, title = {T}, year = 2020}\n@misc{roe, author = {Roe, R.}, title = {U}, year = 2021}"
+    text, log = _log("Text.\n\n# References", references__bib=bib)
+    assert "Doe, J. (2020). T." not in text and "the paper cites nothing" in log and "all 2 entries" in log, (text, log)
+    text, log = _log("Text.\n\n# References\n\n1. Ash A. A book. 1999.", references__bib=bib)
+    assert text[text.index("References") + 1] == "1. Ash A. A book. 1999." and "cites nothing" not in log, (text, log)
+    # One that only a statement of the header cites is in the list, unless the paper has a section of its own
+    header = "title: Mini\nreference-section-title: Literature\nauthor-contributions: As in [@roe]."
+    text = _render("By @doe.", header, references__bib=bib)
+    start = text.index("Literature")
+    assert "As in (Roe, 2021)." in text and text[start + 1:start + 3] == ["Doe, J. (2020). T.", "Roe, R. (2021). U."], text
+    text = _render("By @doe.\n\n# Author contributions\n\nAll.", header, references__bib=bib)
+    assert "Doe, J. (2020). T." in text and "Roe, R. (2021). U." not in text, text
+
+
 def test_numbers_follow_the_order_of_the_text():
     """A key without brackets counts where it stands, not behind the groups of its paragraph."""
     import tempfile
@@ -80,7 +196,7 @@ def test_numbers_follow_the_order_of_the_text():
         bib_path.write_text("".join(f"@misc{{{key}, author = {{Doe, J.}}, title = {{{key}}}, year = {{2020}}}}\n"
                                     for key in "abc"), encoding="utf-8")
         bib = BibFormatter(bib_path, style="numbered")
-        assert bib.resolve_citations("As @b and [@a; @b] say, see @c.") == "As [1] and [2]; [1] say, see [3]."
+        assert bib.resolve_citations("As @b and [@a; @b] say, see @c.") == "As [1] and [2, 1] say, see [3]."
         assert "@" not in bib.resolve_citations("See [@c, @a].")  # two keys without a ";"
         assert [ref[-2:-1] for ref in bib.get_cited_references()] == ["b", "a", "c"]
 
@@ -355,11 +471,14 @@ def _read(path):
 
 
 def _render(body, header="title: Mini", **options):
-    """Render an invented manuscript and return its text."""
+    """Render an invented manuscript and return its text. An option such as a__bib is the text of a file beside it."""
     import tempfile
     from render_paper import render_one
+    files = {name.replace("__", "."): options.pop(name) for name in [*options] if "__" in name}
     with tempfile.TemporaryDirectory() as tmp:
         paper = _mini_paper(tmp, f"---\n{header}\n---\n\n{body}\n")
+        for name, content in files.items():
+            (paper / name).write_text(content, encoding="utf-8")
         return _read(render_one(str(paper), **options))
 
 
@@ -790,10 +909,10 @@ def test_signs_behind_a_citation():
         bib = _bib(tmp, *(f"@misc{{{key}, author = {{Doe, J.}}, year = {{{year}}}}}" for key, year in
                           {"Doe2007": 2007, "DBLP:conf/x-y_z": 2008, "d.e": 2009}.items()))
         for text, shown in {
-            "@Doe2007--and others--here": "(Doe, 2007)--and others--here", "@Doe2007...and": "(Doe, 2007)...and",
-            "@DBLP:conf/x-y_z.": "(Doe, 2008).", "@d.e, @Doe2007_": "(Doe, 2009), [Doe2007_]",
+            "@Doe2007--and others--here": "Doe (2007)--and others--here", "@Doe2007...and": "Doe (2007)...and",
+            "@DBLP:conf/x-y_z.": "Doe (2008).", "@d.e, @Doe2007_": "Doe (2009), [Doe2007_]",
             "[the blog](https://x.com/@Doe2007/post-1), @Doe2007":
-                "[the blog](https://x.com/@Doe2007/post-1), (Doe, 2007)",
+                "[the blog](https://x.com/@Doe2007/post-1), Doe (2007)",
             "**https://x.org/a_b** and _https://x.org/@c_.": "https://x.org/a_b and https://x.org/@c.",
         }.items():
             assert _clean_markdown(text, bib) == shown, (text, _clean_markdown(text, bib))
@@ -833,11 +952,11 @@ def test_one_source_has_one_number():
     entries = [f"@misc{{{key}, author = {{Zeta, A.}}, title = {{{key}}}, year = {{2006}}}}" for key in ("alpha", "beta")]
     with tempfile.TemporaryDirectory() as tmp:
         bib = _bib(tmp, *entries, "@misc{Beta, title = {Another one}}", style="numbered")
-        assert bib.resolve_citations("[@alpha; @Alpha; @beta; @Beta]") == "[1]; [1]; [2]; [3]"
+        assert bib.resolve_citations("[@alpha; @Alpha; @beta; @Beta]") == "[1, 1, 2, 3]"
         assert [ref.split(". ")[-1] for ref in bib.get_cited_references()] == ["alpha.", "beta.", "Another one."]
         with TestCase().assertLogs("bib_formatter", "WARNING") as logs:
             bib = _bib(tmp, *entries)
-            assert bib.resolve_citations("[@alpha; @beta; @beta]") == "; ".join(["(Zeta, 2006)"] * 3)
+            assert bib.resolve_citations("[@alpha; @beta; @beta]") == "(Zeta, 2006; Zeta, 2006; Zeta, 2006)"
         assert len(logs.output) == 1 and "@alpha and @beta" in logs.output[0], logs.output
 
 
@@ -1320,10 +1439,12 @@ def test_statements_without_a_heading():
 
 def _log(*args, **options):
     """What _render logs as a warning, in one text."""
+    import logging
     from unittest import TestCase
     with TestCase().assertLogs(level="WARNING") as logs:
+        logging.warning("assertLogs wants one")
         text = _render(*args, **options)
-    return text, "\n".join(record.getMessage() for record in logs.records)
+    return text, "\n".join(record.getMessage() for record in logs.records[1:])
 
 
 def test_statements_of_the_header_are_printed_or_named():
@@ -1431,7 +1552,7 @@ def test_usual_headings_of_the_statements_are_known():
     }.items():
         for heading in headings:
             text = _render(f"# {heading}\n\nOwn text.")
-            assert heading.removesuffix(" #") in text and SHARED_BLOCKS[kind] not in text, heading
+            assert heading.removesuffix(" #").removeprefix("7. ") in text and SHARED_BLOCKS[kind] not in text, heading
         # The name of the statement in bold, in a heading or in front of the text
         for start in ("# **{}**\n\n", "**{}:** ", "**{}**: ", "***{}.*** "):
             text = _render(start.format(heading) + "Own text.")
@@ -1472,7 +1593,7 @@ def test_bibliography_file_of_the_header():
             (paper / name).write_text(
                 "@article{doe2020, author = {Doe, Jane}, title = {Things}, year = {2020}}", encoding="utf-8")
             text = _read(render_one(str(paper)))
-            assert "As shown by (Doe, 2020)." in text, name
+            assert "As shown by Doe (2020)." in text, name
             assert text.count("References") == text.count("Doe, J. (2020). Things.") == 1
             (paper / name).unlink()
 
@@ -1489,7 +1610,7 @@ def test_several_bibliography_files():
         (paper / "b.bib").write_text(entry % ("doe2020", "Doe", "Other", 2020)
                                      + entry % ("roe2021", "Roe", "More", 2021), encoding="utf-8")
         text = _read(render_one(str(paper)))
-    assert "See (Doe, 2020) and (Roe, 2021)." in text, text
+    assert "See Doe (2020) and Roe (2021)." in text, text
     assert [line for line in text if "Jane" in line or ", J. (" in line] == [
         "Doe, J. (2020). Things.", "Roe, J. (2021). More."]
 
@@ -2143,7 +2264,11 @@ def test_place_and_heading_of_the_reference_list():
         "# Quellen {.unnumbered}\n\n::: {#refs}\n:::\n\n# Annex": ["Quellen", "Doe, J. (2020). T.", "1. Annex"],
         "# Literature cited\n\nIn order:\n\n<div id=\"refs\"></div>\n\n# Annex": [
             "Literature cited", "In order:", "Doe, J. (2020). T.", "1. Annex"],
-        "# 참고문헌\n\n# Annex\n\n# References": ["참고문헌", "Doe, J. (2020). T.", "1. Annex", "References"],
+        "# 참고문헌\n\n# Annex\n\n# 2. References": ["참고문헌", "1. Annex", "References", "Doe, J. (2020). T."],
+        "# Annex\n\n# 5. Referencias": ["1. Annex", "Referencias", "Doe, J. (2020). T."],
+        "# Annex\n\n## Sources": ["1. Annex", "Sources", "Doe, J. (2020). T."],
+        "# Annex\n\n**References**": ["1. Annex", "References", "Doe, J. (2020). T."],
+        "## Reference\n\nThe group.\n\n## Treatment": ["1. Reference", "The group.", "2. Treatment"],
         "**References**\n\n::: {#refs}\n:::\n\n# Annex": ["References", "Doe, J. (2020). T.", "1. Annex"],
         "In short.\n\n::: {#refs}\n:::\n\n# Annex": ["In short.", "References", "Doe, J. (2020). T.", "1. Annex"],
         "# Annex": ["1. Annex", None, None, None, None, "References", "Doe, J. (2020). T."],
@@ -2152,7 +2277,7 @@ def test_place_and_heading_of_the_reference_list():
             paper = _mini_paper(tmp, f"---\ntitle: Mini\n---\n\nBy @doe.\n\n{end}\n")
             (paper / "references.bib").write_text("@misc{doe, author = {Doe, J.}, title = {T}, year = {2020}}", encoding="utf-8")
             text = _read(render_one(str(paper)))
-        text = text[text.index("By (Doe, 2020).") + 1:]
+        text = text[text.index("By Doe (2020).") + 1:]
         assert all(line in (None, shown) for line, shown in zip(lines, text)), (end, text)
         assert text.count("Doe, J. (2020). T.") == 1, (end, text)
 

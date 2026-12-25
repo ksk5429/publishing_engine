@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import RED, DocxBuilder, find_picture
 from qmd_parser import (ATTRIBUTES, FORMULA, KEY, LITERAL, Block, as_cell, as_list, as_text, authors_from_meta, highlights_from_meta,
                         is_hidden, parse_qmd, title_from_meta)
-from bib_formatter import BibFormatter
+from bib_formatter import IS_KEY, OTHER_KIND, BibFormatter
 
 PAPERS_DIR = Path(__file__).parent.parent
 
@@ -193,13 +193,17 @@ _SPECIAL_SECTIONS = {
               r"|\bcontributions? (of|by) (the |all )?authors|\bcontributorship\b",
     "coi": rf"\b({_INTERESTS}|(declarations?|statements?|disclosures?) of (\w+ )?interests?|interests? statements?)\b"
            r"|^(author |financial )?disclosures? statements?$|^author disclosures?$|^coi( statements?| disclosures?)?$",
-    "references": r"^(references?( list| cited)?|list of references|(literature|works) cited|bibliograph(y|ie)"
-                  r"|r\u00e9f\u00e9rences( bibliographiques)?|literatur(verzeichnis)?|\u53c2\u8003\u6587\u732e|\ucc38\uace0 ?\ubb38\ud5cc)$",
+    "references": r"^(references( list| cited| and notes)?|reference list|list of references|(literature|works|sources?|references?) cited"
+                  r"|cited (literature|references|works)|bibliograph(y|ie)|bibliograf[i\u00ed]a|r\u00e9f\u00e9rences( bibliographiques)?"
+                  r"|refer[e\u00ea]nci[ae]s( bibliogr[a\u00e1]ficas)?|riferimenti( bibliografici)?|literaturverzeichnis|quellenverzeichnis"
+                  r"|referenties|referenser|\u0441\u043f\u0438\u0441\u043e\u043a (\u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u043d\u043d\u043e\u0439 )?\u043b\u0438\u0442\u0435\u0440\u0430\u0442\u0443\u0440\u044b"
+                  r"|[\u53c2\u53c3]\u8003\u6587[\u732e\u737b]|\u5f15\u7528\u6587[\u732e\u737b]|(\ucc38\uace0|\uc778\uc6a9) ?\ubb38\ud5cc)$",
 }
 _STATEMENTS = ("acknowledgements", "credit", "coi")
 # Names that can also be an ordinary section, such as "Credit" in economics. They count behind the ordinary
 # sections, and so does each heading there that holds the words of a statement
-_AT_THE_END = {"credit": r"^(credit|contributions?|contributors)$", "coi": r"^(financial )?disclosures?$"}
+_AT_THE_END = {"credit": r"^(credit|contributions?|contributors)$", "coi": r"^(financial )?disclosures?$",
+               "references": r"^(reference|literature?|citations?|sources?|quellen)$"}
 _HOLDS_THE_WORDS = {"acknowledgements": r"\backnowledge?ment", "credit": r"\bauthor(ship|s?\W?s?) contribution",
                     "coi": rf"\b{_INTERESTS}\b"}
 # Other sections behind the ordinary ones
@@ -245,7 +249,7 @@ def _main_part(blocks: list[Block]) -> range:
         if kinds == ["references"] and found:
             break
         back = 9
-        if {*kinds, *_kinds(block.text, _AT_THE_END), *_kinds(block.text, _HOLDS_THE_WORDS)} & {*_STATEMENTS} \
+        if {*kinds, *_kinds(block.text, _AT_THE_END), *_kinds(block.text, _HOLDS_THE_WORDS)} & {*_STATEMENTS, "references"} \
                 or _BACK_MATTER.search(block.text):
             back = block.level
         elif not kinds:
@@ -420,6 +424,9 @@ def _drop_typed_numbers(blocks: list[Block]) -> None:
     numbered = _numbered(blocks)
     headings = [block for block, _ in numbered if block.type == "heading" and block.level <= 3]
     most = 2 * sum(bool(_TYPED_HEADING.match(block.text)) for block in headings) > len(headings)
+    for block in blocks:
+        if block.type == "heading" and block.kinds and (m := _TYPED_HEADING.match(block.text)) and (m[3] or most):
+            block.text = m[1] + block.text[m.end():]  # "7. References", which has no number in the document
     differ = []
     for block, number in numbered:
         if block.type == "heading":
@@ -442,14 +449,14 @@ def _drop_typed_numbers(blocks: list[Block]) -> None:
 def _place_of_references(blocks: list[Block]) -> tuple[Block | None, bool]:
     """The block below which the reference list stands, and whether the authors gave the list a heading.
 
-    This is "::: {#refs}", else the heading "References", else None: the list is the end of the paper.
+    This is "::: {#refs}", else the last heading "References", else None: the list is the end of the paper.
     """
     named = [block for block in blocks if block.kinds == ["references"]
              or block.type != "heading" and len(block.text) < 100 and _kinds(block.text) == ["references"]]
     marker = next((idx for idx, block in enumerate(blocks) if block.type == "references"), None)
     if marker is None:
-        heading = next((block for block in named if block.type == "heading"), None)
-        return heading, bool(heading)
+        headings = [block for block in named if block.type == "heading" or block is blocks[-1]]
+        return headings[-1] if headings else None, bool(headings)
     before = [block.type for block in blocks[:marker] if block.type != "page_break"]
     return blocks[marker], bool(named) or before[-1:] == ["heading"]
 
@@ -497,13 +504,23 @@ def _number_blocks(blocks: list[Block]) -> dict[str, dict[str, str]]:
     return maps
 
 
+def _is_empty(blocks: list[Block], idx: int) -> bool:
+    """Whether no text stands below a heading."""
+    below = next((block for block in blocks[idx + 1:] if block.type not in ("page_break", "references")), None)
+    return not below or below.type == "heading" and below.level <= blocks[idx].level
+
+
 def _printed(meta: dict, own: dict[str, list[str]], blocks: list[Block]) -> list[str]:
     """The texts of the paper in their order, as they stand in the source."""
     texts = [meta.get("abstract") or " ".join(own["abstract"]), *(highlights_from_meta(meta) or own["highlights"])]
-    for block in blocks:
+    sections = set()  # the kinds of statements for which the paper has a section with a text
+    for idx, block in enumerate(blocks):
+        if block.kinds and not _is_empty(blocks, idx):
+            sections.update(block.kinds)
         if not (block.type == "paragraph" and _is_note(block.text)):
             texts += [block.text, block.caption, *block.headers, *(cell for row in block.rows for cell in row)]
-    return [as_text(text) for text in (*texts, *(text for kind, _, text in _header_texts(meta) if kind)) if text]
+    texts += [text for kind, _, text in _header_texts(meta) if kind and kind not in sections]
+    return [as_text(text) for text in texts if text]
 
 
 # What the engine does not read and prints as it is typed
@@ -538,22 +555,37 @@ def inline_formatter(meta: dict, own: dict[str, list[str]], blocks: list[Block],
             _clean_markdown(text, bib)
         # Sources that the header names without a citation in the text, "@*" for all of them
         if "@*" in (named := as_text(meta.get("nocite"))):
-            named = " ".join(f"@{key}" for key in bib.db.entries)
+            named = " ".join(f"@{{{key}}}" for key in bib.db.entries)
         bib.resolve_citations(named)
+    elif not meta.get("bibliography"):
+        cited = [m[0] for text in _printed(meta, own, blocks) for m in IS_KEY.finditer(LITERAL.sub(" ", text))
+                 if not OTHER_KIND.match(m[0].partition("@")[2])]
+        if cited:
+            log.warning("no file references.bib for %d citations, they are printed as typed, such as %s", len(cited), cited[0])
     return lambda text: _clean_markdown(as_text(text), bib, maps)
 
 
 def load_bib(paper_dir: Path, meta: dict) -> BibFormatter | None:
     """Load the .bib file or files that the YAML header names, else references.bib."""
-    paths = [paper_dir / name for name in as_list(meta.get("bibliography")) or ["references.bib"]]
+    given = meta.get("bibliography")
+    if isinstance(given, dict):  # {main: a.bib, supplement: [b.bib, c.bib]}
+        given = [name for names in given.values() for name in as_list(names)]
+    default = paper_dir / "references.bib"
+    paths = [paper_dir / as_text(name) for name in as_list(given)]
     for path in paths:
         if not path.exists():
             log.warning("no bibliography file %s", path)
-    default = paper_dir / "references.bib"
-    paths = [path for path in paths if path.exists()] or [default]
-    if not paths[0].exists():
+        elif path.suffix.lower() in (".json", ".yaml", ".yml", ".ris", ".xml"):
+            log.warning("not read, because only .bib files are: %s", path)
+    paths = [path for path in paths if path.exists() and path.suffix.lower() not in (".json", ".yaml", ".yml", ".ris", ".xml")]
+    if not paths and default.exists():
+        paths = [default]
+    if not paths:
         return None
-    bib = BibFormatter(paths[0], style=meta.get("citation_style", "authoryear"))
+    style = re.sub(r"[\W_]", "", as_text(meta.get("citation_style") or "authoryear")).lower()
+    if style not in ("authoryear", "numbered"):
+        log.warning('citation_style: write "authoryear" or "numbered", not "%s"', meta["citation_style"])
+    bib = BibFormatter(paths[0], style=style)
     for path in paths[1:]:
         bib.add_file(path)
     log.info("  loaded %d bib entries from %s", len(bib.db.entries), ", ".join(p.name for p in paths))
@@ -703,14 +735,14 @@ def render_one(paper_name: str, include_figures: bool = True,
             log.warning("not in the manuscript, the document has a placeholder: %s", SHARED_BLOCKS[kind])
         return inline(given) or SHARED_BLOCKS[kind]
 
-    def references(has_heading: bool) -> None:
+    def references(has_heading: bool, empty: bool = False) -> None:
         # FIX 2: render bibliography from .bib
         refs = bib.get_cited_references() if bib else []
         if refs and not has_heading:
-            b.heading("References", level=1, numbered=False)
-        elif bib and not refs and has_heading:
-            refs = bib.get_all_references()
-            log.warning("the paper cites nothing, its reference list has all %d entries of the .bib file", len(refs))
+            b.heading(as_text(meta.get("reference-section-title")) or "References", level=1, numbered=False)
+        elif bib and not refs and empty:
+            log.warning("the paper cites nothing, its reference list is empty. `nocite: \"@*\"` in the header prints "
+                        "all %d entries of the .bib file", len(bib.db.entries))
         b.references_list(refs)
 
     numbers = {id(block): number for block, number in _numbered(blocks)}
@@ -720,10 +752,8 @@ def render_one(paper_name: str, include_figures: bool = True,
     for idx, block in enumerate(blocks):
         if block.type == "heading":
             declared = bool(block.kinds or _BACK_MATTER.search(block.text))
-            below = next((other for other in blocks[idx + 1:] if other.type not in ("page_break", "references")), None)
-            empty = not below or below.type == "heading" and below.level <= block.level
             kind = next((kind for kind in block.kinds if kind in _STATEMENTS), "")
-            if kind and empty:
+            if kind and _is_empty(blocks, idx):
                 getattr(b, kind)(statement(kind))
                 special[kind] = "text"
                 in_header = [entry for entry in in_header if entry[0] != kind]
@@ -774,7 +804,7 @@ def render_one(paper_name: str, include_figures: bool = True,
             b.page_break()
 
         if block is place:
-            references(has_heading)
+            references(has_heading, empty=_is_empty(blocks, idx))
 
     # Add end-matter if not already added by heading detection
     for kind in _STATEMENTS:
