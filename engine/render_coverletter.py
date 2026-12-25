@@ -48,39 +48,53 @@ _CLOSING = re.compile(
     r"|(?:best|yours|(?:many\s+)?thanks)(?=,))(?:\s*[,.]?|\s*,?\s+on\s+behalf\s+of\b.{1,80}|\s*,\s+(?P<name>.{2,60}))", re.IGNORECASE)
 # What can stand below a signature: "P.S. ...", "cc: ..." and "Enclosures:", but not "attachment. We" inside a sentence
 _BELOW = re.compile(r"(?:[Pp]\.?\s?[Ss]|CC|[Cc]c|[Ee]ncl?)(?:[.:)]|$)"
-                    r"|(?:Enclosures?|ENCLOSURES?|Enclosed|Attachments?|ATTACHMENTS?|Attached)(?:\s*\(\d+\))?(?:[:)]|\.?$)"
-                    r"|(?:This letter (?:was|is|has been) )?(?:[Ss]igned (?:electronic|digital)|(?:[Ee]lectronic|[Dd]igital)ly signed)")
-_SALUTATION = re.compile(r"(?:Dear|Respected|Hello|Hi|To [Ww]hom|To the (?:\w+ )?[Ee]ditor(?:s|ial \w+|-in-[Cc]hief)?)(?![\w'\u2019-]).{0,60}[,:!]"
-                         r"|To [Ww]hom [Ii]t [Mm]ay [Cc]oncern|(?:Dear|Respected)(?:\s(?:[^\W\d_a-z]\S*|and|or|sir|madam|editors?|colleagues?))+")
-# A line that holds a date and nothing else but a place: "Boston, MA, December 20, 2026"
-_DATE = re.compile(r"(?:[Dd]ate:\s|(?:[^\d,:]{2,30},\s){0,2})"
-                   r"(?:\d{1,2}(?:st|nd|rd|th|\.)?\s(?:of\s)?[^\W\d_]+\.?,?\s\d{4}|[^\W\d_]+\.?\s\d{1,2}(?:st|nd|rd|th)?,?\s\d{4}"
-                   r"|\d{4}-\d\d-\d\d|\d{1,2}[./]\d{1,2}[./]\d{4})")
-_MARKER = re.compile(r"[-*+\u2022]\s|(\d+)[.)]\s")
+                    r"|(?:Enclosures?|ENCLOSURES?|Enclosed|Attachments?|ATTACHMENTS?|Attached)(?:\s*\(\d+\))?(?:[:)]|\.?$)")
+_NOTE = re.compile(r"(?:This letter (?:was|is|has been) )?(?:[Ss]igned (?:electronic|digital)|(?:[Ee]lectronic|[Dd]igital)ly signed)")
+_SALUTATION = re.compile(r"(?:Dear|Respected|Esteemed|Hello|Hi|To [Ww]hom|To the (?:\w+ )?[Ee]ditor(?:s|ial \w+|-in-[Cc]hief)?)(?![\w'\u2019-]).{0,60}[,:!]"
+                         r"|To [Ww]hom [Ii]t [Mm]ay [Cc]oncern|(?:Dear|Respected|Esteemed)(?:\s(?:[^\W\d_a-z]\S*|and|or|sir|madam|editors?|colleagues?))+")
+# A line that holds a date and nothing else but a place: "Boston, MA, December 20, 2026", "2026-12-20", "2026. 12. 20."
+_DATE = re.compile(r"(?:[Dd]ate:\s*|(?:[^\d,:]{2,30},\s){0,2})"
+                   r"(?:(?:(?:the|den|le)\s)?\d{1,2}(?:st|nd|rd|th|er|\.)?[\s-](?:(?:of|de)\s)?[^\W\d_]+\.?,?(?:\sde)?[\s-]\d{4}|[^\W\d_]+\.?\s\d{1,2}(?:st|nd|rd|th)?(?:,\s?|\s)\d{4}"
+                   r"|(?:19|20)\d\d\D{1,3}[01]?\d\D{1,3}[0-3]?\d\D{0,2}|\d{1,2}[./-]\d{1,2}[./-]\d{4})")
+_MARKER = re.compile(r"(?:[-*+\u2022\u2610-\u2612\u2713]|\[[ xX]\]|\(?(\d+|[ivx]+|[a-z])\)|(\d+)\.)\s")
+# The first word of a sentence, which hardly ever has a capital letter inside of one
+_BEGINS = re.compile(r"(?:The|This|These|Those|It|He|She|They|His|Her|We|Our|Their|There|All|Both)\s")
 _LABEL = re.compile(r"[^\W\d_a-z][\w/&-]*(?:\s[\w/&-]+){0,4}:(?:\s|$)")  # "Article type: ..."
 # How a line of an address begins that has no capital letter: "e-mail: ...", "tel. 12", "www.x.org"
 _CONTACT = re.compile(r"(?:e-?mail|tel|phone|fax|mobile|orcid|web(?:site)?|https?)\s*[.:+\d(]|\w{2,}\.\w|\S*@", re.IGNORECASE)
-_IN_NAMES = set("and of for in the al bin da das de del den der di dos du el la le ten ter van von zu".split())
+_IN_NAMES = set("and of for in the al bin da das de del den der di dos du e el en et i la le och og ten ter und van von y zu".split())
 # What can stand directly in front of a name: "Signed by", "Assoc. Prof. Dr.-Ing.", "PhD student"
-_TITLES = re.compile(r"(?:(?:signed|signature|name|(?:the )?corresponding author)(?: by)?\s*:?|/s/|[-\u2013\u2014])?\s*"
-                     r"(?:(?:[^\W\d_][\w.-]*\.|professor|prof|doctor|dr|pd|mrs?|ms|sir|associate|assistant|adjunct"
+_TITLES = re.compile(r"(?:(?:(?:electronically |digitally )?signed(?: electronically| digitally)?|signature)(?: by)?\s*:?|(?:the )?corresponding author"
+                     r"|/s/|[-\u2013\u2014])?\s*"
+                     r"(?:(?:[^\W\d_][\w.-]*\.|professor|prof|doctor|dr|pd|mrs?|ms|miss|sir|associate|assistant|adjunct"
                      r"|phd|doctoral|postdoctoral|senior|student|candidate|researcher|lecturer|scientist|engineer)(?:\s+|$))*", re.IGNORECASE)
-_CO_AUTHORS = re.compile(r",?\s*(?:\bon behalf of\b.*|\b(?:and|for|with)\s+(?:\w+\s+){0,2}(?:co-?)?authors?\b\.?|\bet al\.?)", re.IGNORECASE)
+_CO_AUTHORS = re.compile(r",?\s*(?:\bon behalf of\b(?:\s+(?:\w+\s+){0,3}(?:co-?)?authors?\b)?|\b(?:and|for|with)\s+(?:\w+\s+){0,2}(?:co-?)?authors?\b"
+                         r"|\bet al\b)\.?", re.IGNORECASE)
 # A line that is full, or that ends in the middle of a sentence
 _GOES_ON = re.compile(r".{50,}[^.,;:!?]|.*\b(?:to|is|are|was|by|and|or|of|with|from|for|the|at|in|as|author)", re.IGNORECASE)
 
 
+def _words(text: str) -> list[str]:
+    """The words of a text without those of an address ("tel. +82 42 350"), in parentheses and in "on behalf of all authors"."""
+    text = re.sub(r"\([^()]*\)|\{[^{}]*\}|\S*@\S*|\S*\w\w\.\w\S*|\b(?:e-?mail|tel|phone|fax|mobile|orcid|web(?:site)?)\b", " ", text, flags=re.IGNORECASE)
+    return re.findall(r"[^\W\d_]+", _CO_AUTHORS.sub(" ", text))
+
+
 def _small_words(text: str) -> int:
-    """How many words in small letters a text has that are no part of a name, a title or an address: "Professor of Geotechnics" none."""
-    text = "" if _CONTACT.match(text) else _CO_AUTHORS.sub(" ", re.sub(r"\([^()]*\)|\{[^{}]*\}|\S*@\S*", " ", text))
-    return sum(word[0].islower() and word not in _IN_NAMES for word in re.findall(r"[^\W\d_]+", text))
+    """How many words in small letters a text has that are no part of a name or a title: "Professor of Geotechnics" none."""
+    return sum(word[0].islower() and word not in _IN_NAMES for word in _words(text))
+
+
+def _has_small_words(text: str) -> bool:
+    """Whether nearly a third of the words begin with a small letter, as in a sentence, and not only one in "Jane Roe, author"."""
+    return _small_words(text) > max(1, 0.3 * len(_words(text)))
 
 
 def _ends_sentence(line: str) -> bool:
-    """Whether a sentence ends at the end of a line, and not only an abbreviation, as in "Jane Roe, Ph.D." or "Dept. of Civil Eng."."""
+    """Whether a sentence ends at the end of a line, and not only an abbreviation, as in "Jane Roe, Ph.D." or "We thank Prof."."""
     word = re.search(r"([^\W\d_]+)\.$", line)
-    is_short = word and len(word[1]) < 6 and not _small_words(line)
-    return line.endswith((".", "!", "?", "\u3002")) and not is_short and (line[0] == "(" or not _CONTACT.match(line))
+    is_short = word and (len(word[1]) < 6 and " " in line and not _small_words(line) or re.fullmatch(r"[DM]r|M?rs|Ms|Prof|Eng|Fig|Eq|Ref|No|vs", word[1]))
+    return line.endswith((".", "!", "?", "\u3002")) and not is_short and (_words(line) != [] or not _CONTACT.match(line))
 
 
 def _is_name(line: str, authors: list[dict]) -> bool:
@@ -88,7 +102,8 @@ def _is_name(line: str, authors: list[dict]) -> bool:
 
     "Dr. Jane Roe", "Thank you, Jane Roe" and "Jane Roe, PhD student (jane@...)" are, "Authors: Jane Roe" and "- Jane Roe" not.
     """
-    line = re.sub(r"!\[[^\[\]]*\]\([^()]*\)|[\w.+-]+@[\w.-]+", "", line).strip()  # a picture of the signature, and "jane.roe@..."
+    # Without a picture of the signature, "jane.roe@..." and the raised numbers of affiliations
+    line = re.sub(r"!\[[^\[\]]*\]\([^()]*\)|[\w.+-]+@[\w.-]+|[\u00b9\u00b2\u00b3\u2070-\u2079]", "", line).strip()
     for name in (a["name"] for a in authors):
         if line.strip(" ,.").lower() == name.split()[0].lower():
             return True
@@ -96,8 +111,8 @@ def _is_name(line: str, authors: list[dict]) -> bool:
             greeting, _, titles = re.sub(r"[()]", "", line[:m.start()]).rpartition(", ")
             behind = _CO_AUTHORS.sub("", re.sub(r"\([^()]*\)", "", line[m.end():])).lstrip()
             beside = _small_words(re.split(r"[,;|\u2013\u2014]|- ", behind)[0])  # "Jane Roe has written it", but "Jane Roe PhD student"
-            if (not behind.startswith(":") and beside < 2 - _ends_sentence(line) and not _MARKER.match(line)
-                    and _TITLES.fullmatch(titles.strip()) and re.fullmatch(r"(?:[^\W\d_a-z][^:]*)?", greeting)):
+            if (not behind.startswith(":") and beside < 2 - _ends_sentence(line) and not _MARKER.match(line) and _TITLES.fullmatch(titles.strip())
+                    and re.fullmatch(r"(?:[^\W\d_a-z][^:]*)?(?<!author)(?<!authors)(?<!\bI)(?<!\bme)", _CO_AUTHORS.sub("", greeting))):
                 return True
     return False
 
@@ -106,7 +121,7 @@ def _end_of_text(lines: list[str], authors: list[dict]) -> int:
     """The line behind the text of a letter: that of a P.S., of copies or enclosures if nothing else follows them."""
     end = len(lines)
     for i in reversed(range(len(lines))):
-        if _BELOW.match(lines[i]) and not _is_name(lines[i], authors):
+        if (_BELOW.match(lines[i]) or _NOTE.match(lines[i])) and not _is_name(lines[i], authors):
             end = i
         elif lines[i] and not lines[i - 1] and not _MARKER.match(lines[i]):
             break  # another paragraph, and no list below "Enclosures:"
@@ -130,16 +145,19 @@ def _find_signature(lines: list[str], authors: list[dict]) -> tuple[int, int, in
     if closing >= 0:
         end = next((i for i in range(closing + 1, len(lines)) if _BELOW.match(plain[i]) and not _is_name(plain[i], authors)), len(lines))
         return closing, closing if closes(closing)["name"] else next((i for i in range(closing + 1, end) if plain[i]), -1), end
-    end = _end_of_text(plain, authors)
+    end, width = _end_of_text(plain, authors), max(60, *map(len, plain))
     for i in reversed(range(1, end)):
-        above = plain[i - 1]
-        if _ends_sentence(plain[i]) and _small_words(plain[i]) > 1 and not _BELOW.match(plain[i]) or _SALUTATION.match(plain[i]):
+        above, begin = plain[i - 1], i
+        while plain[begin] and plain[begin - 1] and not _ends_sentence(plain[begin - 1]) and not _has_room(*plain[begin - 1:begin + 1], width):
+            begin -= 1
+        sentence = " ".join(plain[begin:plain.index("", i)])  # the one that the line is a part of, if it is one
+        if _SALUTATION.match(plain[i]) or sentence and _ends_sentence(sentence) and _has_small_words(sentence) and not _NOTE.match(plain[i]):
             break
         # and not in the last line of a sentence: "The corresponding author is / Jane Roe."
         is_last = _small_words(above) > 2 and not _ends_sentence(above) and (
-            _GOES_ON.fullmatch(above) or re.search(r"[^\W\d_]{3}\.$", _CO_AUTHORS.sub("", plain[i])))
+            _GOES_ON.fullmatch(above) or re.search(r"(?:[^\W_]{3}|\d|[^\w\s.])\.$", _CO_AUTHORS.sub("", plain[i])))
         if _is_name(plain[i], authors) and not is_last:
-            while plain[i - 1] and (_is_name(plain[i - 1], authors) or _TITLES.fullmatch(plain[i - 1])):  # "Corresponding author:"
+            while plain[i - 1] and (_is_name(plain[i - 1], authors) or _TITLES.fullmatch(plain[i - 1].rstrip(":"))):  # "Corresponding author:"
                 i -= 1
             return -1, i, end
     return -1, -1, end
@@ -147,6 +165,22 @@ def _find_signature(lines: list[str], authors: list[dict]) -> tuple[int, int, in
 
 def _has_room(line: str, below: str, width: int) -> bool:
     return len(line) + len(below.split()[0]) < width - 5
+
+
+def _is_line(above: str, below: str, width: int) -> bool:
+    """Whether a line of a paragraph was meant as one, as in "University of X, tel. 12 / He knows the topic."
+
+    The rows of a table are, and so is a line above an e-mail address or a phone number. Others have room for the next word and end
+    no sentence. They are a name or an address, or a sentence begins below them.
+    """
+    def is_contact(line: str) -> bool:
+        return _CONTACT.match(line) is not None and not _words(line) and line[-1] != "."
+
+    has_room = _has_room(above, below, 0.9 * width)
+    if above[0] == below[0] == "|" or is_contact(below) and (has_room or above[-1] == "."):
+        return True
+    return has_room and not _ends_sentence(above) and (
+        above[-1] not in ".,;:" and _BEGINS.match(below) is not None or not _small_words(above) and (not below[0].islower() or is_contact(above)))
 
 
 def _is_text(lines: list[str]) -> bool:
@@ -170,17 +204,23 @@ def _ends(lines: list[str], closing: int, signed: int) -> list[str]:
     So are the lines below a sentence, or a line below "We suggest:", if they are no text.
     """
     lines = [re.sub(r"[\s\\]+$", "", line).lstrip() for line in lines]
+    bare = [re.sub(r"[*_]", "", line) for line in lines]
     ends = [""] * len(lines)
     for begin in (i for i, line in enumerate(lines) if line and not lines[i - 1]):  # of a paragraph
         end = lines.index("", begin)
-        points = [m[1] for m in map(_MARKER.match, lines[begin:end]) if m]
-        has_labels = sum(bool(_LABEL.match(line)) and not _SALUTATION.match(line) for line in lines[begin:end]) > 1
+        width = max(45, *map(len, lines[begin:end]))
+        points = [m for m in map(_MARKER.match, lines[begin:end]) if m]
+        first = next((m for m in points if (m[1] or m[2]) in (None, "1", "a", "i")), None)
+        # and not only "(Doe 2020, / 2021) shows" or "are / (1) old and (2) new"
+        has_points = _MARKER.match(lines[begin]) or first and (first[1] is None or len(points) > 1)
+        has_labels = sum(bool(_LABEL.match(line)) and not _SALUTATION.match(line) for line in bare[begin:end]) > 1
         parts = [begin]
         for i in range(begin + 1, end):
-            if _MARKER.match(lines[i]) and {None, "1"} & {*points}:  # no point: "(Doe 2020, / 2021) shows"
+            if _MARKER.match(lines[i]) and has_points:
                 ends[i - 1] = "\n"
                 parts.append(i)
-            elif i in (closing, signed) or _BELOW.match(lines[i]) or _SALUTATION.fullmatch(lines[i - 1]) or has_labels and _LABEL.match(lines[i]):
+            elif (i in (closing, signed) or _BELOW.match(bare[i]) or any(map(_SALUTATION.fullmatch, bare[i - 1:i + 1]))
+                    or has_labels and _LABEL.match(bare[i]) or _is_line(lines[i - 1], lines[i], width)):
                 ends[i - 1] = "\\"
                 parts.append(i)
         for i, j in zip([*parts], [*parts[1:], end]):
@@ -240,12 +280,16 @@ def render_coverletter(paper_name: str) -> Path:
         log.warning('"%s:" in cover_letter.md is not in the letter: write {%s} where it belongs', name, name)
     # The date, the salutation and the subject that the letter has itself are not put in front of it once more
     plain = [line.strip(" \t\\*_") for line in lines]
-    greets = next((i for i, line in enumerate(plain) if _SALUTATION.match(line)), None)
-    has_date = any(map(_DATE.fullmatch, plain[:greets] if greets is not None else [*filter(None, plain)][:1]))
+    greets = min((i for i, line in enumerate(plain) if _SALUTATION.match(line)), key=lambda i: (plain[i].startswith("To "), i), default=None)
+    authors = authors_from_meta(meta)
+    closing, signed, end = _find_signature(lines, authors)
+    head = plain[:greets] if greets is not None else [*filter(None, plain)][:1]
+    own_date = next(filter(_DATE.fullmatch, [*head, *(plain[signed:end] if signed >= 0 else [])]), None)
     has_subject = not fields.get("subject") and any(re.match(r"(?:re|subject)\s*:", line, re.IGNORECASE) for line in plain)
     is_greeted = greets is not None and not fields.get("to")
     if is_greeted and not has_subject:
         lines[greets:greets] = typed[greets:greets] = ["", "\x01", ""]  # the subject stands in front of "Dear Dr. Miller,"
+        closing, signed, end = _find_signature(lines, authors)
 
     doc = Document()
     style = doc.styles["Normal"]
@@ -268,7 +312,9 @@ def render_coverletter(paper_name: str) -> Path:
         r.font.bold = bold
         doc.add_paragraph()
 
-    if not has_date:
+    if own_date:
+        log.info("the letter has a date of its own: %s", own_date)
+    else:
         write_head(date.today().strftime("%B %d, %Y"))
     if not is_greeted:
         write_head(to)
@@ -276,8 +322,6 @@ def render_coverletter(paper_name: str) -> Path:
             write_head(subject, bold=True)
 
     # Body
-    authors = authors_from_meta(meta)
-    closing, signed, end = _find_signature(lines, authors)
     is_known = closing < 0 or _is_name(lines[signed].strip(" \t\\*_"), authors)  # and no sentence below "Sincerely,"
     ends = _ends(typed, closing, signed if is_known else -1)
     lines = [line.rstrip("\\ \t") + how if how else line for line, how in zip(lines, ends)]

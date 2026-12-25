@@ -159,7 +159,7 @@ The log names texts, figures and tables that are left out, what cannot be read, 
 - Links, footnotes, block quotes, `~sub~`, `^super^`, `~~struck out~~`, code inside a line, other shortcodes, LaTeX commands outside of formulas and HTML tags stay as they are typed. So do dashes (`--`) and straight quotation marks, but the log does not name these.
 - Nested lists come out on one level. Items with letters (`a.`, `b.`) are joined to one paragraph.
 - A paragraph that stands in square brackets as a whole counts as a note and is left out. A note for the margin stands in brackets behind its word.
-- Headings, figures and tables have numbers of the engine. One that is typed in front of a heading or a caption is left out, and the log names those that change. Headings below level 3 have no number.
+- Headings, figures and tables have numbers of the engine. One that is typed in front of a heading or a caption, such as "Table S1." in the supplement, is left out, and the log names those that change. Headings below level 3 have no number.
 
 **Figures and tables**
 
@@ -185,14 +185,14 @@ The log names texts, figures and tables that are left out, what cannot be read, 
 - The sections on CRediT and on competing interests are known by their usual headings, such as "Author contributions" or "Declaration of interest", or by such words in bold in front of the text (`**Competing interests:** None.`). Entries of the header such as `author-contributions:` and `conflict-of-interest:` count as well. If there is none, the document has a placeholder in square brackets, and the renderer warns. It states nothing in the name of the authors.
 - These headings, "Abstract" and the parts of an abstract ("Background", "Methods") are known in English only. An abstract under another heading can stand behind `abstract:` in the header. It ends at the next section, at a page break or at a callout with a title, and "Introduction" behind its text is a section of the paper.
 - ORCID iDs and marks for authors who contributed equally are not printed.
-- A section that declares the use of generative AI is left out with its text. The renderer warns about it: add it to the document if the journal asks for it.
+- A section that declares the use of generative AI is left out with its text, up to the next section, statement or callout with another title. The renderer warns about it: add it to the document if the journal asks for it.
 
 **Other documents**
 
-- The last line of the manuscript documents has the numbers of words, figures, tables, equations and pages (estimated). The title page, headings, captions and references count as well. Delete this line before you send the document.
-- Above the text of `cover_letter.md` stand the date of today, `to:` (else "Dear Editor,") and `subject:` (else "Re:" and the title). A date, a salutation or a line "Subject: ..." that the letter has itself is not put there a second time.
-- What stands below a closing line of the letter, such as "Kind regards,", is the signature, whoever signs. If there is nothing, the corresponding author signs there. A letter without a closing line is signed if the name of an author stands in a line of its own below the last sentence, else the corresponding author signs at its end. The log says who signs.
-- The lines of a text in the letter are joined, and those of an address, a list of names or a signature stay lines. A `\` at the end of a line keeps it in any case.
+- The last line of the manuscript documents has the numbers of words, figures, tables, equations and pages (estimated). The title page, headings, captions and references count as well. If a limit of the header is passed, a line in red below it says so. Delete both before you send the document.
+- Above the text of `cover_letter.md` stand the date of today, `to:` (else "Dear Editor,") and `subject:` (else "Re:" and the title). A salutation, a line "Subject: ..." or a date above the salutation or in the signature that the letter has itself is not put there a second time.
+- What stands below a closing line of the letter, such as "Kind regards,", is the signature, whoever signs. If there is nothing, the corresponding author signs there. A letter without a closing line is signed if the name of an author stands in a line of its own below the last sentence, else the corresponding author signs at its end. "Corresponding author: Jane Doe" and "Name: Jane Doe" are no signatures there. The log says who signs.
+- The lines of a text in the letter are joined, and those of an address, a list, a table or a signature stay lines. A `\` at the end of a line keeps it in any case.
 - The answers to the reviewers, the cover letter, the keywords and the page header are plain text: `$f_1$` and `*` stay as they are typed. The title and the nomenclature show formulas, but `*` and `\%` stay.
 - Phrases in `revision_marks.py` are found as they are printed or as they stand in the source. In a formula only the source counts: write `\pi_6`, not `π₆`. The renderer warns about a comment without a match. Only the abstract, paragraphs and list items are marked, and a formula in them is red, but not a tracked change.
 - `revision_marks.py` is run as Python code. Do not render a folder from somebody else without reading that file.

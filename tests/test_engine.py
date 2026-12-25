@@ -2082,6 +2082,13 @@ def test_the_title_of_a_box_begins_no_section():
     assert "Ann Roe: software." in text and not {"Prompt", "D.", "We used it."} & {*text} and '"We used it...." and 1 more paragraphs' in log, (text, log)
     text = _render("# Aim\n\nA.\n\n# Author contributions\n\n" + ai % "Conflict of interest", header="title: Mini\nauthor: [{name: Ann Roe, roles: [software]}]")
     assert "Ann Roe: software." in text and text[text.index("Conflict of interest") + 1] == "D." and "Declaration of Competing Interests" not in text, text
+    # but not one with another title, with what stands in it, unless the statement itself stands in the box
+    appendix = ai % "Appendix A: Interviews" + "\n\n::: {.callout-tip title=\"Session info\"}\n| A |\n|---|\n| 1 |\n\n: Scores. {#tbl-a}\n:::"
+    text, log = _log("# Aim\n\nA.\n\n" + appendix)
+    assert text[text.index("Appendix A: Interviews"):][:4] == ["Appendix A: Interviews", "D.", "Session info", "Table 1. Scores."] and "We used it." not in text, text
+    assert 'the box "Appendix A: Interviews" stays in the paper, with the text below it: it ends the section "ai disclosure"' in log, log
+    text, log = _log("# Aim\n\nA.\n\n# Declaration of generative AI\n\n::: {.callout-note title=\"Declaration\"}\nWe used it.\n:::")
+    assert not {"Declaration", "We used it."} & {*text} and "box" not in log, (text, log)
     # Its title can be that of a statement
     text, log = _log("# Aim\n\nA.\n\n::: {.callout-note title=\"Conflict of interest\"}\nNone.\n:::\n\n# Use of generative AI\n\nB.\n\n"
                      "::: {.callout-note}\n## Funding\nC.\n:::")
@@ -2448,6 +2455,15 @@ def test_the_corresponding_author_is_the_one_that_is_named():
                          ("office@x.org", "Jane Kim, Min-Su Kim, Paul Lee")):
         text, log = _log("Text.", header=kims + entry)
         assert text[2] == names and ("nobody has the star" in log) == ("*" not in names), (entry, text[:5], log)
+    # An address that is written in another way than the name, and one that can be that of two authors or of somebody else
+    for author, address in (("Jane Doe", "jane.m.doe"), ("Jane Doe", "J.M.Doe"), ("Andrew Doe", "andy.doe"), ("A. Cole Doe", "cole.doe"), ("Jane Doe", "jane.doe.phd"),
+                            ("S\u00f8ren Doe", "soren.doe"), ("\u0141ukasz Doe", "l.doe"), ("\u00d8ystein Doe", "oeystein.doe"), ("\u00d6mer Y\u0131ld\u0131z", "oemer.yildiz"),
+                            ("\u0110uro Doe", "duro.doe"), ("Yang Li", "yang.li")):
+        text, log = _log("Text.", header=f"title: Mini\nauthor: [Bo Roe, Yan Li, {author}]\ncorrespondence: {address}@x.org")
+        assert text[2] == f"Bo Roe, Yan Li, {author} *" and f"* Corresponding author: {address}@x.org" in text and "header" not in log, (author, address, text[:6], log)
+    for authors, address in (("Jane Doe, Janet Doe", "jan.doe"), ("Jane Doe, Bo Roe", "mary.doe"), ("Jane Doe, Bo Roe", "jane.lab"), ("Jane Doe, Bo Roe", "doe.lab")):
+        text, log = _log("Text.", header=f"title: Mini\nauthor: [{authors}]\ncorrespondence: {address}@x.org")
+        assert text[2] == authors and "nobody has the star" in log, (authors, address, text[:6], log)
     # The family name in front, and one name alone
     for entry, names in (("Jane Doe", "Doe, Jane *, Plato"), ("J. Doe", "Doe, Jane *, Plato"), ("Plato", "Doe, Jane, Plato *")):
         text, log = _log("Text.", header=f"title: Mini\nauthor: ['Doe, Jane', Plato]\ncorresponding-author: {entry}")
@@ -2874,8 +2890,8 @@ def _letter(body: str, authors: str = "[{name: Ann Roe, affiliation: Lab}, {name
         paper = _mini_paper(tmp, f"---\ntitle: {title}\nauthor: {authors}\n---\n\nText.\n")
         (paper / "cover_letter.md").write_text(body, encoding="utf-8")
         text = [p.text for p in Document(str(render_coverletter(str(paper)))).paragraphs if p.text]
-    text.remove(f"Re: {title}")
-    return text[1 if re.search(r"(?m)^(?:Dear|Respected|Hello|Hi|To the Editor|To [Ww]hom)\b", body) else 2:], "\n".join(logs.output[1:])
+    text = [line for line in text if line != f"Re: {title}"]
+    return text[1 if re.search(r"(?m)^\**(?:Dear|Respected|Hello|Hi|To the Editor|To [Ww]hom)\b", body) else 2:], "\n".join(logs.output[1:])
 
 
 def test_the_head_of_a_cover_letter():
@@ -2897,6 +2913,12 @@ def test_the_head_of_a_cover_letter():
             ("To the editor's question, we say yes.", [today, "Dear Editor,", re_mini, "To the editor's question, we say yes."]),
             ("Dear Editor,\n\nSubject: Our paper\n\nOne.", [today, "Dear Editor,", "Subject: Our paper", "One."]),
             ("Dear Editor,\n\nWe sent it on\n\n12 May 2026", [today, re_mini, "Dear Editor,", "We sent it on", "12 May 2026"]),
+            # The address can begin like a salutation
+            ("To the Editor-in-Chief,\nJournal X\n\n20 December 2026\n\nDear Dr. Smith,\n\nOne.",
+             ["To the Editor-in-Chief,\nJournal X", "20 December 2026", re_mini, "Dear Dr. Smith,", "One."]),
+            *((f"{day}\n\nEsteemed Editor,\n\nOne.", [day, re_mini, "Esteemed Editor,", "One."]) for day in (
+                "2026-12-20", "20-Dec-2026", "20-12-2026", "December 20,2026", "2026. 12. 20.", "Paris, le 20 d\u00e9cembre 2026", "Bern, den 20. Dezember 2026")),
+            ("Tel. 22 85 2050\n\nDear Editor,", [today, "Tel. 22 85 2050", re_mini, "Dear Editor,"]),
             ("---\nto: Editor, Journal X\nsubject: Our {title}\n---\n\nDear Dr. Miller,\n\nOne.", [today, "Editor, Journal X", "Our Mini", "Dear Dr. Miller,", "One."])):
         with tempfile.TemporaryDirectory() as tmp:
             paper = _mini_paper(tmp, "---\ntitle: Mini\nauthor: Pat Tester\n---\n\nText.\n")
@@ -2904,6 +2926,14 @@ def test_the_head_of_a_cover_letter():
             found = [p for p in Document(str(render_coverletter(str(paper)))).paragraphs if p.text]
         assert [p.text for p in found][:len(head)] == head, (letter, [p.text for p in found])
         assert [p.text for p in found if p.runs[0].bold] == [line for line in head if line in (re_mini, "Our Mini")] + ["Pat Tester"], letter
+    # The date can stand in the signature. The log names it, because no other one is printed
+    from unittest import TestCase
+    with tempfile.TemporaryDirectory() as tmp, TestCase().assertLogs("coverletter", "INFO") as logs:
+        paper = _mini_paper(tmp, "---\ntitle: Mini\nauthor: Pat Tester\n---\n\nText.\n")
+        (paper / "cover_letter.md").write_text("Dear Editor,\n\nOne.\n\nSincerely,\n\nPat Tester\nOslo, 20 December 2026", encoding="utf-8")
+        found = [p.text for p in Document(str(render_coverletter(str(paper)))).paragraphs if p.text]
+    assert found == [re_mini, "Dear Editor,", "One.", "Sincerely,", "Pat Tester\nOslo, 20 December 2026"], found
+    assert "the letter has a date of its own: Oslo, 20 December 2026" in "".join(logs.output), logs.output
 
 
 def test_who_signs_a_cover_letter():
@@ -2926,6 +2956,9 @@ def test_who_signs_a_cover_letter():
                 ["Dr. Ann Roe\nUniversity of Oslo, Norway."], ["Warmly,\nAnn Roe\nUniversity of the Punjab\nLahore, Pakistan."], ["Ann Roe\nAssociate Professor."],
                 ["Ann Roe\nOn behalf of all authors."], ["Ann Roe\nUniversity of Oslo\non behalf of all authors."], ["(Dr. Ann Roe)"], ["Ann Roe and co-authors"],
                 ["Ann Roe for the authors"], ["Corresponding author:\nAnn Roe"], ["Ann Roe", "This letter was signed electronically."],
+                ["Miss Ann Roe"], ["Ann Roe\u00b9, Max Doe\u00b2"], ["Looking forward to hearing from you,\nAnn Roe\nUniversity of X, Norway."],
+                ["Thank you,\nAnn Roe\nCorresponding author."], ["Ann Roe", "This letter was signed electronically.", "Suggested reviewers:", "- A. Miller, MIT"],
+                ["Signed electronically by Ann Roe"], ["Sincerely,", "Digitally signed by Max Doe"], ["Sincerely,", "Signed electronically\nAnn Roe, Lab"],
                 ["Thank you for your time.\nThe authors\nAnn Roe, Max Doe"], ["Ann Roe\nhead of a research group"], ["Ann Roe\nDepartment of Ecology and Evolutionary Biology\nUniversity of X"]):
         assert _letter("We submit it.\n\n" + "\n\n".join(end)) == (["We submit it.", *end], ""), (end, _letter("We submit it.\n\n" + "\n\n".join(end)))
     text, log = _letter("One.\n\nSincerely,\n\nThe authors")
@@ -2953,6 +2986,14 @@ def test_who_signs_a_cover_letter():
              ["It is not under consideration by another journal. Please write to the corresponding author, Max Doe.", "Sincerely,", *name]),
             ("It is not under consideration by another journal. Please write about\nthis paper to the corresponding author, Max Doe\n(max@x.org).",
              ["It is not under consideration by another journal. Please write about this paper to the corresponding author, Max Doe (max@x.org).", "Sincerely,", *name]),
+            # A sentence that names an author, in one line and in several ones
+            *((f"One.\n\n{last}", ["One.", last.replace("\n", " "), "Sincerely,", *name]) for last in (
+                "I, Ann Roe, declare on behalf of all authors that we have no conflict of interest.", "Ann Roe, on behalf of all authors, confirms that it is new.",
+                "Corresponding author: Ann Roe (ann@x.org)", "Please contact the corresponding author, Ann Roe, Lab A, University of X, Oslo, Norway (ann@x.org).",
+                "Please send any question to me, Ann Roe, Lab A, University of X, Oslo, Norway.",
+                "Correspondence should be addressed to the corresponding author,\nAnn Roe (ann@x.org).",
+                "Correspondence should be addressed to the corresponding author, Dr.\nAnn Roe (ann@x.org, +47 22 85 50 50).",
+                "All authors, Ann Roe and Max Doe, have read and approved the final version\nof the manuscript.")),
             ("One.\n\n- Ann Roe, Lab A", ["One.", "- Ann Roe, Lab A", "Sincerely,", *name]), ("One.\n\nAnn Roe: Writing", ["One.", "Ann Roe: Writing", "Sincerely,", *name]),
             ("One.\n\nSincerely,<br>\nAnn Roe<br/>Lab", ["One.", "Sincerely,\nAnn Roe\nLab"]),
             ("One.\n\nSincerely,\n\nEnclosures (2)", ["One.", "Sincerely,", *name, "Enclosures (2)"]),
@@ -3040,6 +3081,29 @@ def test_the_lines_of_a_cover_letter():
             ("The scour is deeper there, as our tests show (Doe 2020,\n2021) and those of others, made in the years 2015 to\n2020. Nobody has said why.\n\nRegards,\nAnn Roe",
              ["The scour is deeper there, as our tests show (Doe 2020, 2021) and those of others, made in the years 2015 to 2020. Nobody has said why.", "Regards,\nAnn Roe"]),
             ("Our points:\n1. It is\n   new.\n2. It is\n   true.\n\nRegards,\nAnn Roe", ["Our points:", "1. It is new.", "2. It is true.", "Regards,\nAnn Roe"]),
+            # Points with other signs, and a list that begins above
+            ("(1) it has not been published before;\n(2) it is not under consideration by another\njournal.\n\na) a figure\nb) a table\n\n\u2612 It is new.\n\u2612 It is ours.\n\nRegards,\nAnn Roe",
+             ["(1) it has not been published before;", "(2) it is not under consideration by another journal.", "a) a figure", "b) a table", "\u2612 It is new.", "\u2612 It is ours.",
+              "Regards,\nAnn Roe"]),
+            ("We show two things.\n\n2. The natural frequency falls by 5%.\n3. The mode shapes stay.\n\nRegards,\nAnn Roe",
+             ["We show two things.", "2. The natural frequency falls by 5%.", "3. The mode shapes stay.", "Regards,\nAnn Roe"]),
+            ("The data of the study come from two sources, which are\n(1) the tests in the flume of the university and (2) the measurements at sea.\n\nRegards,\nAnn Roe",
+             ["The data of the study come from two sources, which are (1) the tests in the flume of the university and (2) the measurements at sea.", "Regards,\nAnn Roe"]),
+            # A name or an address with a sentence below it, a heading, and an address that ends with a full stop
+            ("Prof. A. Miller\nUniversity of X, a.miller@x.org\nShe is an expert in scour and has published widely on it.\n\nRegards,\nAnn Roe",
+             ["Prof. A. Miller\nUniversity of X, a.miller@x.org\nShe is an expert in scour and has published widely on it.", "Regards,\nAnn Roe"]),
+            ("Conflict of interest\nThe authors declare that they have no conflict of interest.\n\nRegards,\nAnn Roe",
+             ["Conflict of interest\nThe authors declare that they have no conflict of interest.", "Regards,\nAnn Roe"]),
+            ("Department of Civil Engineering, University of X, 0371 Oslo, Norway.\nann@x.org\n\nDear Editor,\n\nOne.\n\nRegards,\nAnn Roe",
+             ["Department of Civil Engineering, University of X, 0371 Oslo, Norway.\nann@x.org", "Dear Editor,", "One.", "Regards,\nAnn Roe"]),
+            ("The data are open to everybody and can be found in the repository at\nhttps://doi.org/10.5281/zenodo.1234567, reference number 1234567.\nA. Miller, MIT\nB. Berg, ETH\n\nRegards,\nAnn Roe",
+             ["The data are open to everybody and can be found in the repository at https://doi.org/10.5281/zenodo.1234567, reference number 1234567.\nA. Miller, MIT\nB. Berg, ETH",
+              "Regards,\nAnn Roe"]),
+            ("| Name | Why |\n|---|---|\n| A. Miller | she is an expert in scour |\n\nRegards,\nAnn Roe",
+             ["| Name | Why |\n|---|---|\n| A. Miller | she is an expert in scour |", "Regards,\nAnn Roe"]),
+            # The salutation is a line of its own, also in bold and below the subject
+            (f"Subject: Our paper on scour\nDear Editor,\n{text}\n\nRegards,\nAnn Roe", ["Subject: Our paper on scour\nDear Editor,\n" + text.replace("\n", " "), "Regards,\nAnn Roe"]),
+            (f"**Dear Dr. Miller,**\n{text}\n\nRegards,\nAnn Roe", ["**Dear Dr. Miller,**\n" + text.replace("\n", " "), "Regards,\nAnn Roe"]),
             ("We submit it.\n\nRegards,\nAnn Roe\n\nEnclosures:\nmanuscript\nthree figures", ["We submit it.", "Regards,\nAnn Roe", "Enclosures:\nmanuscript\nthree figures"]),
             ("One.\n\u00a0\nTwo.\n \u3000\nRegards,\nAnn Roe", ["One.", "Two.", "Regards,\nAnn Roe"]),  # lines of spaces that nobody sees
             # The lines are measured as they are typed
@@ -3119,6 +3183,16 @@ def test_the_supplement_says_what_it_holds():
         text = _render_file(_MINI_QMD, "render_supplementary", supplementary__yaml=methods + table)
     assert "This document contains the extended methods and supplementary tables of the manuscript." in text, text
     assert "The law a=b holds." in text and "".join(logs.output).count("printed as typed") == 3, logs.output
+    # A typed number of a table is left out as in the manuscript, and a paragraph holds no picture, heading or table
+    with TestCase().assertLogs("render_paper", "WARNING") as logs:
+        text = _render_file(_MINI_QMD, "render_supplementary", supplementary__yaml=(
+            "tables:\n  - {caption: Table S1. Adults per year., headers: [a], rows: [[1]]}\n  - {caption: '**Table 2:** Loads.', headers: [a], rows: [[1]]}\n"))
+    assert "Table 1. Adults per year." in text and "Table 2. Loads." in text and '1 numbers' in logs.output[0] and '"Table S1." is 1' in logs.output[0], (text, logs.output)
+    with TestCase().assertLogs("supplementary", "WARNING") as logs:
+        _render_file(_MINI_QMD, "render_supplementary", supplementary__yaml="methods:\n  - '![Set-up.](a.png)'\n  - |\n    ## Loads\n    It is.\n\n    | a | b |\n    |---|---|\n  - 5 | 6\n")
+    assert [line.split("only: ")[1] for line in logs.output] == [
+        "1 pictures, the first one is ![Set-up.](a.png)", "1 headings, the first one is ## Loads",
+        "2 rows of tables, which belong below tables:, the first one is | a | b |"], logs.output
     for header, content, message in (("no", None, "no supplementary.yaml in"), ("no", "", "no methods and no tables in"),
                                      ("", "methods:\ntables:\n", "no methods and no tables in")):
         with TestCase().assertLogs("supplementary", "WARNING") as logs:
@@ -3328,6 +3402,11 @@ def test_a_damaged_picture_and_wrong_limits():
         assert len(logs.output) == 4 and all(name in line for name, line in zip(("a.png", "b.svg", "c.jpg", "OVER word limit"), logs.output)), logs.output
         assert "[Fig. 1 placeholder: a.png]" in text and "Fig. 1. A" in text, text
         assert any("OVER word limit" in line and "> 10" in line for line in text), text
+        assert logs.output[3].endswith("references count as well"), logs.output  # that is so for words and pages only
+        (paper / "manuscript.qmd").write_text("---\ntitle: Mini\nlimits: {max_figures: 1}\n---\n\n![A](a.png)\n\n![B](b.svg)", encoding="utf-8")
+        with TestCase().assertLogs("docx_engine", "WARNING") as logs:
+            render_one(str(paper))
+        assert logs.output[2].endswith("its last line: OVER figure limit: 2 > 1"), logs.output
         (paper / "manuscript.qmd").write_text("---\ntitle: Mini\nlimits: {max_words: many}\n---\n\nText.\n", encoding="utf-8")
         try:
             render_one(str(paper))

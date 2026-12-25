@@ -615,8 +615,8 @@ class DocxBuilder:
             if "max_figures" in limits and stats["figures"] > limits["max_figures"]:
                 violations.append(f"OVER figure limit: {stats['figures']} > {limits['max_figures']}")
             if violations:
-                log.warning("the document says it in red below its last line: %s. Its title page, headings, captions and references "
-                            "count as well", "; ".join(violations))
+                log.warning("the document says it in red below its last line: %s%s", "; ".join(violations),
+                            ". Its title page, headings, captions and references count as well" if re.search("word|page", violations[0]) else "")
                 p2 = self.doc.add_paragraph()
                 p2.paragraph_format.first_line_indent = Pt(0)
                 r2 = p2.add_run("WARNING: " + "; ".join(violations))

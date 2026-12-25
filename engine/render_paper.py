@@ -473,6 +473,10 @@ def _abstract(meta: dict, own: dict[str, list[str]]) -> str:
     return re.sub(r"(?m)^[ \t]*#{1,6}[ \t]+(.+?)[ \t#:.]*$", r"\1:", given) or " ".join(own["abstract"])
 
 
+# The title of a box that belongs to the statement on the use of AI above it
+_ON_AI = re.compile(r"\b(prompts?|chats?|transcripts?|conversations?|AI|LLMs?|(chat)?gpt|claude|copilot|gemini|generative|artificial)\b", re.IGNORECASE)
+
+
 def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
     """Find the special sections. Take those out that the body does not show, and return their paragraphs.
 
@@ -492,10 +496,11 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
             if kind in ("abstract", "highlights") and taken[kind]:
                 log.warning('a second section "%s" stays in the paper', block.text)
                 kind = ""
-        elif block.in_box and kind in ("abstract", "highlights"):
-            log.warning('the box "%s" stays in the paper, with the text below it: it ends the section "%s"', block.text, kind)
+        elif block.in_box and (kind in ("abstract", "highlights") or kind == "ai_disclosure" and not _ON_AI.search(block.text)
+                               and (taken[kind] or _begins_statement(f"{block.text}: "))):
+            log.warning('the box "%s" stays in the paper, with the text below it: it ends the section "%s"', block.text, kind.replace("_", " "))
             kind = ""
-        elif block.type == "references" or kind == "ai_disclosure" and _begins_statement(f"{block.text}: " if block.in_box else block.text) \
+        elif block.type == "references" or kind == "ai_disclosure" and not block.in_box and _begins_statement(block.text) \
                 or block.type == "page_break" and kind in ("abstract", "highlights") and taken[kind]:
             kind = ""  # another statement below the one on the use of AI, or an introduction without a heading
         if kind not in taken:
@@ -518,7 +523,7 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
             block.level = max(1, block.level - top + 1)
         elif block.type in ("figure", "table"):  # a logo has no number
             block.numbered = bool(block.caption.strip() or block.label or _file_label(block) in named)
-    _drop_typed_numbers(kept)
+    drop_typed_numbers(kept)
     # A section that is taken out can leave two page breaks behind each other, or one in front of the first section
     blocks[:] = [block for above, block in zip([None, *kept], kept)
                  if block.type != "page_break" or above and above.type != "page_break"]
@@ -531,7 +536,7 @@ _TYPED_CAPTION = re.compile(r"(\**)(?:fig(?:ure)?|tab(?:le)?|\uadf8\ub9bc|\ud45c
                             r"(?:\s*[.:|]\s*(\**)|\s+[\u2013\u2014-]\s|\s*$)\s*", re.IGNORECASE)
 
 
-def _drop_typed_numbers(blocks: list[Block]) -> None:
+def drop_typed_numbers(blocks: list[Block]) -> None:
     """Leave out the numbers that the authors typed in front of headings and captions: the document has its own.
 
     One without a sign behind it, as in "2 Methods", counts only if most headings have a number.

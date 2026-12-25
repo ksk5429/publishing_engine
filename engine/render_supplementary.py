@@ -14,13 +14,15 @@ import argparse, logging, re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import DocxBuilder
-from qmd_parser import as_cell, as_list, as_text, authors_from_meta, parse_qmd, read_text, read_yaml, title_from_meta
-from render_paper import inline_formatter, load_bib, take_sections, warn_of_code
+from qmd_parser import Block, as_cell, as_list, as_text, authors_from_meta, parse_qmd, read_text, read_yaml, title_from_meta
+from render_paper import drop_typed_numbers, inline_formatter, load_bib, take_sections, warn_of_code
 
 PAPERS_DIR = Path(__file__).parent.parent
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("supplementary")
 
+# What a paragraph below "methods:" can hold that is no text
+_NO_TEXT = {"pictures": r"!\[[^\[\]]*\]\([^()]+\)", "headings": r"(?m)^ {0,3}#{1,6}\s.+", "rows of tables, which belong below tables:": r"(?m)^[ \t]*\|.+\|[ \t]*$"}
 # Used where a paper has no content of its own
 PLACEHOLDER = {"methods": ["[Supplementary methods and tables: write them in supplementary.yaml.]"]}
 
@@ -74,6 +76,11 @@ def render_supplementary(paper_name: str) -> Path:
     )
     methods, tables = as_list(supp.get("methods")), as_list(supp.get("tables"))
     warn_of_code([*map(as_text, methods), *(as_text(part) for table in tables for part in table.values())])
+    for name, pattern in _NO_TEXT.items():
+        if found := [m[0] for text in methods for m in re.finditer(pattern, as_text(text))]:
+            log.warning("printed as typed below methods:, which holds paragraphs only: %d %s, the first one is %s", len(found), name, found[0][:80])
+    captions = [Block(type="table", caption=as_text(table.get("caption")), headers=table["headers"]) for table in tables]
+    drop_typed_numbers(captions)  # "Table S1. ..."
 
     # Extended methods
     if methods:
@@ -87,7 +94,7 @@ def render_supplementary(paper_name: str) -> Path:
             b.page_break()
         b.table([inline(h) for h in tbl_data["headers"]],
                 [[inline(as_cell(cell)) for cell in row] for row in tbl_data["rows"]],
-                caption_text=inline(tbl_data.get("caption", "")))
+                caption_text=inline(captions[i].caption))
 
     # The sources that only the supplement cites are not in the list of the manuscript
     if bib and (more := bib.get_cited_references()[in_manuscript:]):

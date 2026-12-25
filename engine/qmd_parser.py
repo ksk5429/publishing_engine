@@ -301,13 +301,19 @@ def ways_to_name(name: str) -> tuple[str, str, str]:
     return tuple(rf"(?<!\w)(?:{pattern})(?!\w)" for pattern in (whole, before, behind))
 
 
-_WITHOUT_SIGNS = str.maketrans({"\u00e4": "ae", "\u00f6": "oe", "\u00fc": "ue", "\u00df": "ss", "\u00e5": "aa", "\u00f8": "oe", "\u00e6": "ae"})
+# How an address writes a letter that it cannot have: "Mueller", and "Soren" or "Soeren"
+_WITHOUT_SIGNS = str.maketrans({"\u00e4": "ae", "\u00f6": "oe", "\u00fc": "ue", "\u00e5": "aa", "\u00f8": "oe"})
+_WITHOUT_CAPITALS = str.maketrans({"\u00c4": "Ae", "\u00d6": "Oe", "\u00dc": "Ue", "\u00c5": "Aa", "\u00d8": "Oe"})
+_PLAIN = str.maketrans({"\u00f8": "o", "\u0142": "l", "\u0131": "i", "\u0111": "d", "\u00f0": "d", "\u00fe": "th", "\u00df": "ss", "\u00e6": "ae", "\u0153": "oe"})
 
 
-def _is_made_of(address: str, name: str, alone: bool) -> bool:
-    """Whether an address holds a name and nothing else: jane.doe@, j.m.doe@, jdoe@, doe.j@, or one name `alone`, doe@ or jane@."""
+def _is_made_of(address: str, name: str, alone: bool, nearly: bool) -> bool:
+    """Whether an address holds a name and nothing else: jane.doe@, j.m.doe@, jdoe@, doe.j@, or one name `alone`, doe@ or jane@.
+
+    `nearly`: one part is the family name, and another one begins like a given name: jane.m.doe@, andy.doe@ for Andrew Doe.
+    """
     def plain(text: str) -> str:
-        return re.sub(r"[^a-z]", "", unicodedata.normalize("NFKD", text).lower())
+        return re.sub(r"[^a-z]", "", unicodedata.normalize("NFKD", text).lower().translate(_PLAIN))
 
     given, family = _given_and_family(name)
     families = {plain(family)}
@@ -320,6 +326,10 @@ def _is_made_of(address: str, name: str, alone: bool) -> bool:
     local = plain(address.split("@")[0])
     if alone and len(local) > 1 and local in {first[0], "".join(first), *families}:
         return True
+    if nearly:
+        parts = {*map(plain, re.split(r"[._+]", address.split("@")[0]))} - {""}
+        return not parts.isdisjoint(families) and any(
+            part.startswith(word[:2]) or part == word[:1] for part in parts - families for word in first if word)
     return any(local in (front + last, last + front) for front in fronts for last in families - {""})
 
 
@@ -331,11 +341,14 @@ def _owner_of(address: str, authors: list[dict]) -> list[dict]:
 
 def _made_of_one(address: str, authors: list[dict], alone: bool = True) -> list[dict]:
     """The author whose name an address holds, also one name `alone`. If it can be that of several authors, nobody."""
-    def fits(a: dict, alone: bool) -> bool:
-        return any(_is_made_of(address, name, alone) for name in (a["name"], a["name"].translate(_WITHOUT_SIGNS)))
+    def fits(a: dict, alone: bool, nearly: bool) -> bool:
+        name = a["name"].translate(_WITHOUT_SIGNS)
+        return any(_is_made_of(address, way, alone, nearly) for way in (a["name"], name, name.translate(_WITHOUT_CAPITALS)))
 
-    found = [a for a in authors if not _is_several(a["name"]) and fits(a, True)]
-    return found if len(found) == 1 and fits(found[0], alone) else []
+    for nearly in (False, True):
+        if found := [a for a in authors if not _is_several(a["name"]) and fits(a, True, nearly)]:
+            return found if len(found) == 1 and fits(found[0], alone, nearly) else []
+    return []
 
 
 def _named_in(said: str, authors: list[dict]) -> list[tuple[int, dict]]:
