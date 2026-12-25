@@ -592,7 +592,6 @@ class DocxBuilder:
         p.paragraph_format.first_line_indent = Pt(0)
         p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
         # Bold author names, regular contribution text
-        import re
         names = [a["name"] for a in self.authors if a.get("name")]
         pattern = "(" + "|".join(re.escape(n) for n in names) + ")" if names else r"(?!x)x"
         parts = re.split(pattern, text)

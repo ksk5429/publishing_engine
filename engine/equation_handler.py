@@ -137,7 +137,6 @@ def _try_pandoc(latex: str) -> etree._Element | None:
             doc = Document(str(docx_path))
         except Exception:
             return None
-        ns = {"m": OMML_NS}
         for p in doc.paragraphs:
             found = p._p.findall(f".//{{{OMML_NS}}}oMathPara")
             if found:
