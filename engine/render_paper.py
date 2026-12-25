@@ -203,7 +203,7 @@ def inline_formatter(meta: dict, own: dict[str, list[str]], blocks: list[Block],
                  *(highlights_from_meta(meta) or own["highlights"])]
         for block in blocks:
             if not (block.type == "paragraph" and _is_note(block.text)):
-                texts += [block.text, *block.headers, *(c for row in block.rows for c in row), block.caption]
+                texts += [block.text, block.caption, *block.headers, *(c for row in block.rows for c in row)]
         for text in texts:
             _clean_markdown(str(text), bib)
     return lambda text: _clean_markdown(str(text), bib, maps)

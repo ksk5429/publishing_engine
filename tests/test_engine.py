@@ -992,6 +992,21 @@ def test_all_documents_show_the_numbers_of_the_reference_list():
         assert "As [2] and [3] did." in _read(render_supplementary(str(paper)))
 
 
+def test_citations_in_a_table_count_behind_its_caption():
+    """The caption is printed above the cells, also if it stands below them in the source."""
+    import tempfile
+    from render_paper import render_one
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, "---\ntitle: Mini\ncitation_style: numbered\n---\n\nBy [@a].\n\n"
+                                 "| By [@b] |\n|---|\n| By [@c] |\n\n: By [@d].\n\nBy [@e].\n")
+        (paper / "references.bib").write_text("".join(
+            f"@misc{{{key}, author = {{Doe, J.}}, title = {{T}}, year = {{2020}}}}\n" for key in "abcde"),
+            encoding="utf-8")
+        text = _read(render_one(str(paper)))
+    assert [line for line in text if "By [" in line] == [
+        "By [1].", "Table 1. By [2].", "By [3]", "By [4]", "By [5]."], text
+
+
 def test_supplement_lists_the_sources_that_only_it_cites():
     """The reference list of the manuscript does not name them. Without such a source there is no list."""
     import tempfile
@@ -1172,6 +1187,7 @@ def run_all():
         test_figures_and_tables_match_the_manuscript,
         test_companion_documents_have_no_empty_page,
         test_all_documents_show_the_numbers_of_the_reference_list,
+        test_citations_in_a_table_count_behind_its_caption,
         test_supplement_lists_the_sources_that_only_it_cites,
         test_credit_bolds_the_manuscript_authors,
         test_builder_leaves_no_temp_folder,
