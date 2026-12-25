@@ -104,6 +104,23 @@ def test_latex_in_bib_files():
             "Géotechnique, 1, 1\u20139. https://doi.org/10.1000/a_b--c"]
 
 
+def test_accents_and_signs_in_bib_files():
+    """An accent on {\\i}, two accents on a letter, and signs. An unknown command gives one warning."""
+    from unittest import TestCase
+    from bib_formatter import _plain
+    for latex, text in {
+        r"Garc{\'{\i}}a": "Garc\u00eda", r"Mart\'{\i}nez": "Mart\u00ednez", r"Ji{\v{r}}{\'{\i}}": "Ji\u0159\u00ed",
+        r"L{\v{\i}}": "L\u01d0", r"Nguy{\~{\^{e}}}n": "Nguy\u1ec5n",
+        r"Ph{\d{a}}m V{\u a}n": "Ph\u1ea1m V\u0103n", r"Vi{\d{\^e}}t": "Vi\u1ec7t", r"O{\'}Brien": "O'Brien",
+        r"K{\i}l{\i}{\c{c}}": "K\u0131l\u0131\u00e7", r"Erd{\H{o}}s": "Erd\u0151s", r"{\'E}mile \'Ann": "\u00c9mile \u00c1nn",
+        r"A \textbar{} B {\textless}5 \dots": "A | B <5 \u2026", r"\emph{a} \c": r"a \c", r"\$5 \& \{x\}": r"\$5 & {x}",
+    }.items():
+        assert _plain(latex) == text, (latex, _plain(latex))
+    with TestCase().assertLogs("bib_formatter", "WARNING") as logs:
+        assert [_plain(r"In \LaTeX{} form"), _plain(r"In \LaTeX{} form")] == [r"In \LaTeX form"] * 2
+    assert len(logs.output) == 1 and r"\LaTeX" in logs.output[0]
+
+
 def test_names_in_citations_and_references():
     """A particle, all initials, "Jr." and "and others" belong to the names."""
     import tempfile
@@ -1134,6 +1151,7 @@ def run_all():
         test_citations,
         test_numbers_follow_the_order_of_the_text,
         test_latex_in_bib_files,
+        test_accents_and_signs_in_bib_files,
         test_names_in_citations_and_references,
         test_references_name_the_publisher,
         test_sources_without_an_author,

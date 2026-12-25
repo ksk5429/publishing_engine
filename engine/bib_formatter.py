@@ -9,8 +9,10 @@ Reads a .bib file, provides:
 from __future__ import annotations
 
 import codecs
+import functools
 import logging
 import re
+import unicodedata
 from pathlib import Path
 
 import latexcodec  # noqa: F401  (comes with pybtex and brings the decoder "ulatex")
@@ -20,9 +22,16 @@ from qmd_parser import FORMULA
 
 log = logging.getLogger("bib_formatter")
 
-# Quotation marks that the decoder does not know. Zotero writes them this way
-_QUOTES = {"textquoteright": "\u2019", "textquoteleft": "\u2018",
-           "textquotedblright": "\u201d", "textquotedblleft": "\u201c"}
+# Signs that the decoder does not know. Zotero writes the quotation marks this way
+_SIGNS = {"textquoteright": "\u2019", "textquoteleft": "\u2018",
+          "textquotedblright": "\u201d", "textquotedblleft": "\u201c", "textquotesingle": "'",
+          "textbar": "|", "textless": "<", "textgreater": ">", "dots": "\u2026", "textmu": "\u00b5",
+          "texttimes": "\u00d7", "textminus": "\u2212", "texteuro": "\u20ac", "euro": "\u20ac"}
+# Accents that the decoder leaves as they are, such as those on {\i} and on a letter that has one
+# already. Unicode writes them behind the letter
+_ACCENTS = dict(zip("'`^~\"=.uvHrdbck", "\u0301\u0300\u0302\u0303\u0308\u0304\u0307\u0306\u030c\u030b"
+                                        "\u030a\u0323\u0331\u0327\u0328"))
+_ACCENT = re.compile(r"\\(['`^~\"=.]|[uvHrdbck](?![A-Za-z]))[\s{]*(\\j\b|[^\W\d_])")
 
 # A citation key as in Pandoc: "Doe2020", "doe-2020", "DBLP:conf/x". Not a key: the
 # cross-references of Quarto (@fig-x), and an "@" inside a word, as in an e-mail address.
@@ -31,6 +40,12 @@ _GROUP = re.compile(r"\[([^\[\]]*" + _KEY + r"[^\[\]]*)\]")
 _GROUP_PART = re.compile(r"\s*(.*?)\s*(-?)" + _KEY + r"(.*)")
 
 
+def _accented(m) -> str:
+    letter = {"\u0131": "i", "\\j": "j"}.get(m[2], m[2])  # a dotless i or j
+    return unicodedata.normalize("NFC", letter + _ACCENTS[m[1]])
+
+
+@functools.lru_cache(maxsize=None)
 def _plain(latex: str) -> str:
     """Return a text of a .bib file without its LaTeX: M{\\"u}ller is Müller, and {DNV} is DNV.
 
@@ -40,13 +55,16 @@ def _plain(latex: str) -> str:
     text = "".join(f"\x00{i}\x00" if i % 2 else part for i, part in enumerate(parts))
     # A "%" without a backslash starts a comment in LaTeX: the decoder would leave out the rest
     text = codecs.decode(re.sub(r"(?<!\\)%", r"\\%", text), "ulatex", "ignore")
-    text = re.sub(r"\\(textquote\w+) ?", lambda m: _QUOTES.get(m[1], m[0]), text)
+    text = _ACCENT.sub(_accented, _ACCENT.sub(_accented, text))  # a letter can have two
+    text = re.sub(r"\\([A-Za-z]+) ?", lambda m: _SIGNS.get(m[1], m[0]), text)
     # Commands around a text, as in \emph{x} and {\it x}, and spaces such as "\,"
     text = re.sub(r"\\[A-Za-z]+\s*(?=\{[^}])|\\(?:it|em|bf|sc|rm|tt|sl|sf|relax)\b", "", text)
     text = re.sub(r"\\[\\,;:]", " ", text)
     text = re.sub(r"(?<!\\)[{}]|\\[/!]|\xad", "", text)
-    text = re.sub(r"\\([{}@])", r"\1", text)
+    text = re.sub(r"\\([^\w\s$])", r"\1", text)
     text = re.sub(r"\s+", " ", text).strip()
+    if command := re.search(r"\\[A-Za-z]+", text):
+        log.warning("a command in the .bib file is printed as typed: %s", command[0])
     return re.sub(r"\x00(\d+)\x00", lambda m: f"${parts[int(m[1])]}$", text)
 
 
