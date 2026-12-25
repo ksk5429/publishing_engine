@@ -1,6 +1,6 @@
 # Publishing Engine
 
-> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works for its sample: today the 74 tests pass and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016.
+> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works for its sample: today the 103 tests pass and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016.
 > Checked by an AI agent on Windows with Python 3.10 to 3.15; not checked by a person.
 
 Python-based manuscript rendering pipeline for generating publication-quality DOCX files for SCI journal submission. No Quarto or LaTeX dependency -- builds Word documents entirely from Python.
@@ -104,7 +104,7 @@ publishing_engine/
 ├── sample/                      # Demo manuscript with all its files: invented authors, synthetic data
 │   └── make_figures.py          # Draws the three sample figures from synthetic numbers
 ├── tests/
-│   └── test_engine.py           # 74 tests
+│   └── test_engine.py           # 103 tests
 ├── requirements.txt
 └── README.md
 ```
@@ -132,25 +132,29 @@ bibliography: references.bib
 ---
 ```
 
+Values stay as they are typed: `2.50`, `no` and `2020-01-31` need no quotes. All files are UTF-8.
+
 Labels are written as in Quarto: `{#fig-setup}`, `{#tbl-params}`, `{#eq-energy}`, `{#sec-methods}`. The caption of a table is a line such as `: Soil layers. {#tbl-params}` above or below it. Sections can begin with `#` or, in the whole paper, with `##`.
 
-In `Reviewers_Comments.txt` a line such as `Reviewer #1` stands above the comments, and an ID such as `R1.1:` in front of each one. `responses.yaml` has the answers under these IDs.
+`{{< include methods.qmd >}}` puts another file in this place. `{{< pagebreak >}}` and `\newpage` begin a new page, and a line `---` is left out. The reference list stands at `::: {#refs}`, else below a heading such as "References" or "Bibliography", else at the end.
+
+In `Reviewers_Comments.txt` a line such as `Reviewer #1` stands above the comments, and an ID in front of each one: `R1.2:` is the second comment of the first reviewer. `responses.yaml` has the answers under these IDs.
 
 ## Limits
 
 - Bold and italic type is lost, the words stay. Code is not run: code blocks are left out, and with them the figures and tables that they make.
-- Links, footnotes, quotes, dashes (`--`), `~sub~` and `^super^` stay as they are typed. So does a picture that does not stand alone, with a warning. A picture that is stored in the text itself (`data:image/png;base64,`) is not shown.
+- Links, footnotes, quotes, dashes (`--`), `~sub~` and `^super^` stay as they are typed. So do code inside a line, other shortcodes, LaTeX commands outside of formulas, HTML tags and a picture that does not stand alone, with a warning. A picture that is stored in the text itself (`data:image/png;base64,`) is not shown.
 - The answers to the reviewers, the cover letter, the keywords and the page header are plain text: `$f_1$` and `*` stay as they are typed. The title and the nomenclature show formulas, but `*` and `\%` stay.
 - Nested lists come out on one level. Items with letters (`a.`, `b.`) are joined to the item above.
-- Only tables of the form `| a | b |` are read. Lines with `:::` are left out: a figure made of several pictures has no number of its own, and a table or a picture loses a label that stands there, as in `::: {#tbl-params}`.
+- Only tables of the form `| a | b |` are read. Other lines with `:::` are left out: a figure made of several pictures has no number of its own, and a table or a picture loses a label that stands there, as in `::: {#tbl-params}`.
 - Headings below level 3 have no number.
-- A display equation stands between `$$` and always has a line and a number of its own. `\begin{equation}` without them stays as it is typed.
+- A display equation stands between `$$` and always has a line and a number of its own. Its rows have none. `\begin{equation}` without the dollar signs stays as it is typed.
 - Two dollar signs in one paragraph or table row can make a formula, as in Quarto. Write `\$` for the currency.
 - In a formula there is no space between a name and what follows it: write `\sin\,x`. `\not=` does not come out right, `\neq` does. Without Microsoft Word on the computer, `\boxed`, `\cancel`, `\phantom`, `\mathop` and `\sideset` do not come out right either.
-- The reference list has author, year, title, journal or book, volume, pages, publisher, and DOI or note. Other fields of the `.bib` file, such as `url`, `number` and `edition`, are not read. A `?` stands for a missing author or year. The list stands in the order of the citations, and a bracket with two sources is printed as `(Doe, 2020); (Roe, 2021)`.
+- The reference list has author, year, title, journal or book, volume, pages, publisher, and DOI or note. Other fields of the `.bib` file, such as `url`, `number` and `edition`, are not read. A `?` stands for a missing author or year. The list stands in the order of the citations, and a bracket with two sources is printed as `(Doe, 2020); (Roe, 2021)`. Two sources of one author and year look the same, with a warning: write `2020a` and `2020b` into the `.bib` file.
 - The tables of the supplement begin with Table 1 again.
 - A paragraph that stands in square brackets as a whole counts as a note and is left out.
-- The sections on CRediT and on competing interests are known by their usual headings, such as "Author contributions" or "Declaration of interest", or by such words in bold in front of the text (`**Competing interests:** None.`). If there is none, the document gets a placeholder for the first and the standard statement that there are no competing interests. The renderer warns about both: check them.
+- The sections on CRediT and on competing interests are known by their usual headings, such as "Author contributions" or "Declaration of interest", or by such words in bold in front of the text (`**Competing interests:** None.`). Entries of the header such as `author-contributions:` and `conflict-of-interest:` count as well. If there is none, the document has a placeholder in square brackets, and the renderer warns. It states nothing in the name of the authors.
 - A section that declares the use of generative AI is left out with its text. The renderer warns about it: add it to the document if the journal asks for it.
 - Phrases in `revision_marks.py` are found as they are printed or as they stand in the source. In a formula only the source counts: write `\pi_6`, not `π₆`. The renderer warns about a comment without a match. Only the abstract, paragraphs and list items are marked, and a formula in them is red, but not a tracked change.
 - `revision_marks.py` is run as Python code. Do not render a folder from somebody else without reading that file.
