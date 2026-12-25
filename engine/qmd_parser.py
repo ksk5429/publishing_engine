@@ -32,6 +32,8 @@ FORMULA = re.compile(r"(?<!\\)\$(?=\S)((?:\\[A-Za-z]+|[<>=~])(?=\$\d)|(?:\\.|[^$
 LITERAL = re.compile(FORMULA.pattern + r"|(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)")
 # The same, or the "$$" of a display equation where it is no part of them
 _DISPLAY = re.compile(LITERAL.pattern + r"|\\.|(?P<display>\$\$)")
+# Directly behind the closing "$$": its label, and in front of it or behind it a sign such as a full stop
+_BEHIND_EQUATION = re.compile(r"\s*([.,;:](?=\s|\{|$))?\s*(\{[^{}]*\})?\s*([.,;:](?!\S))?")
 
 
 @dataclass
@@ -134,9 +136,51 @@ def _goes_on(line: str) -> bool:
     return line != "" and not line.startswith(("#", "|", "$$", "![", ":::", "```"))
 
 
-def _equation_start(line: str) -> int:
-    """Where a display equation begins inside a line of text, else -1."""
-    return next((m.start() for m in _DISPLAY.finditer(line) if m["display"]), -1)
+def _equation_start(text: str) -> int:
+    """Where a display equation begins inside a text, else -1."""
+    return next((m.start() for m in _DISPLAY.finditer(text) if m["display"]), -1)
+
+
+def _equation(latex: str, after: str) -> tuple[Block, str]:
+    """A display equation, and what follows its closing "$$" and its label.
+
+    A sign that ends or goes on with the sentence stands in the equation, as in a printed paper.
+    """
+    behind = _BEHIND_EQUATION.match(after)
+    latex = latex.strip() + (behind[1] or behind[3] or "")
+    after = after[behind.end():].strip()
+    return (Block(type="equation", latex=latex, label=_label(behind[2] or "", "eq")),
+            "" if after == "\\" else after)  # a backslash at the end of the line is a line break
+
+
+def _paragraph(first: Block, lines: list[str], i: int, in_list: bool) -> tuple[list[Block], int]:
+    """A paragraph or list item that goes on with line i, and the display equations inside it.
+
+    As in Pandoc, an equation ends before a blank line: a "$$" without a second one is text.
+    Return the blocks and the number of the line behind them.
+    """
+    blocks, block, equations = [], first, True
+    while True:
+        start = _equation_start(block.text) if equations and "$$" in block.text else -1
+        if start >= 0:
+            text, end = block.text, i
+            while "$$" not in text[start + 2:] and end < len(lines) and lines[end].strip():
+                text += " " + lines[end].strip()
+                end += 1
+            latex, closing, after = text[start + 2:].partition("$$")
+            if closing and latex.strip():
+                block.text, i = text[:start].rstrip(), end
+                equation, after = _equation(latex, after)
+                blocks += [block, equation] if block.text else [equation]
+                block = Block(type="paragraph", text=after)
+                if not after:
+                    return blocks, i
+                continue
+            equations = False
+        if i == len(lines) or not _goes_on(lines[i]) or in_list and _LIST_ITEM.match(lines[i].strip()):
+            return [*blocks, block], i
+        block.text += " " + lines[i].strip()
+        i += 1
 
 
 class _Loader(yaml.SafeLoader):
@@ -180,10 +224,18 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     table_lines: list[str] = []
     above = ("", "")  # the caption and label in front of the next table
     parted = -1  # the number of blocks in front of the last code block or ":::"
+    in_list = False  # in a list, the next item needs no blank line in front of it
+    blank = True  # whether the line above is blank
 
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
+        item = _LIST_ITEM.match(stripped)
+        if item:
+            in_list = True
+        elif blank and stripped and not line[0].isspace():  # an indented line still belongs to the list
+            in_list = False
+        blank = not stripped
 
         # Any other line ends a table
         if table_lines and not stripped.startswith("|"):
@@ -227,14 +279,16 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
                 i += 1
                 if i == len(lines):
                     raise ValueError(f'{qmd_path}: no closing "$$" for the equation "{first}"')
+                if not lines[i].strip():
+                    log.warning('a blank line in the equation "%s": is its closing "$$" missing?', first)
                 more, closing, after = lines[i].strip().partition("$$")
                 latex += " " + more
-            blocks.append(Block(type="equation", latex=latex.strip(), label=_label(after, "eq")))
-            # Words behind the closing "$$" start the next paragraph
-            after = re.sub(r"\{[^}]*\}", "", after)
-            if re.search(r"\w", after):
-                lines.insert(i + 1, after)
+            equation, after = _equation(latex, after)
+            blocks.append(equation)
             i += 1
+            if after:  # the words behind it are a paragraph, whatever they begin with
+                more_blocks, i = _paragraph(Block(type="paragraph", text=after), lines, i, in_list)
+                blocks += more_blocks
             continue
 
         # Figure: ![caption](path){#fig-label}. A long caption may go over several lines
@@ -288,23 +342,13 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             continue
 
         # Paragraph or list item (accumulate consecutive non-blank lines)
-        item = _LIST_ITEM.match(stripped)
-        para_lines = [item.group(2) if item else stripped]
-        i += 1
-        while (start := _equation_start(para_lines[-1])) < 0 and i < len(lines) and _goes_on(lines[i]):
-            s = lines[i].strip()
-            if item and _LIST_ITEM.match(s):
-                break
-            para_lines.append(s)
-            i += 1
-        if start >= 0:  # the equation follows as a block of its own
-            lines.insert(i, para_lines[-1][start:])
-            para_lines[-1] = para_lines[-1][:start].rstrip()
         if item:
             marker = item.group(1) if item.group(1)[0].isdigit() else "\u2022"
-            blocks.append(Block(type="list_item", text=" ".join(para_lines), label=marker))
+            block = Block(type="list_item", text=item.group(2), label=marker)
         else:
-            blocks.append(Block(type="paragraph", text=" ".join(para_lines)))
+            block = Block(type="paragraph", text=stripped)
+        more_blocks, i = _paragraph(block, lines, i + 1, in_list)
+        blocks += more_blocks
 
     if table_lines:
         blocks.append(_parse_table(table_lines, above))

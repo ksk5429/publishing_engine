@@ -578,6 +578,37 @@ def test_equations_that_begin_inside_a_line():
         "1. Item", "e=f", "(4)", "g=h", "(5)", "In $$x and kl and $m is none, see Eq. (1)."], text
 
 
+def test_the_text_behind_an_equation_is_complete():
+    """Only a label directly behind the "$$" is taken out, and it belongs to this equation."""
+    text = _render("Thus $$E = m$$ where $m_{0}$ is $\\frac{a}{b}$ {as typed}.\n\n$$c = d$$ - as $\\mathbf{x}$ - {#not}\n\n"
+                   "So $$a_{1} = 1$$ and $$\\frac{b}{c} = 2$$ {#eq-b}, or $$c = 3$$; {#eq-c} [$$d$$].\n\n$$e$$ {#eq-e}\\\n\nSee @eq-b, @eq-c.")
+    start = text.index("Thus")
+    assert text[start:start + 23] == [
+        "Thus", "E=m", "(1)", "where m0 is ab {as typed}.", "c=d", "(2)", "- as 𝐱 -", "So", "a1=1", "(3)", "and",
+        "bc=2,", "(4)", "or", "c=3;", "(5)", "[", "d", "(6)", "].", "e", "(7)", "See Eq. (4), Eq. (5)."], text[start:]
+
+
+def test_two_dollar_signs_that_are_no_equation():
+    """As in Pandoc: an equation ends before a blank line, so these signs are text."""
+    body = ("Most are cheap ($$) in\nthe centre.\n\nThe main result.\n\n## Suburbs\n\nThey are dear ($$$) there.\n\n"
+            "It costs US$$ 5.\n\n$$a = b$$ costs $$$$ here.\n\n- One $$\n- Two")
+    text = _render(body)
+    for line in ("Most are cheap ($$) in the centre.", "The main result.", "1. Suburbs", "They are dear ($$$) there.",
+                 "It costs US$$ 5.", "a=b", "costs $$$$ here.", "\u2022 One $$", "\u2022 Two"):
+        assert text.count(line) == 1, (line, text)
+
+
+def test_list_items_behind_an_equation():
+    """An equation in an item does not join the next item to it. After the list, a hyphen is text."""
+    text = _render("- Energy: $$E = m$$ with mass.\n- Force: $$F = a$$\n- Power is\n$$\nP = b\n$$\nin watts.\n- More\n\n"
+                   "  text\n- Last\n\nThe end of\n- all things.")
+    start = text.index("\u2022 Energy:")
+    assert text[start:start + 14] == [
+        "\u2022 Energy:", "E=m", "(1)", "with mass.", "\u2022 Force:", "F=a", "(2)", "\u2022 Power is", "P=b", "(3)",
+        "in watts.", "\u2022 More", "text", "\u2022 Last"], text[start:]
+    assert "The end of - all things." in text
+
+
 def test_revised_text_is_marked():
     """A phrase marks its paragraph or the abstract. One that is not in the text gives a warning."""
     import tempfile
