@@ -639,6 +639,13 @@ def test_table_captions():
     with tempfile.TemporaryDirectory() as tmp:
         text = _read(render_figures_tables(str(_mini_paper(tmp, f"---\ntitle: Mini\n---\n\n{body}\n"))))
     assert [line for line in text if line in captions] == captions, text
+    # Behind a code block or ":::" a caption belongs to the table that follows, if there is one
+    for between in ("```r\nx\n```", ":::"):
+        first = f"| A |\n|---|\n| 1 |\n\n{between}\n\n: Layers. {{#tbl-a}}"
+        text = _render(f"{first}\n\n| B |\n|---|\n| 2 |\n\nSee @tbl-a.")
+        assert [line for line in text if line in ("A", "B") or line.startswith(("Table ", "See"))][1:] == [
+            "Table 1.", "A", "Table 2. Layers.", "B", "See Table 2."], text
+        assert "Table 1. Layers." in _render(first), between
 
 
 def test_figures_stand_alone():

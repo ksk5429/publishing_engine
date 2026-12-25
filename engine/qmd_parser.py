@@ -151,6 +151,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     i = 0
     table_lines: list[str] = []
     above = ("", "")  # the caption and label in front of the next table
+    parted = -1  # the number of blocks in front of the last code block or ":::"
 
     while i < len(lines):
         line = lines[i]
@@ -160,6 +161,9 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
         if table_lines and not stripped.startswith("|"):
             blocks.append(_parse_table(table_lines, above))
             table_lines, above = [], ("", "")
+
+        if stripped.startswith(("```", ":::")):
+            parted = len(blocks)
 
         # Blank line
         if not stripped:
@@ -228,7 +232,8 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             continue
 
         # Table caption (: text {#tbl-label}), up to its label or a blank line. As in Pandoc, it
-        # belongs to the table in front of it or, if that one has a caption, to the next table
+        # belongs to the table in front of it. If that one has a caption, or if a code block or
+        # ":::" stands between them, it belongs to the table that follows
         if _TABLE_CAPTION.match(stripped):
             text, end = stripped, i + 1
             while (not _label(text, "tbl") and end < len(lines) and _goes_on(lines[end])
@@ -238,11 +243,13 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             caption = (re.sub(r"\s*\{[^{}]*\}$", "", _TABLE_CAPTION.sub("", text, count=1)),
                        _label(text, "tbl"))
             last = blocks[-1] if blocks else Block(type="")
-            if last.type == "table" and not (last.caption or last.label):
+            table_next = next((s.strip() for s in lines[end:] if s.strip()), "").startswith("|")
+            if (last.type == "table" and not (last.caption or last.label)
+                    and not (table_next and parted == len(blocks))):
                 last.caption, last.label = caption
                 i = end
                 continue
-            if next((s.strip() for s in lines[end:] if s.strip()), "").startswith("|"):
+            if table_next:
                 above = caption
                 i = end
                 continue
