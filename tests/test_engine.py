@@ -886,6 +886,17 @@ affiliations:
     assert text[2:5] == ["Jane Doe a,b, Lee Second a, Kim Third", "a Example Lab",
                          "b Soils, Example University, Example City"], text[:6]
     assert ["Kim Third" in line for line in logs.output] == [True], logs.output
+    # A number for each affiliation, as in the papers of JOSS
+    text = _render("Text.", header="""title: Mini
+authors:
+  - {name: Ann One, affiliation: "1, 2"}
+  - {name: Bo Two, affiliation: 2}
+  - {name: Cy Three, affiliation: "Lab 1, Example City"}
+affiliations:
+  - {name: Example Lab, index: 1}
+  - {institution: Example University, id: "2"}""")
+    assert text[2:6] == ["Ann One a,b, Bo Two b, Cy Three c", "a Example Lab", "b Example University",
+                         "c Lab 1, Example City"], text[:7]
     # Quarto reads "authors:", too. An entry without a name is named in the log
     with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
         assert "Ann One a, " in _render("Text.", header="title: Mini\nauthors:\n  - name: Ann One\n"

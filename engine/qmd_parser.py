@@ -70,24 +70,31 @@ def highlights_from_meta(meta: dict) -> list[str]:
 
 # The parts of a name and of an affiliation in Quarto, in the order in which they are printed
 _NAME = ("given", "dropping-particle", "non-dropping-particle", "family")
-_AFFILIATION = ("department", "group", "name", "address", "city", "region", "state", "postal-code", "country")
+_AFFILIATION = ("department", "group", "name", "institution", "address", "city", "region", "state",
+                "postal-code", "country")
 
 
 def authors_from_meta(meta: dict) -> list[dict]:
     """Author dicts for DocxBuilder from the YAML `author:` or `authors:` entry, a list or one author.
 
     An affiliation is a text or, as in Quarto, a mapping such as {name: ..., city: ...} or {ref: id}.
+    A text such as "1, 2" can name entries of `affiliations:` by their id or index.
     """
     listed = [a if isinstance(a, dict) else {"name": a}
               for a in as_list(meta.get("author") or meta.get("authors"))]
     given = [as_list(a.get("affiliation")) + as_list(a.get("affiliations")) for a in listed]
-    by_id = {str(place["id"]): place for places in (as_list(meta.get("affiliations")), *given)
-             for place in places if isinstance(place, dict) and "id" in place}
+    by_id = {str(place[key]): place
+             for places in (as_list(meta.get("affiliations")), as_list(meta.get("affiliation")), *given)
+             for place in places if isinstance(place, dict) for key in ("id", "index") if key in place}
+
+    def named(place) -> list:
+        """The affiliations that an entry names, else the entry itself."""
+        keys = [str(place.get("ref"))] if isinstance(place, dict) else re.split(r"\s*,\s*", str(place))
+        return [by_id[key] for key in keys] if all(key in by_id for key in keys) else [place]
 
     def one_line(place) -> str:
         if not isinstance(place, dict):
             return str(place)
-        place = by_id.get(str(place.get("ref")), place)
         return ", ".join(str(place[key]) for key in _AFFILIATION if place.get(key))
 
     authors = []
@@ -97,7 +104,7 @@ def authors_from_meta(meta: dict) -> list[dict]:
             name = name.get("literal") or " ".join(str(name[key]) for key in _NAME if name.get(key))
         if not name:
             log.warning('an author without "name:" in the header: %s', a)
-        lines = [one_line(place) for place in places]
+        lines = [one_line(entry) for place in places for entry in named(place)]
         if not all(lines):
             log.warning("an affiliation of %s is not printed: %s", name, places)
         attributes = a.get("attributes") if isinstance(a.get("attributes"), dict) else {}
