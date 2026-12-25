@@ -8,6 +8,10 @@ The documents change: render your papers again and read them before you send the
 - Formulas in `$...$` inside text, headings, captions and tables are native Word equations
 - `@sec-label` references, numbered and bulleted lists, headings to level 6 (numbered to level 3)
 - `responses.yaml`, `supplementary.yaml` and `cover_letter.md` in the paper folder. The demo text of the sample moved from the code into these files
+- The header is read in more of the forms of Quarto: `affiliations:` with name, city and `ref`, a name in parts, `corresponding: true`, `subtitle:` and several files in `bibliography:`
+- `.bib` files for biblatex, with `date` and `journaltitle`
+- The supplement ends with a list of the sources that only it cites
+- Warnings about a command that a formula cannot show, a picture that does not stand alone, and an affiliation or a nomenclature entry that cannot be read
 
 ### Fixed
 - A manuscript's own CRediT and competing-interest sections are used. Before, the default statement ("no competing financial or personal interests") was printed above them and again at the end
@@ -15,15 +19,26 @@ The documents change: render your papers again and read them before you send the
 - The reply to reviewers, the supplement and the cover letter of a paper no longer contain the text of the sample. Without a file of its own a paper gets placeholders, and an unanswered comment is "Open", not "Addressed"
 - Equations no longer show their label, one that cannot be converted is printed once instead of twice, and `aligned` is converted. References to figures, tables and equations get the right number
 - The nomenclature has no table number, so tables are numbered as in the text and in `figures_and_tables.docx`
+- A sum, a product and an integral have their operand. Word showed an empty box behind them, and the same box in `kN/m$^2$`
+- Fraction bars, roots, brackets and sum signs have the size of the text around them, and are red in a red formula
+- The authors' statements are found by more of their usual headings, such as "Declaration of interest" or "Authors' contributions". Before, the default statement that there are no competing interests was added at the end
 - Highlights written in the text and the file named in `bibliography:` are used. A manuscript without a "References" heading gets its reference list, too
-- A YAML header with `---` inside a value is read to its end. A broken header, an equation without its end and a table row with too many cells are errors that name the place. `author: Jane Doe` without a list is one author
-- Captions below a blank line are read, comments (`<!-- -->`) are not printed, and a heading is not cut at the braces of a formula
-- A `|` inside a formula does not end a table cell, `_word_` loses its marks, and a paragraph that begins and ends with a citation is not left out
-- The revised version marks the abstract, too. A comment in `revision_marks.py` whose phrases are not in the text gives a warning. Phrases are compared with the source: write `\pi_6`, not `π₆`
+- `keywords: piles, sand` and `highlights: One point` without a list were printed letter by letter. A row of the nomenclature may leave the unit out
+- Only the corresponding author has a star, with the address: the authors with `corresponding: true`, else the first one with an address
+- A YAML header with `---` inside a value is read to its end. A broken header, an equation or a code block without its end and a table row with too many cells are errors that name the place. `author: Jane Doe` without a list is one author
+- The caption of a table stands above or below it, also with a blank line between them. Captions of tables and figures may go over several lines
+- Comments (`<!-- -->`) are not printed, and a heading is not cut at the braces of a formula
+- A `|` inside a formula or a code span does not end a table cell, `_word_` loses its marks, and a paragraph that begins and ends with a citation is not left out
+- Code spans are printed as typed, `\%` and `\&` without the backslash, and the stars in "5 * 3 * 2" and "0.51***" stay
+- The revised version marks the abstract, too. A comment in `revision_marks.py` whose phrases are not in the text gives a warning. Phrases are compared with the source and can be copied from it: write `\pi_6`, not `π₆`
 - Citations with a hyphen in the key, with a page, or with "see"
+- Numbered citations count in the order of the text, and `figures_and_tables.docx` and the supplement show the numbers of the manuscript
+- LaTeX in a `.bib` file, such as `{DNV}` and `M{\"u}ller`, is not printed as typed
+- References have all initials of an author, "van der", "Jr." and "et al.", and the publisher, institution or school of a book, a report or a thesis. A source without an author has its editors or its institution
 - LaTeX commands that begin with R, N, Z, Q or C, such as `\Rightarrow`
 - Borders and shading of tables follow the order of the file format
 - The exit code of `--all` is 1 if a paper could not be rendered or was blocked, and the revised version is rendered, too
+- A `responses.yaml` that cannot be read, or without the IDs of the comments, ends with a message instead of a traceback
 - `pip install .`, which now installs the dependencies
 - Abstract and highlights were rendered twice (title page and body); the body of a dropped AI-declaration section leaked into the previous section
 - The manuscript's own Acknowledgements text is used; the default (now a neutral placeholder) only fills an empty section
@@ -35,10 +50,11 @@ The documents change: render your papers again and read them before you send the
 
 ### Changed
 - Sample: invented authors (example.org), synthetic data and figures drawn by `sample/make_figures.py`, new reviewer comments and responses; sample documents rendered again
-- CI runs the 40 tests and renders all seven sample documents on Python 3.10 to 3.15 with actions v7
+- CI runs the 62 tests and renders all seven sample documents on Python 3.10 to 3.15 with actions v7
 - `--validate` gives a warning if ai_style_checker is not found
 - `pypandoc` is no longer required
 - `engine/math_renderer.py` names its source and license (markdocx, MIT)
+- `protocol.py` is the new version of manuscript_pipeline: a file with a byte order mark is read, and a new rewrite of a sentence replaces the earlier one
 - README: status block, install line, document count and examples match the code
 
 ## 2026.04.2 (2026-04-17)

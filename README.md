@@ -1,6 +1,6 @@
 # Publishing Engine
 
-> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works for its sample: today the 40 tests pass and all seven documents render from `sample/`, with and without `--validate`. The documents were checked against the Office Open XML schema, but not opened in Word.
+> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works for its sample: today the 62 tests pass and all seven documents render from `sample/`, with and without `--validate`. The documents were checked against the Office Open XML schema, but not opened in Word.
 > Checked by an AI agent on Windows with Python 3.10 to 3.15; not checked by a person.
 
 Python-based manuscript rendering pipeline for generating publication-quality DOCX files for SCI journal submission. No Quarto or LaTeX dependency -- builds Word documents entirely from Python.
@@ -55,7 +55,7 @@ The documents are written to `sample/_output/`. `sample` is a folder beside `eng
 | File | Needed for |
 |------|------------|
 | `manuscript.qmd` | everything |
-| `references.bib`, or the file named in `bibliography:` | citations and reference list |
+| `references.bib`, or the files named in `bibliography:` | citations and reference list |
 | `revision_marks.py` | `manuscript_revised.docx` |
 | `Reviewers_Comments.txt`, `responses.yaml` | `response_to_reviewers.docx` |
 | `supplementary.yaml` | `supplementary_material.docx` |
@@ -104,7 +104,7 @@ publishing_engine/
 ├── sample/                      # Demo manuscript with all its files: invented authors, synthetic data
 │   └── make_figures.py          # Draws the three sample figures from synthetic numbers
 ├── tests/
-│   └── test_engine.py           # 40 tests
+│   └── test_engine.py           # 62 tests
 ├── requirements.txt
 └── README.md
 ```
@@ -118,11 +118,13 @@ Content is written in `.qmd` (Quarto-compatible Markdown) with YAML frontmatter:
 title: "Paper Title"
 author:
   - name: Author Name
-    affiliation: University
+    affiliation: University  # or "affiliations:" as in Quarto
+    email: name@example.org
+    corresponding: true  # has the star; if nobody is named, the first author with an address has it
 keywords: [keyword1, keyword2]
 highlights: [highlight1, highlight2]
 nomenclature:
-  - ["S/D", "--", "Scour depth ratio"]
+  - ["S/D", "--", "Scour depth ratio"]  # symbol, unit, meaning; the unit can be left out
 limits:
   max_words: 9000
 citation_style: authoryear  # or "numbered"
@@ -130,16 +132,25 @@ bibliography: references.bib
 ---
 ```
 
-Labels are written as in Quarto: `{#fig-setup}`, `{#tbl-params}`, `{#eq-energy}`, `{#sec-methods}`.
+Labels are written as in Quarto: `{#fig-setup}`, `{#tbl-params}`, `{#eq-energy}`, `{#sec-methods}`. The caption of a table is a line such as `: Soil layers. {#tbl-params}` above or below it.
 
 ## Limits
 
-- Bold and italic type is lost, the words stay. Code blocks are left out.
-- Links, footnotes, quotes, `~sub~` and `^super^` stay as they are typed. Headings below level 3 have no number.
+- Bold and italic type is lost, the words stay. Code is not run: code blocks are left out, and with them the figures and tables that they make.
+- Links, footnotes, quotes, dashes (`--`), `~sub~` and `^super^` stay as they are typed. So does a picture that does not stand alone, with a warning.
+- The answers to the reviewers, the cover letter, the keywords and the page header are plain text: `$f_1$` and `*` stay as they are typed. The title and the nomenclature show formulas, but `*` and `\%` stay.
+- Nested lists come out on one level. Items with letters (`a.`, `b.`) are joined to the item above.
+- Only tables of the form `| a | b |` are read. Lines with `:::` are left out, so a figure made of several pictures has no number of its own.
+- Headings below level 3 have no number.
+- A display equation stands between `$$`. `\begin{equation}` without them stays as it is typed.
+- Two dollar signs in one paragraph or table row can make a formula, as in Quarto. Write `\$` for the currency.
+- Brackets keep their size around a fraction or a matrix. Without Microsoft Word on the computer, text above a sign (`\overset`) does not come out right.
+- The reference list has author, year, title, journal or book, volume, pages, publisher, and DOI or note. Other fields of the `.bib` file, such as `url`, `number` and `edition`, are not read. A `?` stands for a missing author or year. The list stands in the order of the citations, and a bracket with two sources is printed as `(Doe, 2020); (Roe, 2021)`.
+- The tables of the supplement begin with Table 1 again.
 - A paragraph that stands in square brackets as a whole counts as a note and is left out.
-- A manuscript without a CRediT section gets a placeholder. One without a section on competing interests gets the standard statement that there are none. The renderer warns about both: check them.
+- The sections on CRediT and on competing interests are known by their usual headings, such as "Author contributions" or "Declaration of interest". If there is none, the document gets a placeholder for the first and the standard statement that there are no competing interests. The renderer warns about both: check them.
 - A section that declares the use of generative AI is left out with its text. The renderer warns about it: add it to the document if the journal asks for it.
-- Phrases in `revision_marks.py` are compared with the source: write `\pi_6` for a formula, not `π₆`. The renderer warns about a comment without a match.
+- Phrases in `revision_marks.py` are compared with the source: write `\pi_6` for a formula, not `π₆`. The renderer warns about a comment without a match. Only the abstract, paragraphs and list items are marked, and a formula in them is red, but not a tracked change.
 - `revision_marks.py` is run as Python code. Do not render a folder from somebody else without reading that file.
 
 ## Dependencies
