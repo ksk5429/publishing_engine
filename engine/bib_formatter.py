@@ -59,10 +59,11 @@ _AROUND = re.compile(r"\\(?:emph|text(?:it|bf|rm|sf|tt|sc|sl|up|md|normal|subscr
 # (@fig-x), and an "@" inside a word, as in an e-mail address. A "-" in front asks for the year alone.
 _KEY = r"(?:(?<![\w-])-)?(?<!\w)@(?!(?i:fig|tbl|eq|sec)-)(?:\{[^{}\s]+\}|\w(?:[:.#%&+?<>~/-]?\w)*)"
 IS_KEY = re.compile(_KEY)
-# A "^" in front of a bracket makes a footnote of it, but not the second one of "m^3^" or "m^-2^"
-IN_FOOTNOTE = r"(?<=\^)" + "".join(rf"(?<!\^[^\s^\[\]]{{{n}}}\^)" for n in range(1, 13))
+# A "^" in front of a bracket makes a footnote of it, but not the second one of "m^3^" or "R^2^", which becomes CLOSING
+CLOSING = "\x03"
+_RAISED = re.compile(r"(?<!\[)\^([^\s^\[\]]+)\^")
 _CITATION = re.compile(
-    rf"(?!{IN_FOOTNOTE})\[(?P<group>[^\[\]]*{_KEY}[^\[\]]*)\](?!\([^()\s]*[./#\x00])"  # the words of a link are no group
+    rf"(?<!\^)\[(?P<group>[^\[\]]*{_KEY}[^\[\]]*)\](?!\([^()\s]*[./#\x00])"  # the words of a link are no group
     rf"|\((?P<round>\s*{_KEY}(?:\s*(?:[;,]|and|&)\s*{_KEY})*\s*)\)"
     rf"|(?P<key>{_KEY})(?:[ ]?\[[ ,]*(?P<place>[^\[\]@^ ,][^\[\]@]*)\](?![(\[{{:]))?")
 # A cross-reference beside a source, as in "[@doe2020; @fig-pile]"
@@ -187,9 +188,57 @@ def _is_other(a, b) -> bool:
     return plain(a) != plain(b)
 
 
+def close_raised(text: str) -> str:
+    """The text with the sign CLOSING for each "^" that ends a raised sign. Every other "^" can begin a footnote."""
+    return _RAISED.sub(rf"^\1{CLOSING}", text)
+
+
+def _end_of_group(text: str, i: int) -> int:
+    """The place behind the "}" that closes the "{" in front of the place i. -1 without one."""
+    depth = 1
+    for m in re.compile(r"[{}]").finditer(text, i):
+        depth += 1 if m[0] == "{" else -1
+        if not depth:
+            return m.end()
+    return -1
+
+
+def _without_comments(text: str) -> str:
+    """A .bib file without "@comment{...}" and the lines that begin with "%", for pybtex would read the entries in them.
+
+    Empty lines stand for them, so that a message names the right line. A line in the text of a field is no comment.
+    """
+    kept, end = [], 0  # `end`: up to there the text is read
+    depth, in_quotes = 0, False  # the open braces, and whether a text in quotes is open
+    for m in re.finditer(r'(?im)^[ \t]*(?:%|@\w+\s*\{)|@comment\s*\{|[{}"]', text):
+        if m.start() < end:
+            continue
+        sign, behind = m[0].strip(), -1  # where a comment that begins here ends
+        if re.match(r"@comment\s*\{", sign, re.IGNORECASE):
+            if depth == 0 or text[m.start() - 1] == "\n":
+                behind = _end_of_group(text, m.end())
+            else:
+                depth += 1
+        elif sign[0] == "@":  # an entry, also if the one above it has no end
+            depth, in_quotes = 1, False
+        elif sign == "%":
+            if depth < 2 and not in_quotes:
+                behind = text.find("\n", m.end())
+                behind = len(text) if behind < 0 else behind
+        elif sign == '"':
+            in_quotes ^= depth == 1
+        else:
+            depth = max(depth + (-1 if sign == "}" else 1), 0)
+            in_quotes &= depth > 0
+        if behind >= 0:
+            kept += [text[end:m.start()], "\n" * text.count("\n", m.start(), behind)]
+            end = behind
+    return "".join(kept) + text[end:]
+
+
 def _load(path: Path):
     """Read a .bib file. A warning names the file and the entry with a fault."""
-    text = read_text(path)
+    text = _without_comments(read_text(path))
     parser = Parser()
     entries = parser.data.entries = {}  # as in Quarto, "doe" and "Doe" are two sources. The dictionary of pybtex takes one
     parser.data.doubtful = set()
@@ -410,7 +459,7 @@ class BibFormatter:
                 cite = f"{authors} {cite}"
             return cite + behind + (f" [{m['place']}]" if m["place"] and not place else "")
 
-        return _CITATION.sub(one, text)
+        return _CITATION.sub(one, close_raised(text)).replace(CLOSING, "^")
 
     def get_cited_references(self) -> list[str]:
         refs = []

@@ -169,7 +169,7 @@ _CREDIT_ROLE = re.compile(r"conceptuali|curation|analys[ei]s|acquisition|collect
 _JOB = re.compile(r"\b(prof(essor)?|engineer|manager|editor|director|student|candidate|lecturer|researcher|scientist|analyst"
                   r"|developer|designer|fellow|postdoc\w*|assistant|associate|head|chair\w*|leader|investigator|officer|consultant"
                   r"|technician|coordinator|reader|chief|president|curator|architect|programmer|statistician|reviewer|specialist"
-                  r"|expert|intern|founder|owner|member|department|institute|university|school|faculty|ph\.?d|m\.?sc|dr)s?\b"
+                  r"|expert|intern|founder|supervisor|advis[eo]r|mentor|tutor|dean|owner|member|department|institute|university|school|faculty|ph\.?d|m\.?sc|dr)s?\b"
                   r"|\blead\W*$", re.IGNORECASE)
 # The entry of the header or of an author that names the corresponding one, without the signs in its name
 CORRESPONDING = re.compile(r"(is)?correspond(ing|ence)(authors?)?(e?mails?)?")
@@ -255,60 +255,137 @@ def _roles(author: dict) -> tuple[list[str], list[str]]:
     return done, jobs
 
 
-# Behind a name: "Jane Doe, PhD"
-_TITLE = re.compile(r",?\s+(Ph\.?\s?D|M\.?\s?D|M\.?Sc|B\.?Sc|Dr|Jr|Sr|I{2,3})\b.*$")
+# Behind a name, "Jane Doe, PhD", and in front of it
+_TITLE = re.compile(r",?\s+(Ph\.?\s?D|M\.?\s?D|M\.?Sc|B\.?Sc|Dr|Jr|Sr|I{2,3})\b.*$|^(?:(?:Prof|Dr|Mr|Mrs|Ms)\b\.?\s*)+|\s*\([^()]*\)")
+# Words beside a name that need not be printed: "Correspondence: Prof. Jane Doe, PhD. E-mail: ..."
+_BESIDE_NAME = set("corresponding correspondence author authors lead contact address email mail name all the to for please send direct and "
+                   "ph phd md sc msc bsc mph mbbs pharmd drph dr ing prof professor mr mrs ms jr sr ii iii \uad50\uc2e0\uc800\uc790".split())
 
 
-def ways_to_name(name: str) -> tuple[str, str, str]:
-    """Patterns that find a person in a text: by the whole name, by an initial and the family name, by the latter alone."""
-    name = _TITLE.sub("", name)
-    family, _, given = (part.strip() for part in name.partition(","))  # "Doe, Jane"
-    if not given:
+def _bare(name: str) -> str:
+    """A name without titles, brackets and degrees: "Jane Doe" for "Dr. Jane Doe, PharmD, MPH (Lab A)"."""
+    name = _TITLE.sub("", name).strip() or name
+    while m := re.fullmatch(r"(\S+[\s,].*\S),\s*(?=(?:[a-z]*[A-Z]){2})[A-Za-z]{3,}", name):
+        name = m[1]
+    return name
+
+
+def _is_several(name: str) -> bool:
+    """Whether a text names several persons, as "Jane Doe and Bo Roe" or "Jane Doe, Bo Roe", but not as "Doe, Jane"."""
+    parts = [re.findall(r"[^\W\d_]+", part) for part in _bare(name).split(",")]
+    whole = [words for words in parts if len(words) > 1 and len(max(words, key=len)) > 1]  # and not "L. D."
+    return len(parts) > 2 or len(whole) > 1 or bool(re.search(r"[;&]|\s(and|und|et|y)\s", _bare(name)))
+
+
+def ways_to_name(name: str) -> tuple[str, str, str, str]:
+    """Patterns that find a person in a text: by the whole name, by initials in front of the family name or behind it, and by
+    the family name alone."""
+    name = _bare(name)
+    orders = [name]
+    family, _, first = (part.strip() for part in name.partition(","))
+    if first:  # "Doe, Jane"
+        orders.append(f"{first} {family}")
+        given = [first]
+    else:
         *given, family = name.split()
-        given = given[0] if given else ""
-    whole = r"[\s.-]?".join(map(re.escape, re.split(r"[\s.-]+", f"{given} {family}" if "," in name else name)))
-    family, first = re.escape(family), re.escape(given)
-    initial = (rf"(?:{first}|{re.escape(given[0])}\.?(?:[\s-]?\w\.?)?)[\s.]+(?:\w\.?\s+)?{family}|{family},?\s+(?:{first}|{re.escape(given[0])}\.?)"
-               if given else whole)
-    return tuple(rf"(?<!\w)(?:{pattern})(?!\w)" for pattern in (whole, initial, family))
+    whole = "|".join(r"(?:[\s.-]|\([^()]*\))*".join(map(re.escape, re.split(r"[\s.-]+", order))) for order in orders)
+    before, behind, family = whole, whole, re.escape(family)
+    if given:
+        # "J.", "JWY", "J.-W." and "J. W. Y.", or one of the names in front
+        front = "|".join([re.escape(given[0][0]) + r"\.?(?:[\s.-]*(?-i:[^\W\d_a-z])\.?){0,3}", *map(re.escape, given)])
+        before, behind = rf"(?:{front})[\s.]+(?:\w\.?\s+)?{family}", rf"{family},?\s+(?:{front})"
+    return tuple(rf"(?<!\w)(?:{pattern})(?!\w)" for pattern in (whole, before, behind, family))
+
+
+def _named_in(said: str, authors: list[dict], alone: bool = True) -> list[tuple[int, dict]]:
+    """The authors that a text names, each behind the place where it does: by an address of theirs, by the whole name, or by
+    initials and the family name if these fit one author only. If nobody is found, the family name `alone` counts, and at last
+    the names in the addresses: jane.doe@..."""
+    places = {id(a): m.start() for a in authors for m in _EMAIL.finditer(said) if m[0].lower() in a["email"].lower().split(", ")}
+    rest = _EMAIL.sub(lambda m: " " * len(m[0]), said)
+    for way in range(4 if alone else 3):
+        fits: dict[tuple[int, int], list[dict]] = {}  # to each name in the text the authors whom it can mean
+        for a in authors if way < 3 or not places else ():
+            if way < 3 or not _is_several(a["name"]):
+                for m in re.finditer(ways_to_name(a["name"])[way], rest, re.IGNORECASE):
+                    fits.setdefault(m.span(), []).append(a)
+        for (begin, end), found in sorted(fits.items(), key=lambda fit: fit[0][0] - fit[0][1]):  # "Mary Jane Doe" is not Jane Doe
+            if "\0" not in rest[begin:end]:
+                rest = rest[:begin] + "\0" * (end - begin) + rest[end:]
+                if len(found) == 1:
+                    places[id(found[0])] = min(begin, places.get(id(found[0]), begin))
+    if not places and "@" in said:
+        return _named_in(re.sub(r"@\S*", " ", said), authors, alone)
+    return sorted(((places[id(a)], a) for a in authors if id(a) in places), key=lambda found: found[0])
+
+
+def _give_addresses(text: str, authors: list[dict], marked: list[dict]) -> list[str]:
+    """Give the addresses in a text to the corresponding authors who have none, and return those that are not printed.
+
+    An address can say whose it is, jane.doe@... Else it belongs to the name in the same place if there are as many names as
+    addresses, and beside one name the first address behind it. What is left is given in its order to as many authors.
+    """
+    places = {m[0]: m.start() for m in reversed([*_EMAIL.finditer(text)])}
+    addresses = sorted(places, key=places.__getitem__)
+    owners = dict.fromkeys(addresses, authors[0]) if len(authors) == 1 else {}
+
+    def left() -> tuple[list[str], list[dict]]:
+        """The addresses whose owner is not known, and the corresponding authors who have none."""
+        owning = [*map(id, owners.values())]
+        return [x for x in addresses if x not in owners], [a for a in marked if not a["email"] and id(a) not in owning]
+
+    for address in left()[0]:
+        found = [a for a in authors if address.lower() in a["email"].lower().split(", ")]
+        found = found or [a for _, a in _named_in(address.split("@")[0], authors, alone=False)]
+        if len(found) == 1:
+            owners[address] = found[0]
+    named = _named_in(_EMAIL.sub(lambda m: " " * len(m[0]), text), authors)
+    pairs = {address: a for address, (_, a) in zip(addresses, named)}
+    if len(named) == len(addresses) and all(owners.get(address, a) is a for address, a in pairs.items()):
+        owners.update(pairs)
+    elif len(named) == 1 and left()[0] and id(named[0][1]) not in map(id, owners.values()):
+        (place, a), = named
+        owners[min(left()[0], key=lambda address: (places[address] < place, places[address]))] = a
+    for address in left()[0]:
+        if len(found := _named_in(address.split("@")[0], left()[1])) == 1:
+            owners[address] = found[0][1]
+    if len(left()[0]) == len(left()[1]):
+        owners.update(zip(*left()))
+    for a in marked:
+        a["email"] = a["email"] or ", ".join(address for address in addresses if owners.get(address) is a)
+    printed = ", ".join(a["email"] for a in marked).lower().split(", ")
+    return [address for address in addresses if address.lower() not in printed]
 
 
 def _mark_corresponding(meta: dict, authors: list[dict], others: list[dict], is_one: bool, star: str) -> None:
     """Mark the corresponding authors if no entry at an author does: those that an entry of the header names, such as
-    `corresponding-author: Jane Doe`, or the `others` if it has no such entry.
+    `corresponding-author: Jane Doe`, or the `others` if it has no such entry. Give them the addresses there and in `email:`.
 
-    An address in such an entry belongs to the one whose name stands in front of it. `is_one`: the paper has one author.
-    `star`: what the header says about the star.
+    The log names what else stands there. `is_one`: the paper has one author. `star`: what the header says about the star.
     """
     said = " ".join(_line(value) for name, value in meta.items()
                     if CORRESPONDING.fullmatch(re.sub(r"[\W_]", "", str(name)).lower()))
     said = "" if said.lower() in ("true", "false", "yes", "no") else said
-    if not any(a["corresponding"] for a in authors):
-        def named(way: int) -> list[dict]:
-            return [a for a in authors if re.search(ways_to_name(a["name"])[way], said, re.IGNORECASE)]
-
-        found = others
-        if said:
-            addresses = [address.lower() for address in _EMAIL.findall(said)]
-            found = [a for a in authors if a in named(0) or a in named(1) or a["email"].lower() in addresses]
-            if not found and (len(named(2)) == 1 or is_one and addresses):
-                found = named(2) or authors
-            if not found:
-                log.warning("nobody has the star, the header does not say which of the authors is the corresponding one: %s", said)
-        for a in found:
+    marked = [a for a in authors if a["corresponding"]]
+    if not marked:
+        marked = ([a for _, a in _named_in(said, authors)] or (authors if is_one and _EMAIL.search(said) else [])) if said else others
+        for a in marked:
             a["corresponding"] = True
-    for address in (m for text in (said, star, _line(meta.get("email"))) for m in _EMAIL.finditer(text)):
-        if address[0].lower() in (known.lower() for a in authors for known in _EMAIL.findall(a["email"])):
-            continue
-        without = [a for a in authors if a["corresponding"] and not a["email"]]
-        if len(without) > 1:  # "Jane Doe (her address), Richard Roe (his address)"
-            ends = {id(a): max((m.end() for m in re.finditer(ways_to_name(a["name"])[2], address.string[:address.start()], re.IGNORECASE)), default=0)
-                    for a in without}
-            without = [a for a in without if ends[id(a)] == max(ends.values()) > 0]
-        if len(without) == 1:
-            without[0]["email"] = address[0]
-        else:
-            log.warning("in the header, but not in the document: %s", address[0])
+    text = f"{said} {star}".strip()
+    lost = _give_addresses(text, authors, marked)
+    rest = _EMAIL.sub(" ", text)
+    for pattern in (ways_to_name(a["name"])[way] for way in range(3) for a in marked):
+        rest = re.sub(pattern, " ", rest, flags=re.IGNORECASE)
+    printed = " ".join(line for a in authors for line in (a["name"] if a["corresponding"] else "", *a["affiliation"]))
+    known = {*re.findall(r"\w+", printed.lower()), *_BESIDE_NAME}
+    if said and not marked:
+        log.warning("nobody has the star, the header does not say which of the authors is the corresponding one: %s", said)
+    elif any(not word.islower() and word.lower() not in known for word in re.findall(r"\w{2,}", rest)):  # "Jane Doe, Lab A, tel. 12"
+        log.warning("in the header, but not in the document: %s", text)
+    elif lost:
+        log.warning("in the header, but not in the document: %s", ", ".join(lost))
+    if lost := _give_addresses(_line(meta.get("email")), authors, marked):
+        log.warning("in the header, but not in the document: %s", ", ".join(lost))
 
 
 def authors_from_meta(meta: dict) -> list[dict]:
@@ -378,7 +455,7 @@ def authors_from_meta(meta: dict) -> list[dict]:
                        if not (_has_name(entry) or _one_line(entry) and str(entry.get("ref", "")) in ("", *by_id))]:
             log.warning("an affiliation of %s is not in the header: %s", name, ", ".join(missing))
         for entry in entries:
-            leave_out((key, value) for key, value in entry.items() if value and key not in (*_AFFILIATION, *_BESIDE_PLACE))
+            leave_out((key, value) for key, value in entry.items() if key not in (*_AFFILIATION, *_BESIDE_PLACE))
         if place not in (*places, {}):
             leave_out(place.items())
         marks = a["attributes"] if isinstance(a.get("attributes"), dict) else {}
@@ -387,23 +464,23 @@ def authors_from_meta(meta: dict) -> list[dict]:
         roles, jobs = _roles(a)
         leave_out(("role", job) for job in jobs)
         corresponding, address = _corresponding(a)
-        is_one = len(listed) == 1 and not re.search(r"[,;&]|\s(and|und|et|y)\s", _TITLE.sub("", name))
+        is_one = len(listed) == 1 and not _is_several(name)
         email = _line(a.get("email")) or address or (_line(meta.get("email")) if is_one else "")
         authors.append({"name": name, "affiliation": [line for line in map(_one_line, entries) if line],
                         "email": email, "corresponding": corresponding, "roles": roles})
-        if any(isinstance(place, str) and "*" in place and {"name": place} not in entries for place in places):
+        if any("*" in place and {"name": place} not in entries for place in places):
             starred.append(authors[-1])
     # The star can mean something else: the header says it, or several authors have it who are not all to be written to
     meaning = "; ".join(map(_one_line, by_id.get("*", [])))
     in_doubt = not meaning and len(starred) > 1 and (len(starred) == len(authors) or not all(a["email"] for a in starred))
-    if in_doubt or starred and meaning and not re.search("correspond", meaning, re.IGNORECASE):
+    if in_doubt or meaning and not re.search("correspond", meaning, re.IGNORECASE):
         leave_out([("*", meaning or ", ".join(a["name"] for a in starred))])
-        starred = []
+        starred, meaning = [], ""
     others = [a for a in starred if a["corresponding"] is None]
     if not starred:  # the first author with an address, in doubt only if no other one has an address
         others = [a for a in authors if a["email"] and a["corresponding"] is None]
         others = [] if in_doubt and len(others) > 1 else others[:1]
-    _mark_corresponding(meta, authors, others, is_one, meaning if starred else "")
+    _mark_corresponding(meta, authors, others, is_one, meaning)
     has_credit = any(_CREDIT_ROLE.search(role) for a in authors for role in a["roles"])
     for a in authors:
         if not has_credit:
@@ -644,7 +721,8 @@ def _options(chunk: list[str]) -> str:
 
 # Code that draws a figure or prints a table, in R and in Python, at the beginning of a line or behind a pipe. What is
 # indented can stand in a function. And such code for another kind of document
-_DRAWS = re.compile(r"(?m)(?:^|(?:%>%|\|>)[ \t]*\n[ \t]*)((?:[\w.]+::)?(?:plot\w*|ggplot|qplot|hist|barplot|boxplot|kable|kbl|gt|flextable|as_flextable|huxtable"
+_PIPE = r"[^\n#]*(?:%>%|\|>)[ \t]*"
+_DRAWS = re.compile(rf"(?m)(?:^(?:(?=\S){_PIPE})?|(?:%>%|\|>)[ \t]*\n[ \t]*(?:{_PIPE})?)((?:" r"[\w.]+::)?(?:plot\w*|ggplot|qplot|hist|barplot|boxplot|kable|kbl|gt|flextable|as_flextable|huxtable"
                     r"|modelsummary|datasummary\w*|stargazer|tt|tbl_\w+|gtsummary|reactable|datatable|include_graphics|grViz"
                     r"|wrap_plots|plot_grid|ggarrange|grid\.arrange|pheatmap|Heatmap)\s*\(|plt\.show\(|(?:fig|ax\w*|df)\.(?:show|plot)\()[^\n]*")
 _DRAWS_RAW = re.compile(r"\\begin\{(?:long|side)?(?:table|tabular|figure)|\\includegraphics|<(?:table|img|svg|iframe)\b|#figure\(")
@@ -655,16 +733,16 @@ def _figure_of_code(chunk: list[str]) -> str:
 
     A block without braces is a text, such as a search string: its first line stands behind a second _CODE.
     """
-    if "{" not in chunk[0]:
-        return _CODE + next(filter(None, chunk[1:]), "").strip() if any(chunk[1:]) else ""
+    if not re.search(r"(?<!\{)\{\s*=?\w", chunk[0]):  # "```r" and "```{.r}"
+        return _CODE + next(filter(None, chunk[1:]), "").strip()
     options = _options(chunk)
     label = re.search(r"(?:\blabel\s*[=:]\s*[\"']?|\{\w+[\s,]+)((?:fig|tbl)-[\w.:-]+)", options)
     draws = re.search(r"\b(?:fig|tbl|tab)[.-]cap\s*[=:]|^[`~]+\s*\{(?:mermaid|dot)\b", options)
     if label or draws:
         return label[1] if label else chunk[0]
-    code = "\n".join(line for line in chunk[1:] if not line.lstrip().startswith("#"))
     if chunk[0].lstrip("`~ ").startswith("{="):
-        return chunk[0] if _DRAWS_RAW.search(code) else ""
+        return chunk[0] if _DRAWS_RAW.search("\n".join(chunk[1:])) else ""
+    code = "\n".join(line for line in chunk[1:] if not line.lstrip().startswith("#"))
     hidden = re.search(r"\b(?:include|output)\s*[=:]\s*(?:FALSE|F|false|no)\b|\b(?:results|fig\.show)\s*[=:]\s*[\"']?hide", options)
     line = None if hidden or not options else _DRAWS.search(code)
     return line[0].split("\n")[-1].strip()[:60] if line else ""

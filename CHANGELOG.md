@@ -22,9 +22,9 @@ The documents change: render your papers again and read them before you send the
 - A section is special only if its heading says so: "Competing failure modes" or "Generative AI in design" stay in the paper. Other statements below the one on the use of generative AI stay as well
 - The reply to reviewers, the supplement and the cover letter of a paper no longer contain the text of the sample. Without a file of its own a paper gets placeholders, an unanswered comment is "Open", not "Addressed", and the letter says that every comment is addressed only if every one has an answer and no line of a reviewer is left out. `figures_and_tables.docx` no longer says that it has all figures and tables
 - All documents take the authors from the manuscript instead of fixed names. Without authors there is a placeholder, and no address is rewritten
-- Only the corresponding author has a star, with the address if there is one: the authors with `corresponding: true`, the one under `corresponding-author:` or with `*` beside the number of the affiliation (`2,*`), else the first one with an address. A `*` that the header explains in another way, such as "Equal contribution", marks nobody
+- Only the corresponding author has a star, with the address if there is one: the authors with `corresponding: true`, the one under `corresponding-author:` or with `*` beside the number of the affiliation (`2,*`), else the first one with an address. An address that stands there or behind `email:` goes to the author whom it names (`jane.doe@...`) or beside whose name it stands, and the log names one whose owner is not clear. A `*` that the header explains in another way, such as "Equal contribution", marks nobody
 - What the authors did for the paper is printed, also in other words than those of CRediT. A job title such as "Professor of Data Analysis" is not
-- A cover letter that ends with the name of an author is not signed a second time. Its own closing line is used, and the lines of an address and a signature stay lines
+- A cover letter that has a signature below its closing line, or ends with the name of an author, is not signed a second time, and the log says who signs. Its own closing line is used, and the lines of an address and a signature stay lines
 
 ### Fixed: text
 - An abstract with headings such as "Background" and "Methods" is printed as a whole, and it ends at a page break. Below "Results", "Use of generative AI" is a part of the study and stays
@@ -32,7 +32,7 @@ The documents change: render your papers again and read them before you send the
 - Values of the header and of the YAML files stay as they are typed, such as `2.50`, `no`, `1:50` and `2020-01-31`. `keywords: piles, sand` without a list was printed letter by letter
 - A YAML header with `---` inside a value is read to its end, and one with tabs or `!expr` is read at all. `author: Jane Doe` without a list is one author
 - A broken header, an equation or a code block without its end and a table row with too many cells are errors that name the header, the equation, the block or the row. A file that is not UTF-8 is named, too
-- A paper whose sections begin with `##` has the numbers 1 and 1.1 instead of 0.1 and 0.1.1. A number that is typed in front of a heading or a caption is no longer printed beside that of the engine, "1. 1. 1." in a list is 1, 2, 3, also around a code block, and the title of a callout has no number and begins no section, also if it is "Highlights"
+- A paper whose sections begin with `##` has the numbers 1 and 1.1 instead of 0.1 and 0.1.1. A number that is typed in front of a heading or a caption is no longer printed beside that of the engine, "1. 1. 1." in a list is 1, 2, 3, also around a code block, and a callout with a title stays in the paper without a number, also if it is called "Highlights"
 - The hint how to fill the table of contents disappears when Word fills it
 - Comments (`<!-- -->`) and code between `~~~` or four backticks are not printed, nor is a line `---` or the `\` of a line break
 - Code spans, web addresses, `\%` and `\&`, the stars in "5 * 3 * 2" and "0.51***", signs such as `&mu;`, spans such as `[mice]{.pkg}` and underlined headings are printed as Pandoc reads them
@@ -43,7 +43,7 @@ The documents change: render your papers again and read them before you send the
 - Numbered citations count in the order of the text, also inside a bracket, and `figures_and_tables.docx` and the supplement show the numbers of the manuscript
 - LaTeX in a `.bib` file, such as `{DNV}`, `M{\"u}ller` and `Garc{\'{\i}}a`, is not printed as typed
 - References have all initials of an author, "van der", "Jr." and "et al.", whole Korean, Chinese and Japanese names, volume and pages of a book, and the publisher, institution or school. A source without an author has its editors or its institution
-- Two entries whose keys differ only in capital letters are two sources. Of two entries with one key the last one counts, as in Quarto, and the log names the key if the sources differ
+- Two entries whose keys differ only in capital letters are two sources. Of two entries with one key the last one counts, as in Quarto, and the log names the key if the sources differ. An entry in a comment (`%`, `@comment{...}`) is none
 - A paper without a "References" heading gets its list, and one that cites nothing gets none of the entries of its `.bib` file
 
 ### Fixed: formulas
@@ -78,7 +78,7 @@ The documents change: render your papers again and read them before you send the
 
 ### Changed
 - Sample: invented authors (example.org), synthetic data and figures drawn by `sample/make_figures.py`, new reviewer comments and responses; sample documents rendered again
-- CI runs the 184 tests and renders all seven sample documents on Python 3.10 to 3.15 with actions v7
+- CI runs the 185 tests and renders all seven sample documents on Python 3.10 to 3.15 with actions v7
 - `--validate` gives a warning if ai_style_checker is not found
 - `pypandoc` is no longer required
 - `engine/math_renderer.py` names its source and license (markdocx, MIT)

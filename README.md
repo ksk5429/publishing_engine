@@ -1,6 +1,6 @@
 # Publishing Engine
 
-> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works: today the 184 tests pass, and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016. 611 of 694 public manuscripts written for Quarto render as well; for the others the engine names the reason, mostly an included file that was not at hand.
+> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works: today the 185 tests pass, and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016. 611 of 694 public manuscripts written for Quarto render as well; for the others the engine names the reason, mostly an included file that was not at hand.
 > Checked by an AI agent on Windows with Python 3.10 to 3.15; not checked by a person.
 
 Python-based manuscript rendering pipeline for generating publication-quality DOCX files for SCI journal submission. No Quarto or LaTeX dependency -- builds Word documents entirely from Python.
@@ -104,7 +104,7 @@ publishing_engine/
 ├── sample/                      # Demo manuscript with all its files: invented authors, synthetic data
 │   └── make_figures.py          # Draws the three sample figures from synthetic numbers
 ├── tests/
-│   └── test_engine.py           # 184 tests
+│   └── test_engine.py           # 185 tests
 ├── requirements.txt
 └── README.md
 ```
@@ -147,7 +147,7 @@ Labels are written as in Quarto: `{#fig-setup}`, `{#tbl-params}`, `{#eq-energy}`
 
 `{{< include methods.qmd >}}` puts another file in this place, and so does a code block with `child="methods.qmd"`. `{{< pagebreak >}}` and `\newpage` begin a new page, and a line `---` is left out. Hidden blocks, and blocks and code for other formats, such as `::: {.content-visible when-format="html"}` and `` `\newline`{=latex} ``, are left out as well. The reference list stands at `::: {#refs}`, else below a heading such as "References" or "Bibliography", else at the end. Sources under `nocite:` are listed, too.
 
-In `Reviewers_Comments.txt` a line such as `Reviewer #1` stands above the comments, and an ID in front of each one: `R1.2:` is the second comment of the first reviewer. A line without an ID belongs to the comment above it. The log names lines that look like something else, and text that stands above the first ID and is left out. `responses.yaml` has the answers under these IDs.
+In `Reviewers_Comments.txt` a line such as `Reviewer #1` stands above the comments, and an ID in front of each one: `R1.2:` is the second comment of the first reviewer. A line without an ID belongs to the comment above it. It is left out above the first ID and below a title such as "Minor comments:", and the log names it, as well as lines that look like something else. `responses.yaml` has the answers under these IDs.
 
 ## Limits
 
@@ -177,19 +177,19 @@ The log names texts, figures and tables that are left out, what cannot be read, 
 
 **References**
 
-- Only `.bib` files are read, and `csl:` is not: `citation_style:` selects author and year or numbers. The reference list has author, year, title, journal or book, volume, pages, publisher, and DOI or note. Other fields, such as `url`, `number` and `edition`, are not read. Of several entries with one key the last one counts, as in Quarto. More than three authors are the first one and "et al.", and a `?` stands for a missing author or year.
+- Only `.bib` files are read, and `csl:` is not: `citation_style:` selects author and year or numbers. The reference list has author, year, title, journal or book, volume, pages, publisher, and DOI or note. Other fields, such as `url`, `number` and `edition`, are not read. Of several entries with one key the last one counts, as in Quarto, and lines that begin with `%` and `@comment{...}` are comments. More than three authors are the first one and "et al.", and a `?` stands for a missing author or year.
 - The list stands in the order of the citations. Two sources of one author and year look the same in the text, with a warning: write `2020a` and `2020b` into the `.bib` file.
 
 **Statements of the authors**
 
 - The sections on CRediT and on competing interests are known by their usual headings, such as "Author contributions" or "Declaration of interest", or by such words in bold in front of the text (`**Competing interests:** None.`). Entries of the header such as `author-contributions:` and `conflict-of-interest:` count as well. If there is none, the document has a placeholder in square brackets, and the renderer warns. It states nothing in the name of the authors.
-- These headings, "Abstract" and the parts of an abstract ("Background", "Methods") are known in English only. An abstract under another heading can stand behind `abstract:` in the header. It ends at the next section or at a page break.
+- These headings, "Abstract" and the parts of an abstract ("Background", "Methods") are known in English only. An abstract under another heading can stand behind `abstract:` in the header. It ends at the next section, at a page break or at a callout with a title, and "Introduction" behind its text is a section of the paper.
 - ORCID iDs and marks for authors who contributed equally are not printed.
 - A section that declares the use of generative AI is left out with its text. The renderer warns about it: add it to the document if the journal asks for it.
 
 **Other documents**
 
-- `cover_letter.md` is signed if it ends with the name of an author. If not, the corresponding author signs it, below its closing line such as "Kind regards," or else at the end. Short lines, as in an address, stay lines, and those of a text are joined.
+- In `cover_letter.md` the text below a closing line such as "Kind regards," is the signature, whoever signs. If there is none, the corresponding author signs there. A letter without a closing line is signed if the name of an author stands in a line of its own below the last sentence, else the corresponding author signs at its end. The log says which of the two it was. Short lines, as in an address, stay lines, and those of a text are joined.
 - The answers to the reviewers, the cover letter, the keywords and the page header are plain text: `$f_1$` and `*` stay as they are typed. The title and the nomenclature show formulas, but `*` and `\%` stay.
 - Phrases in `revision_marks.py` are found as they are printed or as they stand in the source. In a formula only the source counts: write `\pi_6`, not `π₆`. The renderer warns about a comment without a match. Only the abstract, paragraphs and list items are marked, and a formula in them is red, but not a tracked change.
 - `revision_marks.py` is run as Python code. Do not render a folder from somebody else without reading that file.

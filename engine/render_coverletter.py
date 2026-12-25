@@ -3,10 +3,11 @@ Generate a cover letter DOCX for journal submission.
 
 Reads cover_letter.md from the paper's folder: the text of the letter, below a YAML header
 with `to:` and, if wanted, `subject:`. "{title}" in the text stands for the title of the paper,
-and "{name}" for any other field of the header. The corresponding author signs the letter, below a
-closing such as "Kind regards," if it has one. If it ends with the name of an author, it is signed.
-A blank line or a marker such as "- " begins a paragraph, "\\" or two spaces at the end of a line a new line. Short
-lines as in an address stay lines.
+and "{name}" for any other field of the header. What stands below a closing line such as "Kind regards,"
+is the signature. If nothing stands there, the corresponding author signs. A letter without a closing line
+is signed if the name of an author stands in a line of its own at its end. The log says who signs.
+A blank line or a marker such as "- " begins a paragraph, "\\", "<br>" or two spaces at the end of a line a new
+line. Short lines as in an address stay lines.
 
 Usage:
     python engine/render_coverletter.py sample
@@ -38,52 +39,121 @@ We look forward to hearing from you.
 """
 
 
-# A line that closes the letter
-_CLOSING = re.compile(r"[ \t]*((?:(?:yours|very|most|with|and|many|thanks|best|kind|warm|kindest|warmest)[ ]+){0,6}"
-                      r"(?:sincerely|faithfully|truly|respectfully|cordially|regards|wishes)(?:[ ]+(?:yours|submitted))?"
-                      r"[ \t]*[,.]?)[ \t\\]*", re.IGNORECASE)
+# The words that close a letter, alone in a line, with "on behalf of all authors," or with a name behind them
+_CLOSING = re.compile(
+    r"(?:(?:(?:yours|very|most|with|and|many|thanks|best|kind|warm|kindest|warmest)\s+){0,6}"
+    r"(?:sincerely|faithfully|truly|respectfully|cordially|regards|wishes)(?:\s+(?:yours|submitted))?"
+    r"|(?:best|yours|(?:many\s+)?thanks)(?=,))(?:\s*[,.]?|\s*,?\s+on\s+behalf\s+of\b.{1,80}|\s*,\s+(?P<name>.{2,60}))", re.IGNORECASE)
+# What can stand below a signature: "P.S. ...", "cc: ..." and "Enclosures:", but not "attachment. We" inside a sentence
+_BELOW = re.compile(r"(?:[Pp]\.?\s?[Ss]|CC|[Cc]c|[Ee]ncl?)(?:[.:)]|$)"
+                    r"|(?:Enclosures?|ENCLOSURES?|Enclosed|Attachments?|ATTACHMENTS?|Attached)(?:\s*\(\d+\))?(?:[:)]|\.?$)")
+_MARKER = re.compile(r"[-*+\u2022]\s|\d+[.)]\s")
+_SALUTATION = re.compile(r"dear\b[^,]*,", re.IGNORECASE)
+# How a line of an address begins that has no capital letter: "e-mail: ...", "tel. 12", "www.x.org"
+_CONTACT = re.compile(r"(?:e-?mail|tel|phone|fax|mobile|orcid|web(?:site)?|https?)\s*[.:+\d(]|\w{2,}\.\w|\S*@", re.IGNORECASE)
+_IN_NAMES = set("and of for in the al bin da das de del den der di dos du el la le ten ter van von zu".split())
+# What can stand directly in front of a name: "Assoc. Prof. Dr.-Ing."
+_TITLES = re.compile(r"(?:signed:|[\u2013\u2014])?\s*(?:(?:[^\W\d_][\w.-]*\.|professor|prof|doctor|dr|pd|mrs?|ms|sir|associate|assistant|adjunct)"
+                     r"(?:\s+|$))*", re.IGNORECASE)
+# A line that is full, or that ends in the middle of a sentence
+_GOES_ON = re.compile(r".{50,}[^.,;:!?]|.*\b(?:to|is|are|was|by|and|or|of|with|from|for|the|at|in|as|author)", re.IGNORECASE)
 
 
-def _signed_at(lines: list[str], authors: list[dict]) -> int:
-    """The line with which the signature of an author begins, -1 if there is none.
+def _is_sentence(text: str) -> bool:
+    """Whether a text has a word in small letters that is no part of a name, a title or an address: "Professor of Geotechnics"."""
+    text = re.sub(r"\([^()]*\)|\S*@\S*", " ", text)
+    return any(word[0].islower() and word not in _IN_NAMES for word in re.findall(r"[^\W\d_]+", text))
 
-    It stands at the end of the letter and has the name and few other words: "Jane Roe, PhD" or "Sincerely, Jane Roe".
+
+def _ends_sentence(line: str) -> bool:
+    """Whether a sentence ends at the end of a line, and not only an abbreviation, as in "Jane Roe, Ph.D." or "Dept. of Civil Eng."."""
+    word = re.search(r"([^\W\d_]+)\.$", line)
+    is_short = word and len(word[1]) < 6 and word[1][0].isupper() and not _is_sentence(line)
+    return line.endswith((".", "!", "?", "\u3002")) and not is_short and (line[0] == "(" or not _CONTACT.match(line))
+
+
+def _is_name(line: str, authors: list[dict]) -> bool:
+    """Whether a line is the name of an author with no more than a greeting, titles, a job or an address beside it.
+
+    "Dr. Jane Roe", "Thank you, Jane Roe" and "Jane Roe, PhD student (jane@...)" are, "Authors: Jane Roe" and "- Jane Roe" not.
     """
-    found = -1
-    for i in range(len(lines) - 1, -1, -1):
-        line = lines[i].strip(" \t\\*_")
-        if found >= 0 and _CLOSING.fullmatch(line) or len(line.split()) > 12 and not re.match(r"p\.? ?s\.?\W", line, re.IGNORECASE):
+    for name in (a["name"] for a in authors):
+        if line.strip(" ,.").lower() == name.split()[0].lower():
+            return True
+        for m in (m for way in ways_to_name(name)[:3] for m in re.finditer(way, line, re.IGNORECASE)):
+            greeting, _, titles = line[:m.start()].rpartition(", ")
+            behind = re.sub(r"\([^()]*\)|\S*@\S*|,?\s*on behalf of\b.*", "", line[m.end():]).lstrip()
+            goes_on = behind.startswith(":") or _is_sentence(re.split(r"[,;|\u2013\u2014]|- ", behind)[0])  # "Jane Roe has written it"
+            if not goes_on and _TITLES.fullmatch(titles.strip()) and re.fullmatch(r"(?:[^\W\d_a-z][^:]*)?", greeting):
+                return True
+    return False
+
+
+def _end_of_text(lines: list[str], authors: list[dict]) -> int:
+    """The line behind the text of a letter: that of a P.S., of copies or enclosures if nothing else follows them."""
+    end = len(lines)
+    for i in reversed(range(len(lines))):
+        if _BELOW.match(lines[i]) and not _is_name(lines[i], authors):
+            end = i
+        elif lines[i] and not lines[i - 1] and not _MARKER.match(lines[i]):
+            break  # another paragraph, and no list below "Enclosures:"
+    return end
+
+
+def _find_signature(lines: list[str], authors: list[dict]) -> tuple[int, int, int]:
+    """The line that closes the letter, the first one of its signature (-1 for what is not there), and the one behind both.
+
+    What stands below the closing line is the signature, whoever signs. In a letter without such a line it is the name of an
+    author that stands in a line of its own below the last sentence.
+    """
+    plain = [line.strip(" \t\\*_") for line in lines]
+
+    def closes(i: int) -> re.Match | None:
+        m = _CLOSING.fullmatch(plain[i])
+        is_line = plain[i][:1].isupper() or not plain[i - 1]  # "we thank you / very sincerely / for it"
+        return m if m and is_line and not _is_sentence(m["name"] or "") else None
+
+    closing = next((i for i in reversed(range(len(lines))) if closes(i)), -1)
+    if closing >= 0:
+        end = next((i for i in range(closing + 1, len(lines)) if _BELOW.match(plain[i]) and not _is_name(plain[i], authors)), len(lines))
+        return closing, closing if closes(closing)["name"] else next((i for i in range(closing + 1, end) if plain[i]), -1), end
+    end = _end_of_text(plain, authors)
+    for i in reversed(range(end)):
+        if _ends_sentence(plain[i]) or re.match(r"dear\b", plain[i], re.IGNORECASE):
             break
-        named = any(re.search(way, line, re.IGNORECASE) for a in authors for way in ways_to_name(a["name"])[:2])
-        is_sentence = line.endswith(".") and not re.search(r"(?<!\w)(\w|[A-Z][a-z]|\w\.\s?\w)\.$", line)  # "PhD.", "Ph.D.", "Jr."
-        if (named and not is_sentence and not re.match(r"dear\b", line, re.IGNORECASE)
-                or line.strip(" ,.").lower() in (a["name"].split()[0].lower() for a in authors)):
-            found = i
-    return found
+        above = plain[i - 1] if i else ""
+        # and not in the last line of a sentence: "The corresponding author is / Jane Roe."
+        if _is_name(plain[i], authors) and not (above and (_GOES_ON.fullmatch(above) or re.search(r"[^\W\d_]{3}\.$", plain[i]))):
+            while i and _is_name(plain[i - 1], authors):
+                i -= 1
+            return -1, i, end
+    return -1, -1, end
 
 
-def _with_breaks(lines: list[str], signed: int) -> list[str]:
-    """Write "\\" at the end of each line that was meant as a line, as in an address and below the closing.
+def _breaks(lines: list[str], begin: int, end: int) -> list[bool]:
+    """Whether each line was meant as a line, as in an address, or ended because it was full.
 
-    The others end because they were full. A line was not if it had room for the next word, and if this one begins with a
-    capital letter and no sentence ends in front of it.
+    It was meant as one if it has room for the next word and no sentence ends there. In a text, where lines begin in the middle
+    of a sentence with a small letter, none was, and from the line `begin` to the line `end`, in the signature, each one.
     """
-    lines = [line.rstrip() if line.strip() else "" for line in lines]
-    width, out = {}, []
-    begin = 0
+    lines = [line.strip("\\ \t") for line in lines]
+    meant = [False] * len(lines)
+    first = 0
     for i, line in enumerate([*lines, ""]):
-        if not line:
-            width.update(dict.fromkeys(range(begin, i), max(60, *map(len, lines[begin:i]), 0)))
-            begin = i + 1
-    for i, line in enumerate(lines):
-        below = lines[i + 1] if i + 1 < len(lines) else ""
-        first = (below.split() or [""])[0]
-        plain = line.rstrip("\\ \t")
-        has_room = first and not first[0].islower() and not plain.endswith((".", "!", "?")) and len(plain) + len(first) < width[i] - 5 \
-            if line else False
-        closes = _CLOSING.fullmatch(below) and not first[0].islower()
-        out.append(plain + "\\" if line and below and (has_room or closes or 0 <= signed < i + 2) else line)
-    return out
+        if line and not _MARKER.match(line) and not (i > first and _SALUTATION.fullmatch(lines[i - 1])):
+            continue
+        part = lines[first:i]  # a paragraph, a point of a list or the salutation
+        has_sentence = any(map(_ends_sentence, part))
+        small = sum(text[0].islower() and not _CONTACT.match(text) for text in part[1:])
+        width = max(60, *map(len, part), 0)
+        if small and (has_sentence or 2 * small > len(part) - 1):
+            width = 0  # a text, and no address with "the Netherlands"
+        for n, (text, below) in enumerate(zip(part, [*part[1:], line]), first):
+            is_signed = 0 <= begin <= n + 1 <= end and not (width == 0 and _ends_sentence(part[-1]))
+            meant[n] = bool(below) and (is_signed or bool(_SALUTATION.fullmatch(text)) or len(text) + len(below.split()[0]) < width - 5
+                                        and not (text.endswith((".", "!", "?")) and has_sentence))
+        first = i + (not line)
+    return meant
 
 
 def render_coverletter(paper_name: str) -> Path:
@@ -96,7 +166,7 @@ def render_coverletter(paper_name: str) -> Path:
     else:
         log.warning("no cover_letter.md in %s: the letter holds placeholders", paper_dir)
         cl_meta, cl_body = {"to": "[Editor, journal]"}, PLACEHOLDER
-    fields = {str(name).lower(): as_text(value) for name, value in cl_meta.items()}
+    fields = {str(name).lower(): as_text(value).strip("\n") for name, value in cl_meta.items()}
     unused = {name for name in fields if name not in ("to", "subject", "title")}
 
     def fill(text: str, inside: tuple[str, ...] = ()) -> str:
@@ -113,7 +183,12 @@ def render_coverletter(paper_name: str) -> Path:
         return re.sub(r"(?<![_^])\{([\w-]+)\}", value, text)  # "x_{max}" names no field
 
     to, subject = fill(fields.get("to") or "Dear Editor,"), fill(fields.get("subject") or "Re: {title}")
-    cl_body = fill(COMMENT.sub("", cl_body))
+    typed = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", COMMENT.sub("", cl_body))  # without a line between two parts
+    typed = re.sub(r"[ \t]*<br\s*/?>[ \t]*\n?", r"\\\n", typed).split("\n")
+    filled = [fill(line).split("\n") for line in typed]
+    lines = [line for part in filled for line in part]
+    # The lines are measured as they are typed, or as they stand in a field with several lines
+    typed = [line for one, part in zip(typed, filled) for line in (part if part[1:] else [one])]
     for name in sorted(unused):
         log.warning('"%s:" in cover_letter.md is not in the letter: write {%s} where it belongs', name, name)
 
@@ -158,25 +233,27 @@ def render_coverletter(paper_name: str) -> Path:
     doc.add_paragraph()
 
     # Body
-    cl_body = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", cl_body)  # a line between two parts
     authors = authors_from_meta(meta)
-    lines = cl_body.split("\n")
-    signed, closing = _signed_at(lines, authors), "Sincerely,"
+    closing, signed, end = _find_signature(lines, authors)
+    breaks = _breaks(typed, closing if closing >= 0 else signed, end)
+    lines = [line.rstrip("\\ \t") + "\\" if is_line else line for line, is_line in zip(lines, breaks)]
     if signed >= 0:
-        log.info("the letter has a signature of its own: %s", lines[signed].strip())
-        lines = _with_breaks(lines, signed)
-    else:  # the name belongs below the closing if there is one in a line of its own
-        alone = [i for i, line in enumerate(lines) if _CLOSING.fullmatch(line) and not line.strip()[0].islower()
-                 and not "".join(lines[max(i - 1, 0):i]).strip()]
-        place = alone[-1] if alone else len(lines)
-        closing = _CLOSING.fullmatch(lines[place])[1].strip() if alone else closing
-        lines = [*_with_breaks(lines[:place], -1), "", "\x00", "", *_with_breaks(lines[place + 1:], -1)]
+        own = " ".join(" ".join(lines[signed:end]).replace("\\", " ").split())
+        log.info("the letter has a signature of its own: %s", own[:80])
+        names = {word.lower() for a in authors for word in re.findall(r"[^\W\d_]{2,}", a["name"])}
+        if names and not names & {*re.findall(r"[^\W\d_]{2,}", own.lower())}:
+            log.warning('the signature of the letter names no author of the paper: "%s"', own[:80])
+    else:
+        log.info("the letter has no signature, the corresponding author signs it")
+        begin, end = (closing, closing + 1) if closing >= 0 else (end, end)
+        close = "".join(lines[begin:end]).strip(" \t\\*_") or "Sincerely,"
+        lines[begin:end] = ["", "\x00", ""]
     for para_text in re.split(r"\n[ \t]*\n|\n(?=[ \t]*(?:[-*+\u2022]|\d+[.)])[ \t])", "\n".join(lines)):
         para_text = re.sub(r"[ \t]*?(\\|[ \t]{2,})?[ \t]*\n[ \t]*", lambda m: "\n" if m[1] else " ", para_text.strip(" \t\n\\"))
         if not para_text:
             continue
         if para_text == "\x00":
-            _sign(doc, authors, closing)
+            _sign(doc, authors, close)
             continue
         p = doc.add_paragraph()
         p.paragraph_format.first_line_indent = Pt(0)

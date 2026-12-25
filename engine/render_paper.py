@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import RED, DocxBuilder, find_picture
 from qmd_parser import (ATTRIBUTES, CODE, CORRESPONDING, FORMULA, KEY, LINE_BREAK, LITERAL, Block, as_cell, as_list, as_text,
                         authors_from_meta, formulas_in_line, highlights_from_meta, is_hidden, parse_qmd, title_from_meta)
-from bib_formatter import IN_FOOTNOTE, IS_KEY, OTHER_KIND, BibFormatter
+from bib_formatter import CLOSING, IS_KEY, OTHER_KIND, BibFormatter, close_raised
 
 PAPERS_DIR = Path(__file__).parent.parent
 
@@ -68,11 +68,17 @@ _LITERAL = re.compile(LITERAL.pattern + r"|\\begin\{(?P<env>\w+\*?)\}.*?\\end\{(
 _SPAN = re.compile(rf"(?<!!)\[([^\[\]]*)\]({ATTRIBUTES})")  # words with attributes, such as [mice]{.pkg}
 # Code for another kind of document, such as `\newline`{=latex}, and what is read of it: `Table~\ref{tbl-a}`{=latex}
 _RAW = re.compile(r"(?<!`)(?P<ticks>`+)(?!`)(?P<raw>(?:(?!`).)+)(?P=ticks)(?!`)\{=\w+\}")
-_ONLY_REFERS = re.compile(r"[\w\s.~(]*\\(?:eq)?ref\{(?:fig|tbl|eq|sec)-[^{}]+\}\)?")
+_ONLY_REFERS = re.compile(r"[\w\s.~(]*\\(?:eq)?ref\{((?:fig|tbl|eq|sec)-[^{}]+)\}\)?")
 
 
 def _from_raw(m: re.Match) -> str:
-    return m["raw"].replace("~", " ") if _ONLY_REFERS.fullmatch(m["raw"]) else ""
+    """The reference in a piece of code for LaTeX, if the authors have not typed it for Word as well, directly beside it."""
+    refers = _ONLY_REFERS.fullmatch(m["raw"])
+    if not refers:
+        return ""
+    twin = rf"@{re.escape(refers[1])}(?![\w-])\]?(\{{[^{{}}]*\}})?"
+    twins = (re.search(twin + r"\s*$", m.string[:m.start()]), re.match(r"\s*\[?-?" + twin, m.string[m.end():]))
+    return "" if any(found and not is_hidden(found[1] or "") for found in twins) else m["raw"].replace("~", " ")
 
 
 def _clean_markdown(text: str, bib: BibFormatter | None = None,
@@ -343,12 +349,13 @@ def _header_texts(entry: dict, above: str = "") -> list[tuple[str, str, str]]:
         name = str(given).lower()
         plain = re.sub(r"[\W_]", "", name)
         kind = next((kind for kind, pattern in _IN_HEADER.items() if re.fullmatch(pattern, plain)), "")
-        if above and above != "author: " and re.fullmatch(r"credit|grants?|sponsors?|conflicts?", plain):  # cover: {credit: Photo by Jane Roe}
+        if (above and re.fullmatch(r"credit|grants?|sponsors?|conflicts?", plain)  # cover: {credit: Photo by Jane Roe}
+                and not re.search(r"author|statement|declaration|disclosure", above, re.IGNORECASE)):
             kind = ""
         if re.fullmatch(r"declarations?|disclosures?", plain) and re.search(_INTERESTS, as_text(value), re.IGNORECASE) \
                 and not isinstance(value, dict):
             kind = "coi"
-        if above == "" and (given in ("abstract", "highlights") or CORRESPONDING.fullmatch(plain) and len(as_text(value).split()) < 7):
+        if above == "" and (given in ("abstract", "highlights") or CORRESPONDING.fullmatch(plain)):
             continue  # they are read
         if isinstance(value, dict) and "statement" in value:  # funding: {statement: ...}
             value = value["statement"]
@@ -409,7 +416,8 @@ def _join_abstract(blocks: list[Block]) -> None:
     """Make the headings below "Abstract" a part of its text: "Background: We know little. Methods: ...".
 
     They are its parts if they have such names, one level and short texts, and if an ordinary section follows that stands
-    not below "Abstract" or has one of these names again. In doubt they stay the sections that they are.
+    not below "Abstract" or has one of these names again. In doubt they stay the sections that they are, and so does an
+    "Introduction" that stands alone or behind a text of the abstract.
     """
     headings = [i for i, block in enumerate(blocks) if block.type == "heading" and not block.in_box]
     start = next((i for i in headings if _kinds(blocks[i].text) == ["abstract"]), len(blocks))
@@ -433,9 +441,15 @@ def _join_abstract(blocks: list[Block]) -> None:
         parts[name.lower()] = i
     if not parts or end is None:
         return
+    introduction = next((blocks[i].text for name, i in parts.items() if "introduction" in name), "")
+    if introduction and (len(parts) == 1 or any(block.type != "page_break" for block in blocks[start + 1:min(parts.values())])):
+        log.warning('the heading "%s" below the abstract begins a section of the paper', introduction)
+        return
     others = [blocks[i] for i in headings if i >= end and blocks[i].level <= blocks[start].level]
     if blocks[end].level <= blocks[start].level and all(_kinds(block.text) or _BACK_MATTER.search(block.text) for block in others):
         return  # they are the sections of the paper themselves
+    end = next((i for i in range(start, end) if blocks[i].in_box), end)  # a box with a title ends the abstract
+    parts = {name: i for name, i in parts.items() if i < end}
     inside = blocks[start:end]
     while inside[-1].type == "page_break":
         inside.pop()
@@ -473,6 +487,9 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
             if kind in ("abstract", "highlights") and taken[kind]:
                 log.warning('a second section "%s" stays in the paper', block.text)
                 kind = ""
+        elif block.in_box and kind:
+            log.warning('the box "%s" stays in the paper, with the text below it: it ends the section "%s"', block.text, kind.replace("_", " "))
+            kind = ""
         elif block.type == "references" or kind == "ai_disclosure" and _begins_statement(block.text) \
                 or block.type == "page_break" and kind in ("abstract", "highlights") and taken[kind]:
             kind = ""  # another statement below the one on the use of AI, or an introduction without a heading
@@ -480,9 +497,9 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
             kept.append(block)
         elif kind == "ai_disclosure" and block.type != "heading":
             taken[kind].append(block.text or block.caption or block.type)
-        elif block.text and (block.type != "heading" or block.in_box):  # an abstract can have numbered points
+        elif block.text and block.type != "heading":  # an abstract can have numbered points
             in_front = f"{block.label} " if kind == "abstract" and block.label not in ("", "\u2022") else ""
-            taken[kind].append(in_front + block.text + ":" * (block.in_box and block.text[-1].isalnum()))
+            taken[kind].append(in_front + block.text)
         elif block.type == "equation" and kind == "abstract":
             taken[kind].append(f"${block.latex}$")
         elif block.type in ("figure", "table", "equation"):
@@ -497,7 +514,9 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
         elif block.type in ("figure", "table"):  # a logo has no number
             block.numbered = bool(block.caption.strip() or block.label or _file_label(block) in named)
     _drop_typed_numbers(kept)
-    blocks[:] = kept
+    # A section that is taken out can leave two page breaks behind each other, or one in front of the first section
+    blocks[:] = [block for above, block in zip([None, *kept], kept)
+                 if block.type != "page_break" or above and above.type != "page_break"]
     return taken
 
 
@@ -623,8 +642,8 @@ _AS_TYPED = {
     "HTML tags": r"</?[A-Za-z][A-Za-z0-9]*(?=[\s/>])[^<>]*>",
     "links": r"(?<!!)\[[^\[\]]+\]\((?!#)[^()\s]+[^()]*\)|<https?://[^\s<>]+>|\[[^\[\]^@]+\]:\s*<?https?://\S+"
              r"|(?<![!\w])\[(?!\d+\])[^\[\]@]+\]\[[^\[\]@\s]*\]",
-    "footnotes": rf"\[\^[^\]\s]+\]|{IN_FOOTNOTE}\[[^\[\]]{{0,60}}",
-    "raised or lowered signs": r"(?<!\[)\^[^\s^\[\]]+\^|(?<!~)~[^\s~]+~(?!~)",
+    "footnotes": r"\[\^[^\]\s]+\]|(?<=\^)\[[^\[\]]{0,60}",
+    "raised or lowered signs": rf"\^[^\s^\[\]]+{CLOSING}|(?<!~)~[^\s~]+~(?!~)",
     "block quotes": r"\A>.*",
 }
 
@@ -640,7 +659,8 @@ def warn_of_code(texts: list[str]) -> None:
     found = {"pieces of inline code": [piece for text in texts for m in LITERAL.finditer(text)
                                        for piece in re.findall(CODE, m[0])]}
     for name, pattern in _AS_TYPED.items():
-        found[name] = [m[0] for text in texts for m in re.finditer(pattern, LITERAL.sub(" ", formulas_in_line(text)))]
+        found[name] = [m[0].replace(CLOSING, "^") for text in texts
+                       for m in re.finditer(pattern, close_raised(LITERAL.sub(" ", formulas_in_line(text))))]
     for name, pieces in found.items():
         if pieces:
             log.warning("printed as typed: %d %s, the first one is %s", len(pieces), name, pieces[0][:80])
@@ -860,7 +880,12 @@ def render_one(paper_name: str, include_figures: bool = True,
 
     for idx, block in enumerate(blocks):
         if block.type == "heading":
-            declared = bool(block.kinds or _BACK_MATTER.search(block.text))
+            if block.in_box:  # a callout "Conflict of interest", or "Declarations" with several statements
+                if (declared or idx not in main) and not _is_empty(blocks, idx):
+                    special.update(dict.fromkeys({*_kinds(block.text)} & {"credit", "coi"} - {*special}, "text"))
+                declared = declared or bool(_kinds(block.text) or re.search("declaration|disclosure|statement", block.text, re.IGNORECASE))
+            else:
+                declared = bool(block.kinds or _BACK_MATTER.search(block.text))
             kind = next((kind for kind in block.kinds if kind in _STATEMENTS), "")
             if kind and _is_empty(blocks, idx):
                 getattr(b, kind)(statement(kind))
