@@ -92,6 +92,9 @@ def test_citations_in_a_sentence_and_in_brackets():
             "[@{10.1000/a(1)98}], @{doe2020}s, @ash&co, @doe2020~and": "(Bly, 1998), Doe (2020)s, Ash (2001), Doe (2020)~and",
             "[@doe2020]\uc740 @doe2020\uc740 @roe2021.The": "(Doe, 2020)\uc740 Doe (2020)\uc740 Roe (2021).The",
             "@ann@x.org and [@no; @doe2020], @no2": "[ann]@x.org and ([no]; Doe, 2020), [no2]",
+            "[version 4.5, @doe2020; for X, see @roe2021, p. 3, @doe2020], [@@roe2021]":
+                "(version 4.5, Doe, 2020; for X, see Roe, 2021, p. 3; Doe, 2020), (@ Roe, 2021)",
+            "@doe2020[^1] and @roe2021 [, ch. 1] and @doe2020 [ ]": "Doe (2020)[^1] and Roe (2021, ch. 1) and Doe (2020) [ ]",
         }.items():
             assert _clean_markdown(text, bib) == shown, (text, _clean_markdown(text, bib))
         bib = _bib(tmp, *entries, style="numbered")

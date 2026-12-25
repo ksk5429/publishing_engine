@@ -57,12 +57,12 @@ _AROUND = re.compile(r"\\(?:emph|text(?:it|bf|rm|sf|tt|sc|sl|up|md|normal|subscr
 # A citation key as in Pandoc: "Doe2020", "doe-2020", "DBLP:conf/x", or any other one in braces, "@{10.1000/a(1)}".
 # A sign in it stands alone: the "--" in "@Doe2020--and" is a dash. Not a key: the cross-references of Quarto
 # (@fig-x), and an "@" inside a word, as in an e-mail address. A "-" in front asks for the year alone.
-_KEY = r"(?:(?<![\w-])-)?(?<![\w@])@(?!(?i:fig|tbl|eq|sec)-)(?:\{[^{}\s]+\}|\w(?:[:.#%&+?<>~/-]?\w)*)"
+_KEY = r"(?:(?<![\w-])-)?(?<!\w)@(?!(?i:fig|tbl|eq|sec)-)(?:\{[^{}\s]+\}|\w(?:[:.#%&+?<>~/-]?\w)*)"
 IS_KEY = re.compile(_KEY)
 _CITATION = re.compile(
     rf"(?<!\^)\[(?P<group>[^\[\]]*{_KEY}[^\[\]]*)\](?!\([^()\s]*[./#\x00])"  # the words of a link are no group
     rf"|\((?P<round>\s*{_KEY}(?:\s*(?:[;,]|and|&)\s*{_KEY})*\s*)\)"
-    rf"|(?P<key>{_KEY})(?:[ ]?\[(?P<place>[^\[\]@]+)\](?![(\[{{:]))?")
+    rf"|(?P<key>{_KEY})(?:[ ]?\[[ ,]*(?P<place>[^\[\]@^ ,][^\[\]@]*)\](?![(\[{{:]))?")
 # Kinds of cross-references in Quarto that the documents have no numbers for
 OTHER_KIND = re.compile(r"(?i:lst|thm|lem|cor|prp|cnj|def|exm|exr|rem|sol|alg|nte|tip|wrn|imp|cau|apx|supp(?:fig|tbl)?)-")
 
@@ -331,10 +331,15 @@ class BibFormatter:
 
         As in Pandoc it is a text with its own brackets if one of the parts names no source.
         """
-        # [@a, @b] are two sources as well, and "[(@a)]" needs one pair of brackets
-        inside = re.sub(r"^\s*\((.*)\)\s*$", r"\1", text)
-        parts = [(part, next((m for m in IS_KEY.finditer(part) if self._key(m[0])[0]), None))
-                 for part in re.split(rf"\s*;\s*|(?<=[\w}}])\s*,\s*(?={_KEY})", inside)]
+        pieces = []
+        for piece in re.split(r"\s*;\s*", re.sub(r"^\s*\((.*)\)\s*$", r"\1", text)):  # "[(@a)]" needs one pair
+            begin = 0
+            for comma in re.finditer(rf"\s*,\s*(?={_KEY})", piece):  # [@a, @b] are two, [version 2, @a] is one
+                if IS_KEY.search(piece, begin, comma.start()):
+                    pieces.append(piece[begin:comma.start()])
+                    begin = comma.end()
+            pieces.append(piece[begin:])
+        parts = [(part, next((m for m in IS_KEY.finditer(part) if self._key(m[0])[0]), None)) for part in pieces]
         if not all(m for _, m in parts):
             return f"[{self.resolve_citations(text)}]"
         cites, alone = [], True
