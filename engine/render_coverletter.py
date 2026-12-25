@@ -116,7 +116,10 @@ def render_coverletter(paper_name: str) -> Path:
 
     # Body
     cl_body = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", cl_body)  # a line between two parts
-    if closing := _CLOSING.search(cl_body):  # the lines of a signature stay lines
+    closing = _CLOSING.search(cl_body)
+    if closing and not cl_body[closing.end():].strip():  # without a name below it
+        cl_body, closing = cl_body[:closing.start()], None
+    if closing:  # the lines of a signature stay lines
         log.info('the letter has a closing of its own: "%s"', closing[0].strip())
         cl_body = cl_body[:closing.start()] + re.sub(r"(?<=[^\s\\])[ \t\\]*\n(?=[ \t]*\S)", r"\\\n", cl_body[closing.start():])
     for para_text in re.split(r"\n[ \t]*\n|\n(?=[ \t]*(?:[-*+\u2022]|\d+[.)])[ \t])", cl_body):

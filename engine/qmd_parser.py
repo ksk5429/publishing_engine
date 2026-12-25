@@ -254,7 +254,7 @@ def _named_as_corresponding(meta: dict, authors: list[dict], starred: list[dict]
     `corresponding-author: Jane Doe`, those with a star as in "affiliation: 1,*", else the first one with an address."""
     said = " ".join(_line(value) for name, value in meta.items()
                     if CORRESPONDING.fullmatch(re.sub(r"[\W_]", "", str(name)).lower()))
-    if not said or said in ("true", "false", "yes", "no"):
+    if not said or said.lower() in ("true", "false", "yes", "no"):
         return starred or [a for a in authors if a["email"] and a["corresponding"] is None][:1]
     named = [a for a in authors if a["name"].lower() in said.lower() or a["email"] and a["email"].lower() in said.lower()]
     named = named or [a for a in authors if re.search(rf"(?<!\w){re.escape(a['name'].split()[-1])}(?!\w)", said, re.IGNORECASE)]
@@ -332,10 +332,13 @@ def authors_from_meta(meta: dict) -> list[dict]:
         marks = a["attributes"] if isinstance(a.get("attributes"), dict) else {}
         unknown.update({key: value for key, value in (*a.items(), *marks.items())
                         if re.match(r"equal|deceased", _part(key)) and _line(value).lower() not in ("", "false", "no")})
+        roles = _roles(a)
+        if (role := a.get("role") or a.get("roles")) and not roles:
+            unknown["role"] = role
         corresponding, address = _corresponding(a)
         email = _line(a.get("email")) or address or (_line(meta.get("email")) if len(listed) == 1 else "")
         authors.append({"name": name, "affiliation": [line for line in map(_one_line, entries) if line],
-                        "email": email, "corresponding": corresponding, "roles": _roles(a)})
+                        "email": email, "corresponding": corresponding, "roles": roles})
         if corresponding is None and any(isinstance(place, str) and "*" in place and {"name": place} not in entries for place in places):
             starred.append(authors[-1])
     if unknown:

@@ -2237,7 +2237,7 @@ def test_the_corresponding_author_is_the_one_that_is_named():
             ("", "corresponding-author: Bo de Two", "Ann One a, Bo de Two b,*", ""),
             ("", "correspondence: 'B. Two, b@x.org'", "Ann One a, Bo de Two b,*", ": b@x.org"),
             ("*", "corresponding_author: A@x.org", "Ann One a,*, Bo de Two b", ": a@x.org"),
-            ("", "corresponding: 'yes'", "Ann One a,*, Bo de Two b", ": a@x.org")):
+            ("", "corresponding: Yes", "Ann One a,*, Bo de Two b", ": a@x.org")):
         text, log = _log("Text.", header=start % star + entry)
         assert text[2] == names and f"* Corresponding author{address}" in text and "header" not in log, (star, entry, text[:7], log)
     text, log = _log("Text.", header=start % "" + "corresponding-author: Cy Three")
@@ -2245,8 +2245,8 @@ def test_the_corresponding_author_is_the_one_that_is_named():
     text = _render("Text.", header="title: Mini\nauthor: Ann One\nemail: a@x.org")
     assert text[2:4] == ["Ann One *", "* Corresponding author: a@x.org"], text[:5]
     _, log = _log("Text.", header="title: Mini\nauthor:\n  - {name: 'Ann^1^', equal-contributor: 'yes'}\n"
-                  "  - {name: Bo, equal-contributor: 'no', attributes: {deceased: 'true'}}")
-    for message in ("not printed: equal-contributor: yes; deceased: true", "signs in the names of the authors, the first one is Ann^1^"):
+                  "  - {name: Bo, equal-contributor: 'no', attributes: {deceased: 'true'}, role: Lead}")
+    for message in ("not printed: equal-contributor: yes; deceased: true; role: Lead", "signs in the names of the authors, the first one is Ann^1^"):
         assert message in log, (message, log)
 
 
@@ -2464,7 +2464,7 @@ def test_the_end_of_a_cover_letter():
     signed = ["", "", "Sincerely,", "", "Pat Tester", ""]
     for letter, end in (("One  \nTwo \nThree\\\nFour", ["One\nTwo Three\nFour", *signed]), ("One.\n\nSincerely,\n\nPat", ["One.", "Sincerely,", "Pat"]),
                         ("With best regards,\nPat\nLab", ["With best regards,\nPat\nLab"]), ("Yours faithfully  \n Pat\\\n Lab", ["Yours faithfully\nPat\nLab"]),
-                        ("We sincerely\nthank you.", ["We sincerely thank you.", *signed]), ("Regards,\\\n\nPat", ["Regards,", "Pat"])):
+                        ("One.\n\nSincerely,\n", ["One.", *signed]), ("We sincerely\nthank you.", ["We sincerely thank you.", *signed]), ("Regards,\\\n\nPat", ["Regards,", "Pat"])):
         with tempfile.TemporaryDirectory() as tmp:
             paper = _mini_paper(tmp, "---\ntitle: Mini\nauthor: Pat Tester\n---\n\nText.\n")
             (paper / "cover_letter.md").write_text(letter, encoding="utf-8")
