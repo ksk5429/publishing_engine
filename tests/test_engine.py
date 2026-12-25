@@ -359,7 +359,7 @@ def _render(body, header="title: Mini", **options):
 
 def test_yaml_header():
     """A "---" inside the title does not end the header, and a broken header is an error."""
-    text = _render("Text.", header='title: "Frames --- a short test"\nauthor: Jane Doe')
+    text = _render("Text.", header='title: "Frames --- a short test"\nauthor: \tJane Doe\t\nparams: {n: !expr nrow(x)}')
     assert text[0] == "Frames --- a short test" and text[2] == "Jane Doe", text[:3]
     for header, reason in (("title: a: b", "line 2"), ("date: 2023-02-29", "is not valid: day")):
         try:

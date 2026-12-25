@@ -130,10 +130,19 @@ def _equation_start(line: str) -> int:
     return next((m.start() for m in _DISPLAY.finditer(line) if m["display"]), -1)
 
 
+class _Loader(yaml.SafeLoader):
+    """Reads "!expr ...", the R code that Quarto takes in a header, as a text."""
+
+
+_Loader.add_constructor("!expr", lambda loader, node: str(node.value))
+
+
 def read_yaml(text: str, source: str):
     """Read YAML. An error names the source and the line."""
+    # YAML allows a tab between and behind the entries of a line, but PyYAML does not
+    text = re.sub(r"(?<=\S)[ \t]*\t[ \t]*", " ", text)
     try:
-        return yaml.safe_load(text) or {}
+        return yaml.load(text, Loader=_Loader) or {}
     except (yaml.YAMLError, ValueError) as e:  # a ValueError is a date such as 2023-02-29
         raise ValueError(f"{source} is not valid: {e}") from e
 
