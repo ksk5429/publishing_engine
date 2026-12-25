@@ -33,7 +33,8 @@ _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _PAGE_BREAK = re.compile(r"\\(?:newpage|pagebreak|clearpage)(?:\{\}|\[\d\])?|\{\{<\s*pagebreak\s*>\}\}")
 _RULE = re.compile(r"([-*_])(?: *\1){2,}|\\")
 # A figure stands alone: behind its path there is nothing but its label. The path may hold "(1)"
-_FIGURE = re.compile(r"!\[((?:(?!!\[).)*)\]\(((?:[^()]|\([^()]*\))+)\)(?:\{.*\})?")
+_FIGURE = re.compile(r"!\[((?:(?!!\[).)*)\]\(((?:[^()]|\([^()]*\))+)\)(\{.*\})?")
+_SIZE = re.compile(r"""(?<![\w-])(width|height)\s*=\s*["']?\s*([\d.]+\s*(?:%|[A-Za-z]*))""")
 
 # Inline formula, with the rules of Pandoc: no space inside the dollar signs and no digit after
 # them, so that "between $5 and $10" stays text. Only a single command or sign, as in "$\pm$5",
@@ -55,6 +56,7 @@ class Block:
     rows: list[list[str]] = field(default_factory=list)
     headers: list[str] = field(default_factory=list)
     path: str = ""
+    size: dict[str, str] = field(default_factory=dict)  # of a picture, such as {"width": "80%"}
     caption: str = ""
     label: str = ""
     latex: str = ""
@@ -570,6 +572,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
                     type="figure",
                     caption=m.group(1),
                     path=m.group(2),
+                    size=dict(_SIZE.findall(m.group(3) or "")),
                     label=_label(text, "fig"),
                 ))
                 i = end

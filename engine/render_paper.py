@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from docx_engine import RED, DocxBuilder
+from docx_engine import RED, DocxBuilder, find_picture
 from qmd_parser import (FORMULA, LITERAL, Block, as_cell, as_list, as_text, authors_from_meta, highlights_from_meta,
                         parse_qmd, title_from_meta)
 from bib_formatter import BibFormatter
@@ -649,12 +649,9 @@ def render_one(paper_name: str, include_figures: bool = True,
                     b.mark_inserted(p, authors[0]["name"])
 
         elif block.type == "figure":
-            fig_path = paper_dir / block.path
             clean_caption = inline(block.caption)
-            if not fig_path.exists():
-                log.warning("figure not found: %s", fig_path)
-            if include_figures and fig_path.exists():
-                b.figure(fig_path, clean_caption)
+            if include_figures:
+                b.figure(find_picture(paper_dir, block.path), clean_caption, size=block.size)
             else:
                 b._fig_num += 1
                 b.paragraph(

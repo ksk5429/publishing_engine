@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from docx_engine import DocxBuilder
+from docx_engine import DocxBuilder, find_picture
 from qmd_parser import authors_from_meta, parse_qmd, title_from_meta
 from render_paper import inline_formatter, load_bib, take_sections
 
@@ -55,10 +55,9 @@ def render_figures_tables(paper_name: str) -> Path:
     for block in blocks:
         if block.type == "figure":
             fig_count += 1
-            fig_path = paper_dir / block.path
             if fig_count + tbl_count > 1:  # the first one stands on the page behind the contents
                 b.page_break()
-            b.figure(fig_path, inline(block.caption), width=6.3)
+            b.figure(find_picture(paper_dir, block.path), inline(block.caption), width=6.3)
 
         elif block.type == "table" and block.headers:
             tbl_count += 1

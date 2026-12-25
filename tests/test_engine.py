@@ -893,7 +893,7 @@ $$ {#eq-long-name}
                  "E=mc2", "a=b", "Table 1. Parameters used."):
         assert text.count(part) == 1, part
     assert text[text.index("a=b") + 1] == "(2)"
-    assert any(line.startswith("[Fig. 2. The result.") for line in text)
+    assert "Fig. 2. The result." in text
 
 
 def test_sections_that_begin_with_two_signs():
@@ -953,10 +953,10 @@ def test_figures_stand_alone():
                        "See @fig-setup.\n\n![logo](c.png) is the\nlogo (small)\n\n![1](d.png) ![2](e.png)\n\n"
                        "Our ![f logo](f.png).\n\n| ![g](g.png) |\n|---|\n| 1 |\n\nThe code `![h](h.png)` shows it.\n\n"
                        f"- ![](j.png;base64,{'iVBO' * 5000})\n\n![Stored.](data:image/png;base64,{'iVBO' * 5000})")
-    for line in ("[Fig. 1. The setup (plan view) of the test. — see companion figures document]",
-                 "[Fig. 2. A result. — see companion figures document]", "See Fig. 1.",
+    for line in ("Fig. 1. The setup (plan view) of the test.", "[Fig. 1 placeholder: a.png]", "Fig. 2. A result.",
+                 "[Fig. 2 placeholder: b (1).png]", "See Fig. 1.",
                  "![logo](c.png) is the logo (small)", "![1](d.png) ![2](e.png)", "\u2022 ![](j.png;base64,\u2026)",
-                 "[Fig. 3. Stored. \u2014 see companion figures document]"):
+                 "[Fig. 3 placeholder: png;base64,\u2026]", "Fig. 3. Stored."):
         assert text.count(line) == 1, (line, text)
     assert [line.split("](")[1][0] for line in logs.output] == ["c", "d", "f", "g", "j"], logs.output
 
@@ -983,7 +983,7 @@ def test_literal_text_stays_as_typed():
     for line in ("Use __init__.py, @cite, @fig-a and a*b*c for $5.",
                  "A 5% slope, A & B, snake_case, mail@home, 5\u00a0kN and *no* star.",
                  "5 * 3 * 2, but both and bold nested; * p < 0.05; ** p < 0.01.", "0.51***", "a|b",
-                 f"[Fig. 1. It costs $5 and {'a' * 60} x1=5. \u2014 see companion figures document]"):
+                 f"Fig. 1. It costs $5 and {'a' * 60} x1=5."):
         assert line in text, (line, text)
 
 
@@ -1194,7 +1194,7 @@ def test_what_stands_below_the_title_page_is_not_lost():
     """A picture, a formula and a table below "Abstract", and the abstracts of the chapters of a thesis."""
     text, log = _log("# Abstract\n\nWe show\n\n$$ E = m $$\n\nall.\n\n![Graphical.](a.png){#fig-ga}\n\n| a |\n|---|\n| 1 |\n\n"
                      "# Study 1\n\nSee @fig-ga.\n\n## Abstract\n\nSand.\n\n## Method\n\nText.")
-    for line in ("We show all.", "E=m", "[Fig. 1. Graphical. \u2014 see companion figures document]", "Table 1.",
+    for line in ("We show all.", "E=m", "Fig. 1. Graphical.", "Table 1.",
                  "1. Study 1", "See Fig. 1.", "Abstract", "Sand.", "1.1. Method"):
         assert line in text, (line, text)
     assert "Graphical." in log and "E = m" in log and 'second section "Abstract"' in log, log
@@ -1727,12 +1727,13 @@ def test_a_damaged_picture_and_wrong_limits():
     from render_paper import render_one
     with tempfile.TemporaryDirectory() as tmp:
         paper = _mini_paper(tmp, "---\ntitle: Mini\nlimits: {max_words: \"1,0\", max_pages: 5}\n---\n\n"
-                                 "![A](a.png)\n\n![B](b.svg)\n\n" + "Word " * 20)
+                                 "![A](a.png)\n\n![B](b.svg)\n\n![C](c.jpg)\n\n" + "Word " * 20)
         (paper / "a.png").write_bytes(b"no picture")
+        (paper / "c.jpg").write_bytes(b"\xff\xd8\xff\xe0\0\x10JFIF\0\1\1\0\0\1\0\1\0\0\xff\xdb\0\x43")  # cut off
         (paper / "b.svg").write_text("<svg/>", encoding="utf-8")
         with TestCase().assertLogs("docx_engine", "WARNING") as logs:
             text = _read(render_one(str(paper)))
-        assert len(logs.output) == 2 and "a.png" in logs.output[0] and "b.svg" in logs.output[1], logs.output
+        assert len(logs.output) == 3 and all(name in line for name, line in zip(("a.png", "b.svg", "c.jpg"), logs.output)), logs.output
         assert "[Fig. 1 placeholder: a.png]" in text and "Fig. 1. A" in text, text
         assert any("OVER word limit" in line and "> 10" in line for line in text), text
         (paper / "manuscript.qmd").write_text("---\ntitle: Mini\nlimits: {max_words: many}\n---\n\nText.\n", encoding="utf-8")
@@ -1742,6 +1743,88 @@ def test_a_damaged_picture_and_wrong_limits():
             assert 'limits: write a whole number behind "max_words:", not "many"' in str(e), str(e)
         else:
             raise AssertionError("no message")
+
+
+def _png(width: int, height: int, grey: int = 0) -> bytes:
+    """A picture in one colour."""
+    import struct
+    import zlib
+
+    def chunk(name: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+    rows = (b"\0" + bytes([grey]) * width) * height
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def test_the_picture_that_the_paper_names():
+    """Not an older one of the same name. A PDF needs a package that not everybody has, and the log says so."""
+    import os
+    import tempfile
+    from types import SimpleNamespace
+    from unittest import TestCase, mock
+    from docx import Document
+    from render_figures_tables import render_figures_tables
+    from render_paper import render_one
+    drawn = _png(4, 4, 200)
+
+    class Pdf(list):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.clear()
+    page = SimpleNamespace(get_pixmap=lambda dpi: SimpleNamespace(tobytes=lambda kind: drawn))
+    package = SimpleNamespace(open=lambda name: Pdf([page]))
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, "---\ntitle: Mini\n---\n\n![A](a.pdf)\n")
+        (paper / "a.pdf").write_bytes(b"%PDF")
+
+        def pictures(pymupdf) -> tuple[list[bytes], str]:
+            with mock.patch.dict(sys.modules, pymupdf=pymupdf), TestCase().assertLogs(level="INFO") as logs:
+                parts = Document(str(render_one(str(paper)))).part.package.iter_parts()
+            return [part.blob for part in parts if part.partname.startswith("/word/media/")], "\n".join(logs.output)
+        assert pictures(package)[0] == [drawn] and not (paper / "a.png").exists()
+        found, message = pictures(None)
+        assert not found and "a.pdf: a PDF picture needs the package PyMuPDF" in message, message
+        old = _png(4, 4, 10)
+        (paper / "a.png").write_bytes(old)
+        assert pictures(None)[0] == [old] and pictures(package)[0] == [old]
+        os.utime(paper / "a.png", (1, 1))  # from 1970, and the PDF was drawn again since then
+        assert pictures(package)[0] == [drawn] and not pictures(None)[0]
+        # As in Quarto: "%20", "<...>", and a title in quotes
+        (paper / "a b.png").write_bytes(old)
+        for name in ("a%20b.png", "<a b.png>", 'a%20b.png "The title"', "a b.png 'It'"):
+            (paper / "manuscript.qmd").write_text(f"---\ntitle: Mini\n---\n\n![A]({name})\n", encoding="utf-8")
+            assert pictures(None)[0] == [old], name
+        for render in (render_one, render_figures_tables):
+            (paper / "manuscript.qmd").write_text("---\ntitle: Mini\n---\n\n![A](gone.png)\n\n![B](.)\n", encoding="utf-8")
+            with TestCase().assertLogs("docx_engine", "WARNING") as logs:
+                text = _read(render(str(paper)))
+            assert "[Fig. 1 placeholder: gone.png]" in text and "Fig. 1. A" in text and "Fig. 2. B" in text, text
+            assert "there is no such file" in logs.output[0] and "it is damaged" in logs.output[1], logs.output
+
+
+def test_the_size_of_a_picture():
+    """As wide as the text or as the author wants it, and never higher than the page."""
+    import tempfile
+    from docx import Document
+    from render_figures_tables import render_figures_tables
+    from render_paper import render_one
+    sizes = {"": (6.5, 3.25), "{#fig-a width=80%}": (5.2, 2.6), '{width="4in"}': (4, 2), "{width=10cm fig-align=left}": (3.94, 1.97),
+             "{height=2in}": (4, 2), "{width=300px height=300}": (3.12, 3.12), "{width=20in}": (6.5, 3.25), "{height=50%}": (6.5, 3.25),
+             "{fig-width=2}": (6.5, 3.25), "{width=auto}": (6.5, 3.25), "{width=0}": (6.5, 3.25), "{height=1..5in}": (6.5, 3.25)}
+    with tempfile.TemporaryDirectory() as tmp:
+        body = "\n\n".join(f"![A](a.png){size}" for size in sizes)
+        paper = _mini_paper(tmp, f"---\ntitle: Mini\n---\n\n{body}\n\n![Tall.](b.png)\n\n![Tall.](b.png){{width=5in}}\n")
+        (paper / "a.png").write_bytes(_png(20, 10))
+        (paper / "b.png").write_bytes(_png(10, 20))
+        found = [(round(shape.width.inches, 2), round(shape.height.inches, 2))
+                 for shape in Document(str(render_one(str(paper)))).inline_shapes]
+        assert found == [*sizes.values(), (4, 8), (4, 8)], found
+        found = {(round(shape.width.inches, 2), round(shape.height.inches, 2))
+                 for shape in Document(str(render_figures_tables(str(paper)))).inline_shapes}
+        assert found == {(6.3, 3.15), (4, 8)}, found
 
 
 def test_comments_without_an_id():
