@@ -593,7 +593,7 @@ def test_more_commands_in_formulas():
                                  (r"\Big\{ a \Big\}", "{a}"), (r"\big( a \big)", "(a)"),
                                  (r"\bigcup_j A", "jA"),  # its sign can be an attribute
                                  (r"a = b \label{eq:x} \nonumber", "a=b"), (r"1\,\text{\AA}", "1\u2009Å"),
-                                 (r"\symbf{T}", "𝐓"), (r"\Bigg\lceil a \middle| b \Bigg\rceil", "⌈a|b⌉")):
+                                 (r"\symbf{T}", "𝐓"), (r"\textbf{A}x", "𝐀x"), (r"\Bigg\lceil a \middle| b \Bigg\rceil", "⌈a|b⌉")):
                 got = "".join(math_renderer.latex_to_omml(latex).itertext())
                 assert got.removeprefix("⋃") == shown, (latex, got)
     finally:
