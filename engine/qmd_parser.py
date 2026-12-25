@@ -5,7 +5,7 @@ Returns a list of blocks that the DocxBuilder can consume directly.
 The .qmd file remains the single source of truth for content;
 this parser extracts structure without depending on Quarto.
 
-Block types: 'heading', 'paragraph', 'list_item', 'table', 'equation', 'figure'
+Block types: 'heading', 'paragraph', 'list_item', 'table', 'equation', 'figure', 'page_break'
 """
 from __future__ import annotations
 
@@ -21,6 +21,12 @@ log = logging.getLogger("qmd_parser")
 _FRONTMATTER = re.compile(r"---[ \t]*\n((?:.*\n)*?)(?:---|\.\.\.)[ \t]*(?:\n|$)")
 _LIST_ITEM = re.compile(r"([-*+]|\d+[.)])\s+(.+)")
 _TABLE_CAPTION = re.compile(r"(?:[Tt]able)?:(?!:)\s*")
+# A line that stands for the text of another file
+_INCLUDE = re.compile(r"\{\{<\s*include\s+([\"']?)(.+?)\1\s*>\}\}")
+_TEXT_FILES = (".qmd", ".md", ".rmd", ".markdown", ".txt")
+# Alone in a line: a page break, and what Pandoc prints as a line or as an empty line
+_PAGE_BREAK = re.compile(r"\\(?:newpage|pagebreak|clearpage)(?:\{\}|\[\d\])?|\{\{<\s*pagebreak\s*>\}\}")
+_RULE = re.compile(r"([-*_])(?: *\1){2,}|\\")
 # A figure stands alone: behind its path there is nothing but its label. The path may hold "(1)"
 _FIGURE = re.compile(r"!\[((?:(?!!\[).)*)\]\(((?:[^()]|\([^()]*\))+)\)(?:\{.*\})?")
 
@@ -187,7 +193,7 @@ def _label(text: str, prefix: str) -> str:
 def _goes_on(line: str) -> bool:
     """Whether a line goes on with the paragraph above it: it is not blank and starts no other block."""
     line = line.strip()
-    return line != "" and not line.startswith(("#", "|", "$$", "![", ":::", "```"))
+    return not (line == "" or line.startswith(("#", "|", "$$", "![", ":::", "```")) or _PAGE_BREAK.fullmatch(line))
 
 
 def _equation_start(text: str) -> int:
@@ -290,11 +296,34 @@ def split_frontmatter(path: Path) -> tuple[dict, str]:
     return meta, text[header.end():]
 
 
+def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] = ()) -> str:
+    """Return the text of a file, with other files in the place of lines such as {{< include methods.qmd >}}.
+
+    As in Quarto, a path begins in the folder of the manuscript. `above` are the files that led here.
+    """
+    # Comments are notes for the author, not part of the paper
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    lines, code, above = [], False, (*above, path.resolve())
+    for line in text.split("\n"):
+        code = code != line.strip().startswith("```")
+        m = None if code else _INCLUDE.fullmatch(line.strip())
+        if m and m[2].lower().endswith(_TEXT_FILES):
+            name = m[2].lstrip("/")
+            file = next((file for file in (folder / name, path.parent / name) if file.is_file()), None)
+            if not file:
+                raise ValueError(f'{path}: there is no file {folder / name} for the line "{line.strip()}"')
+            if file.resolve() in above:
+                raise ValueError(f'{path}: the line "{line.strip()}" leads back to a file that it is a part of')
+            line = _with_includes(split_frontmatter(file)[1], file, folder, above).strip("\n")
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     meta, body = split_frontmatter(qmd_path)
-
-    # Comments are notes for the author, not part of the paper
-    body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+    if not meta:
+        log.warning('%s does not begin with a YAML header between two lines "---": the paper has no title', qmd_path)
+    body = _with_includes(body, qmd_path, qmd_path.parent)
     # The data of a picture that is stored in the text. Word hangs at such a long word
     body = re.sub(r"(?<=;base64,)[A-Za-z0-9+/=]{99,}", "\u2026", body)
 
@@ -310,6 +339,8 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
+        if blank and _RULE.fullmatch(stripped) and not "".join(lines[i + 1:i + 2]).strip():
+            stripped = ""  # nothing of it is printed
         item = _LIST_ITEM.match(stripped)
         if item:
             in_list = True
@@ -327,6 +358,12 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
 
         # Blank line
         if not stripped:
+            i += 1
+            continue
+
+        if _PAGE_BREAK.fullmatch(stripped):
+            if blocks and blocks[-1].type != "page_break":
+                blocks.append(Block(type="page_break"))
             i += 1
             continue
 

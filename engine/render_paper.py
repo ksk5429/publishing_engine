@@ -275,6 +275,34 @@ def _number_blocks(blocks: list[Block]) -> dict[str, dict[str, str]]:
     return maps
 
 
+def _printed(meta: dict, own: dict[str, list[str]], blocks: list[Block]) -> list[str]:
+    """The texts of the paper in their order, as they stand in the source."""
+    texts = [meta.get("abstract") or " ".join(own["abstract"]), *(highlights_from_meta(meta) or own["highlights"])]
+    for block in blocks:
+        if not (block.type == "paragraph" and _is_note(block.text)):
+            texts += [block.text, block.caption, *block.headers, *(cell for row in block.rows for cell in row)]
+    return [as_text(text) for text in texts if text]
+
+
+# What the engine does not read and prints as it is typed
+_AS_TYPED = {
+    "shortcodes": r"\{\{<.*?>\}\}",
+    "LaTeX commands outside of formulas": r"\\(?!ref\{sec-)[A-Za-z]+",
+    "HTML tags": r"</?[A-Za-z][A-Za-z0-9]*(?=[\s/>])[^<>]*>",
+}
+
+
+def _warn_of_code(texts: list[str]) -> None:
+    """Name what is printed as typed: whoever sends the paper has to find it before."""
+    found = {"pieces of inline code": [m[0] for text in texts for m in LITERAL.finditer(text)
+                                       if re.match(r"(r|python|julia|\{(r|python|julia)\})\s", m["code"] or "")]}
+    for name, pattern in _AS_TYPED.items():
+        found[name] = [m[0] for text in texts for m in re.finditer(pattern, LITERAL.sub(" ", text))]
+    for name, pieces in found.items():
+        if pieces:
+            log.warning("printed as typed: %d %s, the first one is %s", len(pieces), name, pieces[0][:80])
+
+
 def inline_formatter(meta: dict, own: dict[str, list[str]], blocks: list[Block],
                      bib: BibFormatter | None):
     """Return a function that prepares text for DocxBuilder: Markdown removed, references resolved."""
@@ -282,13 +310,8 @@ def inline_formatter(meta: dict, own: dict[str, list[str]], blocks: list[Block],
     if bib:
         # Meet all citations now, in the order of the manuscript: the companion documents then
         # show its numbers, and its reference list names the sources of an appendix behind it, too
-        texts = [meta.get("abstract") or " ".join(own["abstract"]),
-                 *(highlights_from_meta(meta) or own["highlights"])]
-        for block in blocks:
-            if not (block.type == "paragraph" and _is_note(block.text)):
-                texts += [block.text, block.caption, *block.headers, *(c for row in block.rows for c in row)]
-        for text in texts:
-            _clean_markdown(as_text(text), bib)
+        for text in _printed(meta, own, blocks):
+            _clean_markdown(text, bib)
     return lambda text: _clean_markdown(as_text(text), bib, maps)
 
 
@@ -402,6 +425,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         # The author's choice: no AI disclosure section in the output
         log.warning('the section that declares the use of generative AI is left out: "%s..."; '
                     "add it to the document if the journal asks for it", own["ai_disclosure"][0][:80])
+    _warn_of_code(_printed(meta, own, blocks))
     inline = inline_formatter(meta, own, blocks, bib)
     abstract_source = meta.get("abstract") or " ".join(own["abstract"])
     abstract = inline(abstract_source)
@@ -457,7 +481,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         if block.type == "heading":
             kind = _special_section(block.text)
             special.update(_kinds(block.text))
-            empty = idx + 1 == len(blocks) or blocks[idx + 1].type == "heading"
+            empty = next((below.type for below in blocks[idx + 1:] if below.type != "page_break"), "heading") == "heading"
             if kind == "references":
                 references()
             elif kind and empty:
@@ -509,6 +533,9 @@ def render_one(paper_name: str, include_figures: bool = True,
 
         elif block.type == "equation":
             b.equation(block.latex)
+
+        elif block.type == "page_break" and 0 < idx < len(blocks) - 1:
+            b.page_break()
 
     # Add end-matter if not already added by heading detection
     for kind in ("credit", "coi"):

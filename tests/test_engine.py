@@ -914,6 +914,67 @@ def test_literal_text_stays_as_typed():
         assert line in text, (line, text)
 
 
+def test_included_files_are_part_of_the_paper():
+    """Paths begin in the folder of the manuscript. A missing file or a circle is an error, not an empty place."""
+    import tempfile
+    from render_paper import render_one
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, "---\ntitle: Mini\n---\n\n# One {#sec-one}\n{{< include parts/methods.qmd >}}\n"
+                                 "{{<include '/parts/end.md'>}}\n\n<!-- {{< include old.qmd >}} -->\n\n"
+                                 "```\n{{< include code.qmd >}}\n```\n\n{{< include table.tex >}}\n")
+        (paper / "parts").mkdir()
+        (paper / "parts" / "methods.qmd").write_text("---\ntitle: Part\n---\n\nThe method.\n\n{{< include parts/deep.qmd >}}\n\n"
+                                                     "{{< include beside.qmd >}}\n\n# Two\n", encoding="utf-8")
+        (paper / "parts" / "deep.qmd").write_text("Deep text, see @sec-one.\n", encoding="utf-8")
+        (paper / "parts" / "beside.qmd").write_text("Text beside it.\n", encoding="utf-8")
+        (paper / "parts" / "end.md").write_text("The end.\n", encoding="utf-8")
+        text = _read(render_one(str(paper)))
+        start = text.index("1. One")
+        assert text[start:start + 7] == ["1. One", "The method.", "Deep text, see Section 1.", "Text beside it.", "2. Two",
+                                         "The end.", "{{< include table.tex >}}"], text
+        for name, content, message in (("parts/end.md", "{{< include parts/end.md >}}", "leads back"),
+                                       ("parts/end.md", "{{< include gone.qmd >}}", "there is no file")):
+            (paper / name).write_text(content, encoding="utf-8")
+            try:
+                render_one(str(paper))
+            except ValueError as e:
+                assert message in str(e) and "end.md" in str(e), str(e)
+            else:
+                raise AssertionError(f"no message for {content}")
+
+
+def test_page_breaks_and_lines():
+    """They are not printed as text. A break at the end or a second one makes no empty page."""
+    import tempfile
+    from docx import Document
+    from docx.oxml.ns import qn
+    from render_paper import SHARED_BLOCKS, render_one
+    body = ("\\newpage\n\nOne.\n\\newpage\n\n---\n\nTwo.\n\n{{< pagebreak >}}\n\n\\clearpage{}\n\n* * *\n\n\\\n\n"
+            "# Acknowledgements\n\n\\pagebreak\n\n# Three\n\n- a\n- b\n\n***\n\n\\newpage\n")
+    texts, breaks = [], []
+    for content in (body, "One."):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = render_one(str(_mini_paper(tmp, f"---\ntitle: Mini\n---\n\n{content}")))
+            texts.append(_read(path))
+            breaks.append(sum(br.get(qn("w:type")) == "page" for br in Document(str(path)).element.body.iter(qn("w:br"))))
+    text = texts[0]
+    start = text.index("One.")
+    assert [line for line in text[start:] if line][:7] == [
+        "One.", "Two.", "Acknowledgements", SHARED_BLOCKS["acknowledgements"], "1. Three", "\u2022 a", "\u2022 b"], text
+    assert breaks[0] - breaks[1] == 3, breaks
+
+
+def test_warnings_on_what_is_printed_as_typed():
+    """One line for each kind, with the number and the first piece."""
+    from unittest import TestCase
+    with TestCase().assertLogs("render_paper", "WARNING") as logs:
+        _render("There are `r nrow(d)` and `{python} n` piles, `print(1)`.\n\n\\noindent See \\cite{doe}, {{< var n >}} and a<br>b.\n\n"
+                "Here $\\alpha$, `\\beta`, 5\\,kN, \u00a7\\ref{sec-a}, p < 0.05 > q and <https://x.org>.")
+    assert [line.split("typed: ")[1] for line in logs.output if "typed: " in line] == [
+        "2 pieces of inline code, the first one is `r nrow(d)`", "1 shortcodes, the first one is {{< var n >}}",
+        "2 LaTeX commands outside of formulas, the first one is \\noindent", "1 HTML tags, the first one is <br>"], logs.output
+
+
 def test_errors_name_the_place():
     """An equation or a code block without its end, and a table row with too many cells."""
     for body, place in (("$$a = b\n\nMore text.", "$$a = b"),
