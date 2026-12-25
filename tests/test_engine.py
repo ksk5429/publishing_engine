@@ -950,8 +950,45 @@ affiliations:
     # Quarto reads "authors:", too. An entry without a name is named in the log
     with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
         assert "Ann One a, " in _render("Text.", header="title: Mini\nauthors:\n  - name: Ann One\n"
-                                        "    affiliation: Example Lab\n  - Bo Two:\n      email: bo@example.org")
-    assert ["Bo Two" in line for line in logs.output] == [True], logs.output
+                                        "    affiliation: Example Lab\n  - role: editor\n    url: example.org")
+    assert ["editor" in line for line in logs.output] == [True], logs.output
+
+
+def test_every_author_has_the_own_affiliation():
+    """Also if the same id was copied to several authors. Only an entry without a name is looked up."""
+    from unittest import TestCase
+    start = "title: Mini\nauthor:\n"
+    author = "  - {name: %s, affiliations: [{id: a1, %s}]}\n"
+    own = [("Ann One", "name: Lab A"), ("Bo Two", "name: Lab B"), ("Cy Three", "name: Lab C, city: Rome")]
+    header = start + "".join(author % entry for entry in own)
+    assert _render("Text.", header=header)[2:6] == [
+        "Ann One a, Bo Two b, Cy Three c", "a Lab A", "b Lab B", "c Lab C, Rome"]
+    with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
+        assert "Di Four a" in _render("Text.", header=header + "  - {name: Di Four, affiliation: a1}")[2]
+    assert len(logs.output) == 1 and "Lab A; Lab B; Lab C, Rome" in logs.output[0], logs.output
+
+
+def test_affiliations_by_number_or_short_form():
+    """"affil-id: 1,*", an unknown number, {id: name}, and one affiliation for all authors."""
+    from unittest import TestCase
+    header = ("title: Mini\nauthor:\n  - {name: Ann One, affil-id: '1,2'}\n  - {name: Bo Two, affil-id: '2,*'}\n"
+              "  - {name: Cy Three, affiliation: '1,3'}\n  - {name: Di Four, affilliations: 4}\n"
+              "affiliations:\n  - {id: 1, name: Lab A}\n  - {id: 2, name: Lab B}")
+    with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
+        text = _render("Text.", header=header)
+    assert text[2:6] == ["Ann One a,b, Bo Two b, Cy Three a, Di Four", "a Lab A", "b Lab B", ""], text[:7]
+    assert ["Cy Three" in logs.output[0], "Di Four" in logs.output[1]] == [True, True] and len(logs.output) == 2
+    text = _render("Text.", header="title: Mini\nauthor:\n  - Ann One: {institute: [lab, uni], correspondence: 'yes'}\n"
+                   "  - Bo Two: {institute: uni, correspondence: 'no'}\n  - {given: Cy, family: Three}\n"
+                   "institute:\n  - lab: Example Lab\n  - uni: {name: Example University, address: Example City}")
+    assert text[2:5] == ["Ann One a,b,*, Bo Two b, Cy Three", "a Example Lab", "b Example University, Example City"]
+    for names, places, line in (("Ann One", "[Lab A, Lab B]", "Ann One a,b"), ("[Ann One, Bo Two]", "Lab A", "Ann One a, Bo Two a")):
+        assert _render("Text.", header=f"title: Mini\nauthor: {names}\naffiliation: {places}")[2] == line
+    with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
+        _render("Text.", header="title: Mini\nauthor: [Ann One, Bo Two]\naffiliations: [Lab A, Lab B]")
+    assert "Lab A" in logs.output[0]
+    names = ", ".join(f"{{name: N{i}, affiliation: Lab {i}}}" for i in range(28))
+    assert _render("Text.", header=f"title: Mini\nauthor: [{names}]")[2].endswith("N25 z, N26 aa, N27 bb")
 
 
 def test_only_the_corresponding_author_has_a_star():

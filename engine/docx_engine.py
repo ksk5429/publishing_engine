@@ -213,11 +213,12 @@ class DocxBuilder:
 
         self.doc.add_paragraph()  # spacer
 
-        # Build affiliation map: unique affiliations → letter labels (a, b, c...)
+        # Build affiliation map: unique affiliations → letter labels (a, b, c... and aa, bb... behind z)
         affil_map: dict[str, str] = {}
         for au in self.authors:
             for aff in as_list(au.get("affiliation")):
-                affil_map.setdefault(aff, chr(ord("a") + len(affil_map)))
+                n = len(affil_map)
+                affil_map.setdefault(aff, chr(ord("a") + n % 26) * (n // 26 + 1))
 
         # Author names in single line: "Name^a, Name^a,*"
         p = self.doc.add_paragraph()
