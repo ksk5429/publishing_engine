@@ -812,6 +812,10 @@ def test_limits_boxes_and_braces():
                             (r"\cancel{a}", "strikeBLTR"), (r"\phantom{a} b", "phant"), (r"\underbrace{a}_{b}", "groupChr")):
             assert len(places(latex, name, True)) == 1, latex
         assert places(r"\lim_{x \to 0} f", "limLow", False) == []
+        both = r"\mathop{X}\limits_a^b"
+        assert len(places(both, "limLow", True)) == len(places(both, "limUpp", True)) == 1
+        # The sign in front of a table is no bracket around it
+        assert places(r"W = \begin{array}{cc} 1 & 2 \end{array}", "begChr", True) == []
 
 
 def test_comments_and_definitions_in_equations():
@@ -1453,7 +1457,13 @@ def test_warnings_on_what_is_printed_as_typed():
                 "Here $\\alpha$, `\\beta`, 5\\,kN, \u00a7\\ref{sec-a}, p < 0.05 > q and <https://x.org>.")
     assert [line.split("typed: ")[1] for line in logs.output if "typed: " in line] == [
         "2 pieces of inline code, the first one is `r nrow(d)`", "1 shortcodes, the first one is {{< var n >}}",
-        "2 LaTeX commands outside of formulas, the first one is \\noindent", "1 HTML tags, the first one is <br>"], logs.output
+        "2 LaTeX commands outside of formulas, the first one is \\noindent", "1 HTML tags, the first one is <br>",
+        "1 links, the first one is <https://x.org>"], logs.output
+    _, log = _log("H~2~O at 5 m^2^, a [link](https://x.org), <https://x.org>, [here](#sec-a) and ~~out~~.[^1] It is.^[So.]\n\n[^1]: Why.\n\n"
+                  "> A quote\n> from it.\n\n![A [link](a.html) here.](a.png)\n\nThe code `[^1]` and $x^2 = y^3$, p > 5, 3^rd, ~5 or ~6.")
+    for kinds in ("2 raised or lowered signs, the first one is ~2~", "3 links, the first one is [link](https://x.org)",
+                  "3 footnotes, the first one is [^1]", "1 block quotes, the first one is > A quote", "1 words that are struck out"):
+        assert kinds in log, (kinds, log)
     # A "$" in R code ends no formula, so the words behind it stay words
     text, log = _log("$t(`r a$df`) = `r a$t`$, $p < 0.05$. It is $5 and `r b$n` or $6. The end is $x$ here.")
     assert "t(r a$df) = r a$t, p<0.05. It is $5 and r b$n or $6. The end is x here." in text, text

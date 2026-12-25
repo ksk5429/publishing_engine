@@ -534,6 +534,10 @@ _AS_TYPED = {
     "words that are struck out": r"~~[^~\s][^~]*~~",
     "labels without an @ in front": r"(?<![\w&{(/])#(?:fig|tbl|eq|sec)-\w+",
     "HTML tags": r"</?[A-Za-z][A-Za-z0-9]*(?=[\s/>])[^<>]*>",
+    "links": r"(?<!!)\[[^\[\]]+\]\((?!#)[^()\s]+[^()]*\)|<https?://[^\s<>]+>",
+    "footnotes": r"\[\^[^\]\s]+\]|\^\[",
+    "raised or lowered signs": r"(?<!\[)\^[^\s^\[\]]+\^|(?<!~)~[^\s~]+~(?!~)",
+    "block quotes": r"\A>.*",
 }
 
 
