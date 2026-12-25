@@ -347,14 +347,6 @@ def load_bib(paper_dir: Path, meta: dict) -> BibFormatter | None:
     return bib
 
 
-def _shorten(caption: str, length: int = 80) -> str:
-    """Cut a caption, but not inside a formula."""
-    for formula in FORMULA.finditer(caption):
-        if formula.start() < length < formula.end():
-            length = formula.start()
-    return caption[:length].rstrip("\\")
-
-
 def _comparable(text: str, dollars: bool) -> str:
     """A text in the form in which the phrases of revision_marks.py are looked for.
 
@@ -538,7 +530,7 @@ def render_one(paper_name: str, include_figures: bool = True,
             else:
                 b._fig_num += 1
                 b.paragraph(
-                    f"[Fig. {b._fig_num}. {_shorten(clean_caption)} — see companion figures document]",
+                    f"[Fig. {b._fig_num}. {clean_caption} — see companion figures document]",
                     indent=False, italic=True,
                 )
 

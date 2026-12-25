@@ -903,6 +903,22 @@ def test_table_captions():
         assert "Table 1. Layers." in _render(first), between
 
 
+def test_the_heading_row_of_a_table_fits_the_rows_below_it():
+    """A "|" inside a cell moved the headings to other columns."""
+    from unittest import TestCase
+    for head in ("| Case | E[c | wait] | VoI |", "| Case | VoI | Best | Cost |"):
+        with TestCase().assertRaisesRegex(ValueError, r"has 3 columns, but 4 cells in the row .*\\\|"):
+            _render(f"{head}\n|---|---|---|\n| A | 1 | 2 |")
+    with TestCase().assertRaisesRegex(ValueError, r"has 3 columns, but 2 cells in the row .* Write \\\$"):
+        _render("| A ($) | B ($) | C |\n|---|---|---|\n| 1 | 2 | 3 |")
+    with TestCase().assertLogs("qmd_parser", "WARNING") as logs:  # a row may be short, but this one is not
+        _render("| A | B | C |\n|---|---|---|\n| 1 ($) | 2 ($) | 3 |\n| P(x $|$ y) $\\ge$ 0 |")
+    assert len(logs.output) == 1 and "1 ($) | 2 ($) | 3" in logs.output[0], logs.output
+    text = _render("| Case | E[c \\| wait] | VoI |\n|---|---|---|\n| A | 1 | 2 |\n\n| B |\n|---|---|\n| 3 | 4 |")
+    for line in ("E[c | wait]", "3", "4"):
+        assert text.count(line) == 1, (line, text)
+
+
 def test_figures_stand_alone():
     """A figure caption may go over several lines. A picture inside other text is text, with a warning."""
     from unittest import TestCase
@@ -941,7 +957,7 @@ def test_literal_text_stays_as_typed():
     for line in ("Use __init__.py, @cite, @fig-a and a*b*c for $5.",
                  "A 5% slope, A & B, snake_case, mail@home, 5\u00a0kN and *no* star.",
                  "5 * 3 * 2, but both and bold nested; * p < 0.05; ** p < 0.01.", "0.51***", "a|b",
-                 f"[Fig. 1. It costs $5 and {'a' * 60}  \u2014 see companion figures document]"):
+                 f"[Fig. 1. It costs $5 and {'a' * 60} x1=5. \u2014 see companion figures document]"):
         assert line in text, (line, text)
 
 

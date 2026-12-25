@@ -497,14 +497,19 @@ def _parse_table(lines: list[str], above: tuple[str, str]) -> Block:
         cells = _cells(line)
         if all(set(c) <= {"-", ":", " "} for c in cells):
             continue
-        while (columns or headers) and len(cells) > (len(headers) or columns) and not cells[-1]:
+        columns = columns or len(cells)
+        while len(cells) > columns and not cells[-1]:
             cells.pop()  # an empty cell too many, which Pandoc leaves out as well
-        if not headers:
-            headers = cells
-        elif len(cells) > len(headers):
-            hint = r". Write \$ for a dollar sign that is no formula" if "$" in lines[0] + line else ""
-            raise ValueError(f'more cells than columns in the table row "{line}", '
-                             f'the columns are {headers}{hint}')
-        else:
+        fault = f'the table has {columns} columns, but {len(cells)} cells in the row "{line}". Write '
+        if len(cells) > columns:
+            raise ValueError(rf'{fault}\| for a "|" inside a cell')
+        if len(cells) < columns and any(" | " in m.group() for m in FORMULA.finditer(line)):
+            fault += r"\$ for a dollar sign that is no formula"  # as in "| Cost ($) | More ($) |"
+            if not headers:
+                raise ValueError(fault)
+            log.warning(fault)
+        if headers:
             data_rows.append(cells)
+        else:
+            headers = cells + [""] * (columns - len(cells))
     return Block(type="table", headers=headers, rows=data_rows, caption=above[0], label=above[1])
