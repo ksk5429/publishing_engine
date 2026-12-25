@@ -440,6 +440,14 @@ def test_signs_drawn_by_word_look_like_the_text():
     assert seen == {"acc", "bar", "d", "f", "nary", "rad"}, seen
 
 
+def test_an_equation_stays_with_its_number():
+    from docx import Document
+    from equation_handler import add_equation
+    doc = Document()
+    add_equation(doc, "a = b", 1)
+    assert [p.paragraph_format.keep_with_next for p in doc.paragraphs] == [True, None]
+
+
 def test_spaces_and_upright_letters_in_formulas():
     """With and without Microsoft's stylesheet: "210 GPa" keeps its space, and only variables are italic."""
     import math_renderer
@@ -920,6 +928,23 @@ def test_figures_and_tables_match_the_manuscript():
         assert line in text, line
 
 
+def test_companion_documents_have_no_empty_page():
+    """No two page breaks follow each other."""
+    import tempfile
+    from docx import Document
+    from docx.oxml.ns import qn
+    from render_figures_tables import render_figures_tables
+    from render_supplementary import render_supplementary
+    table = {"headers": ["A"], "rows": [["1"]]}
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, "---\ntitle: Mini\n---\n\n| A |\n|---|\n| 1 |\n\n![B.](b.png)\n")
+        (paper / "supplementary.yaml").write_text(f"tables: [{table}, {table}]\n", encoding="utf-8")
+        for render in (render_figures_tables, render_supplementary):
+            breaks = ["page" in [b.get(qn("w:type")) for b in p.iter(qn("w:br"))]
+                      for p in Document(str(render(str(paper)))).element.body]
+            assert sum(breaks) == 3 and [True, True] not in [breaks[i:i + 2] for i in range(len(breaks))]
+
+
 def test_all_documents_show_the_numbers_of_the_reference_list():
     """With numbered citations [2] is the same source everywhere. The list knows the appendix, too."""
     import tempfile
@@ -1089,6 +1114,7 @@ def run_all():
         test_formulas_inside_text,
         test_formulas_have_no_empty_parts,
         test_signs_drawn_by_word_look_like_the_text,
+        test_an_equation_stays_with_its_number,
         test_spaces_and_upright_letters_in_formulas,
         test_brackets_and_signs_above_and_below,
         test_no_formula_inside_a_formula,
@@ -1118,6 +1144,7 @@ def run_all():
         test_companion_documents_hold_nothing_of_the_sample,
         test_message_on_an_unreadable_responses_file,
         test_figures_and_tables_match_the_manuscript,
+        test_companion_documents_have_no_empty_page,
         test_all_documents_show_the_numbers_of_the_reference_list,
         test_supplement_lists_the_sources_that_only_it_cites,
         test_credit_bolds_the_manuscript_authors,

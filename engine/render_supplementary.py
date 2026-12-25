@@ -60,8 +60,9 @@ def render_supplementary(paper_name: str) -> Path:
 
     # Extended tables
     tables = supp.get("tables") or []
-    for tbl_data in tables:
-        b.page_break()
+    for i, tbl_data in enumerate(tables):
+        if i or methods:
+            b.page_break()
         b.table([inline(h) for h in tbl_data["headers"]],
                 [[inline(cell) for cell in row] for row in tbl_data["rows"]],
                 caption_text=inline(tbl_data.get("caption", "")))

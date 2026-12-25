@@ -56,12 +56,14 @@ def render_figures_tables(paper_name: str) -> Path:
         if block.type == "figure":
             fig_count += 1
             fig_path = paper_dir / block.path
-            b.page_break()
+            if fig_count + tbl_count > 1:  # the first one stands on the page behind the contents
+                b.page_break()
             b.figure(fig_path, inline(block.caption), width=6.3)
 
         elif block.type == "table" and block.headers:
             tbl_count += 1
-            b.page_break()
+            if fig_count + tbl_count > 1:
+                b.page_break()
             b.table([inline(h) for h in block.headers],
                     [[inline(cell) for cell in row] for row in block.rows],
                     caption_text=inline(block.caption))

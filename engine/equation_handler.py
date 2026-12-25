@@ -169,6 +169,7 @@ def add_equation(doc: Document, latex: str, eq_num: int) -> bool:
         p.paragraph_format.first_line_indent = Pt(0)
         p.paragraph_format.space_before = Pt(6)
         p.paragraph_format.space_after = Pt(2)
+        p.paragraph_format.keep_with_next = True  # the number does not go to the next page alone
         p._p.append(omml)
 
         p2 = doc.add_paragraph()
