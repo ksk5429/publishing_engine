@@ -2086,11 +2086,16 @@ def test_the_title_of_a_box_begins_no_section():
     text, log = _log("# Aim\n\nA.\n\n::: {.callout-note title=\"Conflict of interest\"}\nNone.\n:::\n\n# Use of generative AI\n\nB.\n\n"
                      "::: {.callout-note}\n## Funding\nC.\n:::")
     assert "Conflict of interest" in text and "Declaration of Competing Interests" not in text and "Funding" in text and "C." in text and "B." not in text, text
+    text = _render("# Aim\n\nA.\n\n::: {.wide}\n# Conflict of interest\n:::\n\nNone.")  # no box, and the text stands below it
+    assert text[text.index("Conflict of interest") + 1] == "None." and "Declaration of Competing Interests" not in text, text
     # A box without a text holds no statement, nor does one in the middle of the paper that explains the words
     box = "::: {.callout-note title=\"%s\"}\n%s\n:::"
     for start, title, inside, end, printed in (
             ("# Aim\n\nA.\n\n", "Conflict of interest", "", "", ["Conflict of interest", "CRediT Authorship Contribution Statement", "Declaration of Competing Interests"]),
             ("# Aim\n\nA.\n\n", "Conflict of interest", "<!-- -->", "\n\n**Funding:** None.", ["Conflict of interest", "Funding: None.", "Declaration of Competing Interests"]),
+            # The text can stand behind another block that is empty
+            ("# Aim\n\nA.\n\n", "Conflict of interest", ":::: {.small}\n::::\n\nNone.", "", ["Conflict of interest", "None."]),
+            ("::: {.callout-note}\n:::\n\n# Aim\n\nA.\n\n", "Conflict of interest", "None.", "", ["1. Aim", "Conflict of interest", "None."]),
             ("# Aim\n\n", "Conflict of interest", "It is a word.", "\n\n# Methods\n\nB.", ["It is a word.", "2. Methods", "Declaration of Competing Interests"]),
             ("# Aim\n\nA.\n\n", "Declarations", "**Competing interests:** None.\n\n**Author contributions:** All.", "\n\n# Methods\n\nB.", ["Declarations", "2. Methods"])):
         text = _render(start + box % (title, inside) + end)
@@ -2516,6 +2521,14 @@ def test_the_corresponding_author_is_the_one_that_is_named():
             ("author: [Ann B. Roe, Max Doe]\ncorrespondence: a.roe@x.org", ["Ann B. Roe *, Max Doe", "* Corresponding author: a.roe@x.org"], ""),
             ("author: [Jane Doe, Jim Doe]\ncorrespondence: jane.doe@x.org", ["Jane Doe *, Jim Doe", "* Corresponding author: jane.doe@x.org"], ""),
             ("author: [Jane Doe, Jim Doe]\ncorrespondence: doe@x.org", ["Jane Doe, Jim Doe"], "the corresponding one: doe@x.org"),
+            ("author: [Jane Doe, Bin Li]\ncorrespondence: li@x.org", ["Jane Doe, Bin Li *", "* Corresponding author: li@x.org"], ""),
+            ("author: [J. Doe, Jane Roe]\ncorrespondence: j@x.org", ["J. Doe, Jane Roe"], "the corresponding one: j@x.org"),
+            ("author: [Jane Doe and Bo Roe, Max Miller]\ncorrespondence: roe@x.org", ["Jane Doe and Bo Roe, Max Miller"], "the corresponding one: roe@x.org"),
+            ("author: ['???', Jane Doe]\ncorrespondence: office@x.org", ["???, Jane Doe"], "the corresponding one: office@x.org"),
+            ("author: [Jane Doe, Richard Roe]\ncorrespondence: Jane Doe; Roe", ["Jane Doe *, Richard Roe"], "not in the document: Jane Doe; Roe"),
+            # One that several authors share names nobody
+            ("author: [{name: Jane Doe, email: lab@x.org}, {name: Bo Two, email: lab@x.org}, Max Roe]\ncorresponding-author: Max Roe (lab@x.org)",
+             ["Jane Doe, Bo Two, Max Roe *", "* Corresponding author: lab@x.org"], ""),
             ("author: [Jane Doe, Jim Roe]\ncorrespondence: Jane Doe (roe@x.org)", ["Jane Doe *, Jim Roe", "* Corresponding author: roe@x.org"], ""),
             ("author: (to be named)\ncorrespondence: a@x.org", ["(to be named) *", "* Corresponding author: a@x.org"], ""),
             ("author: ['Doe, Jane', 'Roe, Richard']\ncorrespondence: doe@x.org", ["Doe, Jane *, Roe, Richard", "* Corresponding author: doe@x.org"], ""),
@@ -2862,7 +2875,7 @@ def _letter(body: str, authors: str = "[{name: Ann Roe, affiliation: Lab}, {name
         (paper / "cover_letter.md").write_text(body, encoding="utf-8")
         text = [p.text for p in Document(str(render_coverletter(str(paper)))).paragraphs if p.text]
     text.remove(f"Re: {title}")
-    return text[1 if re.search(r"(?m)^(?:Dear|Respected|Hello|Hi|To the Editor|To Whom)\b", body) else 2:], "\n".join(logs.output[1:])
+    return text[1 if re.search(r"(?m)^(?:Dear|Respected|Hello|Hi|To the Editor|To [Ww]hom)\b", body) else 2:], "\n".join(logs.output[1:])
 
 
 def test_the_head_of_a_cover_letter():
@@ -2878,6 +2891,10 @@ def test_the_head_of_a_cover_letter():
             ("A. Smith\nJournal of Piles\nDear A. Smith,\n\nOne.", [today, "A. Smith\nJournal of Piles", re_mini, "Dear A. Smith,", "One."]),
             ("Ann Roe\nLab A\n\nOslo, 20 December 2026\n\nDear Editor,\n\nOne.", ["Ann Roe\nLab A", "Oslo, 20 December 2026", re_mini, "Dear Editor,", "One."]),
             ("December 20, 2026\n\nOne.", ["Dear Editor,", re_mini, "December 20, 2026", "One."]),
+            ("Date: 20th of December 2026\n\nTo the Editors:\n\nOne.", ["Date: 20th of December 2026", re_mini, "To the Editors:", "One."]),
+            ("St. John's, Canada, 20 Dec. 2026\n\nTo the Editorial Board,\n\nOne.", ["St. John's, Canada, 20 Dec. 2026", re_mini, "To the Editorial Board,", "One."]),
+            ("Hi-res figures are attached: two files.", [today, "Dear Editor,", re_mini, "Hi-res figures are attached: two files."]),
+            ("To the editor's question, we say yes.", [today, "Dear Editor,", re_mini, "To the editor's question, we say yes."]),
             ("Dear Editor,\n\nSubject: Our paper\n\nOne.", [today, "Dear Editor,", "Subject: Our paper", "One."]),
             ("Dear Editor,\n\nWe sent it on\n\n12 May 2026", [today, re_mini, "Dear Editor,", "We sent it on", "12 May 2026"]),
             ("---\nto: Editor, Journal X\nsubject: Our {title}\n---\n\nDear Dr. Miller,\n\nOne.", [today, "Editor, Journal X", "Our Mini", "Dear Dr. Miller,", "One."])):
@@ -2909,7 +2926,7 @@ def test_who_signs_a_cover_letter():
                 ["Dr. Ann Roe\nUniversity of Oslo, Norway."], ["Warmly,\nAnn Roe\nUniversity of the Punjab\nLahore, Pakistan."], ["Ann Roe\nAssociate Professor."],
                 ["Ann Roe\nOn behalf of all authors."], ["Ann Roe\nUniversity of Oslo\non behalf of all authors."], ["(Dr. Ann Roe)"], ["Ann Roe and co-authors"],
                 ["Ann Roe for the authors"], ["Corresponding author:\nAnn Roe"], ["Ann Roe", "This letter was signed electronically."],
-                ["Thank you for your time.\nThe authors\nAnn Roe, Max Doe"], ["Ann Roe\nDepartment of Ecology and Evolutionary Biology\nUniversity of X"]):
+                ["Thank you for your time.\nThe authors\nAnn Roe, Max Doe"], ["Ann Roe\nhead of a research group"], ["Ann Roe\nDepartment of Ecology and Evolutionary Biology\nUniversity of X"]):
         assert _letter("We submit it.\n\n" + "\n\n".join(end)) == (["We submit it.", *end], ""), (end, _letter("We submit it.\n\n" + "\n\n".join(end)))
     text, log = _letter("One.\n\nSincerely,\n\nThe authors")
     assert text == ["One.", "Sincerely,", "The authors"] and 'names no author of the paper: "The authors"' in log, (text, log)
@@ -2951,6 +2968,7 @@ def test_who_signs_a_cover_letter():
             ("One.\n\nYours,\n\nAnn Roe\nand the team of the Lab\nMax Doe", ["One.", "Yours,", "Ann Roe\nand the team of the Lab\nMax Doe"]),
             ("One.\n\nCorresponding author: Max Doe, max@x.org\n\nSincerely,", ["One.", "Corresponding author: Max Doe, max@x.org", "Sincerely,", *name]),
             ("One.\n\nAuthors: Ann Roe, Max Doe", ["One.", "Authors: Ann Roe, Max Doe", "Sincerely,", *name]),
+            ("One.\n\nAnn Roe has written the text", ["One.", "Ann Roe has written the text", "Sincerely,", *name]),
             ("One.\n\nSincerely, on behalf of all authors,", ["One.", "Sincerely, on behalf of all authors,", *name]),
             ("Ann Roe\nLab A\n\nDear Editor,\n\nWe submit it.", ["Ann Roe\nLab A", "Dear Editor,", "We submit it.", "Sincerely,", *name]),
             ("Ann Roe\n\nWe submit it.", ["Ann Roe", "We submit it.", "Sincerely,", *name]),
@@ -3009,6 +3027,11 @@ def test_the_lines_of_a_cover_letter():
             ("The tests were made in the years from 2020 to\n2024, and the data are in the repository of the\nLab for everybody to\nread.\n\nRegards,\nAnn Roe",
              ["The tests were made in the years from 2020 to 2024, and the data are in the repository of the Lab for everybody to read.", "Regards,\nAnn Roe"]),
             ("The data are as\nfollows: two files, see\ne.g. Table 1.\n\nRegards,\nAnn Roe", ["The data are as follows: two files, see e.g. Table 1.", "Regards,\nAnn Roe"]),
+            # Names in a text, and the lines of an address that say how to reach somebody
+            ("J. Miller, M. Berg and Max Doe are members of the Council of the Institutes of\nHealth, Norway.\n\nRegards,\nAnn Roe",
+             ["J. Miller, M. Berg and Max Doe are members of the Council of the Institutes of Health, Norway.", "Regards,\nAnn Roe"]),
+            ("Ann Roe\ne-mail: ann@x.org\nphone: 12 34\nfax: 12 35\nUniversity of X, Norway.\n\nOne.\n\nRegards,\nAnn Roe",
+             ["Ann Roe\ne-mail: ann@x.org\nphone: 12 34\nfax: 12 35\nUniversity of X, Norway.", "One.", "Regards,\nAnn Roe"]),
             # A letter without a blank line, and lines of an address without a name
             (f"Dear Editor,\n{text}\nIt is new.\nRegards,\nAnn Roe\nLab A", [f"Dear Editor,\n{text.replace(chr(10), ' ')} It is new.\nRegards,\nAnn Roe\nLab A"]),
             ("Department of Ecology and Evolutionary Biology\nUniversity of Michigan\n\nDear Editor,\n\nOne.\n\nRegards,\nAnn Roe",
@@ -3024,7 +3047,7 @@ def test_the_lines_of_a_cover_letter():
              [f'We submit our paper "{"Scour " * 12}now" to you. In it we compare 40 tests on model piles in the wave flume of the University of Oslo with others.',
               "Regards,\nAnn Roe"])):
         assert _letter(body, title="Scour " * 12 + "now") == (printed, ""), (body, _letter(body))
-    for hello in ("Dear Editors:", "Dear Dr. Miller:", "To the Editor:", "To Whom It May Concern:", "Respected Sir,", "Dear Editor", "Dear Prof. Miller, dear Dr. Berg,"):
+    for hello in ("Dear Editors:", "Dear Dr. Miller:", "To the Editor:", "To Whom It May Concern:", "To whom it may concern", "Respected Sir,", "Dear Editor", "Dear Prof. Miller, dear Dr. Berg,"):
         assert _letter(f"{hello}\n{text}\n\nRegards,\nAnn Roe")[0] == [hello + "\n" + text.replace("\n", " "), "Regards,\nAnn Roe"], hello
 
 

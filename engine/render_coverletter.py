@@ -16,9 +16,7 @@ Usage:
 """
 from __future__ import annotations
 import argparse, logging, sys, re
-from collections import Counter
 from datetime import date
-from itertools import accumulate
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from docx import Document
@@ -52,10 +50,11 @@ _CLOSING = re.compile(
 _BELOW = re.compile(r"(?:[Pp]\.?\s?[Ss]|CC|[Cc]c|[Ee]ncl?)(?:[.:)]|$)"
                     r"|(?:Enclosures?|ENCLOSURES?|Enclosed|Attachments?|ATTACHMENTS?|Attached)(?:\s*\(\d+\))?(?:[:)]|\.?$)"
                     r"|(?:This letter (?:was|is|has been) )?(?:[Ss]igned (?:electronic|digital)|(?:[Ee]lectronic|[Dd]igital)ly signed)")
-_SALUTATION = re.compile(r"(?:Dear|Respected|Hello|Hi|To [Ww]hom|To the (?:\w+ )?[Ee]ditor)\b.{0,60}[,:!]"
-                         r"|(?:Dear|Respected)(?:\s(?:[^\W\d_a-z]\S*|and|or|sir|madam|editors?|colleagues?))+")
-# A line that holds a date and nothing else but a place: "Oslo, 20 December 2026"
-_DATE = re.compile(r"(?:[^\W\d_]+,\s)?(?:\d{1,2}(?:st|nd|rd|th|\.)?\s[^\W\d_]+\.?,?\s\d{4}|[^\W\d_]+\.?\s\d{1,2}(?:st|nd|rd|th)?,?\s\d{4}"
+_SALUTATION = re.compile(r"(?:Dear|Respected|Hello|Hi|To [Ww]hom|To the (?:\w+ )?[Ee]ditor(?:s|ial \w+|-in-[Cc]hief)?)(?![\w'\u2019-]).{0,60}[,:!]"
+                         r"|To [Ww]hom [Ii]t [Mm]ay [Cc]oncern|(?:Dear|Respected)(?:\s(?:[^\W\d_a-z]\S*|and|or|sir|madam|editors?|colleagues?))+")
+# A line that holds a date and nothing else but a place: "Boston, MA, December 20, 2026"
+_DATE = re.compile(r"(?:[Dd]ate:\s|(?:[^\d,:]{2,30},\s){0,2})"
+                   r"(?:\d{1,2}(?:st|nd|rd|th|\.)?\s(?:of\s)?[^\W\d_]+\.?,?\s\d{4}|[^\W\d_]+\.?\s\d{1,2}(?:st|nd|rd|th)?,?\s\d{4}"
                    r"|\d{4}-\d\d-\d\d|\d{1,2}[./]\d{1,2}[./]\d{4})")
 _MARKER = re.compile(r"[-*+\u2022]\s|(\d+)[.)]\s")
 _LABEL = re.compile(r"[^\W\d_a-z][\w/&-]*(?:\s[\w/&-]+){0,4}:(?:\s|$)")  # "Article type: ..."
@@ -80,7 +79,7 @@ def _small_words(text: str) -> int:
 def _ends_sentence(line: str) -> bool:
     """Whether a sentence ends at the end of a line, and not only an abbreviation, as in "Jane Roe, Ph.D." or "Dept. of Civil Eng."."""
     word = re.search(r"([^\W\d_]+)\.$", line)
-    is_short = word and len(word[1]) < 6 and word[1][0].isupper() and not _small_words(line)
+    is_short = word and len(word[1]) < 6 and not _small_words(line)
     return line.endswith((".", "!", "?", "\u3002")) and not is_short and (line[0] == "(" or not _CONTACT.match(line))
 
 
@@ -90,7 +89,6 @@ def _is_name(line: str, authors: list[dict]) -> bool:
     "Dr. Jane Roe", "Thank you, Jane Roe" and "Jane Roe, PhD student (jane@...)" are, "Authors: Jane Roe" and "- Jane Roe" not.
     """
     line = re.sub(r"!\[[^\[\]]*\]\([^()]*\)|[\w.+-]+@[\w.-]+", "", line).strip()  # a picture of the signature, and "jane.roe@..."
-    line = line[1:-1] if re.fullmatch(r"\([^()]*\)", line) else line
     for name in (a["name"] for a in authors):
         if line.strip(" ,.").lower() == name.split()[0].lower():
             return True
@@ -119,7 +117,7 @@ def _find_signature(lines: list[str], authors: list[dict]) -> tuple[int, int, in
     """The line that closes the letter, the first one of its signature (-1 for what is not there), and the one behind both.
 
     What stands below the closing line is the signature, whoever signs. In a letter without such a line it is the name of an
-    author that stands in a line of its own below the last sentence.
+    author that stands in a line of its own below the last sentence. The first of the lines is empty, and so is the last one.
     """
     plain = [line.strip(" \t\\*_") for line in lines]
 
@@ -133,15 +131,15 @@ def _find_signature(lines: list[str], authors: list[dict]) -> tuple[int, int, in
         end = next((i for i in range(closing + 1, len(lines)) if _BELOW.match(plain[i]) and not _is_name(plain[i], authors)), len(lines))
         return closing, closing if closes(closing)["name"] else next((i for i in range(closing + 1, end) if plain[i]), -1), end
     end = _end_of_text(plain, authors)
-    for i in reversed(range(end)):
+    for i in reversed(range(1, end)):
+        above = plain[i - 1]
         if _ends_sentence(plain[i]) and _small_words(plain[i]) > 1 and not _BELOW.match(plain[i]) or _SALUTATION.match(plain[i]):
             break
         # and not in the last line of a sentence: "The corresponding author is / Jane Roe."
-        above = plain[i - 1] if i else ""
         is_last = _small_words(above) > 2 and not _ends_sentence(above) and (
             _GOES_ON.fullmatch(above) or re.search(r"[^\W\d_]{3}\.$", _CO_AUTHORS.sub("", plain[i])))
         if _is_name(plain[i], authors) and not is_last:
-            while i and plain[i - 1] and (_is_name(plain[i - 1], authors) or _TITLES.fullmatch(plain[i - 1])):  # "Corresponding author:"
+            while plain[i - 1] and (_is_name(plain[i - 1], authors) or _TITLES.fullmatch(plain[i - 1])):  # "Corresponding author:"
                 i -= 1
             return -1, i, end
     return -1, -1, end
@@ -173,38 +171,32 @@ def _ends(lines: list[str], closing: int, signed: int) -> list[str]:
     """
     lines = [re.sub(r"[\s\\]+$", "", line).lstrip() for line in lines]
     ends = [""] * len(lines)
-    number = list(accumulate(not line for line in lines))  # of the paragraph
-    labels = Counter(n for n, line in zip(number, lines) if _LABEL.match(line) and not _SALUTATION.match(line))
-    points = {n for n, line in zip(number, lines) if (m := _MARKER.match(line)) and m[1] in (None, "1")}
-    begins = []
-    for i, line in enumerate(lines):
-        above = lines[i - 1] if i else ""
-        if above and _MARKER.match(line) and number[i] in points:  # no point: "(Doe 2020, / 2021) shows"
-            ends[i - 1] = "\n"
-        elif above and line and (i in (closing, signed) or _BELOW.match(line) or _SALUTATION.fullmatch(above) or _SALUTATION.fullmatch(line)
-                                 or labels[number[i]] > 1 and _LABEL.match(line)):
-            ends[i - 1] = "\\"
-        elif not line or above:
-            continue
-        begins.append(i)
-    for i, j in zip([*begins], [*begins[1:], len(lines)]):
-        for n in range(i + 1, j):
-            above, part = lines[n - 1], [*filter(None, lines[n:j])]
-            if (above and lines[n] and not lines[n][0].islower() and not _is_text(part)
-                    and (above[-1] == ":" or _ends_sentence(above) and "".join(lines[n + 1:n + 2]))):
-                ends[n - 1] = "\\"
-                begins.append(n)
-    begins.sort()
-    for i, j in zip(begins, [*begins[1:], len(lines)]):
-        part = [line for line in lines[i:j] if line]
-        goes_on = [below[0].islower() and not _CONTACT.match(below) and not re.match(r"[\w-]+:(?:\s|$)", below) for below in part[1:]]
-        if _is_text(part):
-            continue
-        for n, (line, below) in enumerate(zip(part, part[1:])):
-            if not goes_on[n] or _has_room(line, below, max(60, *map(len, part))) and not _MARKER.match(part[0]):
-                ends[i + n] = "\\"
+    for begin in (i for i, line in enumerate(lines) if line and not lines[i - 1]):  # of a paragraph
+        end = lines.index("", begin)
+        points = [m[1] for m in map(_MARKER.match, lines[begin:end]) if m]
+        has_labels = sum(bool(_LABEL.match(line)) and not _SALUTATION.match(line) for line in lines[begin:end]) > 1
+        parts = [begin]
+        for i in range(begin + 1, end):
+            if _MARKER.match(lines[i]) and {None, "1"} & {*points}:  # no point: "(Doe 2020, / 2021) shows"
+                ends[i - 1] = "\n"
+                parts.append(i)
+            elif i in (closing, signed) or _BELOW.match(lines[i]) or _SALUTATION.fullmatch(lines[i - 1]) or has_labels and _LABEL.match(lines[i]):
+                ends[i - 1] = "\\"
+                parts.append(i)
+        for i, j in zip([*parts], [*parts[1:], end]):
+            for n in range(i + 1, j):
+                above = lines[n - 1]
+                if not lines[n][0].islower() and not _is_text(lines[n:j]) and (above[-1] == ":" or _ends_sentence(above) and lines[n + 1]):
+                    ends[n - 1] = "\\"
+                    parts.append(n)
+        parts.sort()
+        for i, j in zip(parts, [*parts[1:], end]):
+            for line, below, n in zip(lines[i:j], lines[i + 1:j], range(i, j) if not _is_text(lines[i:j]) else ()):
+                goes_on = below[0].islower() and not _CONTACT.match(below) and not re.match(r"[\w-]+:(?:\s|$)", below)
+                if not goes_on or _has_room(line, below, max(60, *map(len, lines[i:j]))) and not _MARKER.match(lines[i]):
+                    ends[n] = "\\"
     for i in (closing, signed):
-        while 0 <= i < len(lines) - 1 and lines[i + 1] and not _BELOW.match(lines[i + 1]):
+        while i > 0 and lines[i + 1] and not _BELOW.match(lines[i + 1]):
             ends[i] = ends[i] or "\\"
             i += 1
     return ends
@@ -237,7 +229,7 @@ def render_coverletter(paper_name: str) -> Path:
         return re.sub(r"(?<![_^])\{([\w-]+)\}", value, text)  # "x_{max}" names no field
 
     to, subject = fill(fields.get("to") or "Dear Editor,"), fill(fields.get("subject") or "Re: {title}")
-    typed = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", COMMENT.sub("", cl_body))  # without a line between two parts
+    typed = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", f"\n{COMMENT.sub('', cl_body)}\n")  # without a line between two parts
     typed = re.sub(r"[ \t]*<br\s*/?>[ \t]*\n?", r"\\\n", typed)
     typed = [line if re.search(r"[^\s\\]", line) else "" for line in typed.split("\n")]  # a line of spaces that nobody sees is empty
     filled = [fill(line).split("\n") for line in typed]
@@ -267,13 +259,13 @@ def render_coverletter(paper_name: str) -> Path:
         section.left_margin = Inches(1.2)
         section.right_margin = Inches(1.2)
 
-    def write_head(text: str, bold: bool = False) -> None:
+    def write_head(text: str, bold: bool | None = None) -> None:
         p = doc.add_paragraph()
         p.paragraph_format.first_line_indent = Pt(0)
         r = p.add_run(text)
         r.font.name = BODY_FONT
         r.font.size = Pt(11)
-        r.font.bold = bold or None
+        r.font.bold = bold
         doc.add_paragraph()
 
     if not has_date:
@@ -286,8 +278,8 @@ def render_coverletter(paper_name: str) -> Path:
     # Body
     authors = authors_from_meta(meta)
     closing, signed, end = _find_signature(lines, authors)
-    is_own = signed >= 0 and _is_name(lines[signed].strip(" \t\\*_"), authors)
-    ends = _ends(typed, closing, signed if is_own or closing < 0 else -1)
+    is_known = closing < 0 or _is_name(lines[signed].strip(" \t\\*_"), authors)  # and no sentence below "Sincerely,"
+    ends = _ends(typed, closing, signed if is_known else -1)
     lines = [line.rstrip("\\ \t") + how if how else line for line, how in zip(lines, ends)]
     if signed >= 0:
         own = " ".join(" ".join(lines[signed:end]).replace("\\", " ").split())

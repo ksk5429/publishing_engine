@@ -318,9 +318,15 @@ def _is_made_of(address: str, name: str, alone: bool) -> bool:
     initials = "".join(word[0] for word in first if word)
     fronts = {first[0], "".join(first), first[0][:1], initials, first[0] + initials[1:]} - {""}
     local = plain(address.split("@")[0])
-    if alone and len(local) > 2 and local in {first[0], "".join(first), *families}:
+    if alone and len(local) > 1 and local in {first[0], "".join(first), *families}:
         return True
     return any(local in (front + last, last + front) for front in fronts for last in families - {""})
+
+
+def _owner_of(address: str, authors: list[dict]) -> list[dict]:
+    """The author who has this address in the header. If several authors share it, nobody."""
+    found = [a for a in authors if address.lower() in a["email"].lower().split(", ")]
+    return found if len(found) == 1 else []
 
 
 def _made_of_one(address: str, authors: list[dict], alone: bool = True) -> list[dict]:
@@ -336,7 +342,7 @@ def _named_in(said: str, authors: list[dict]) -> list[tuple[int, dict]]:
     """The authors that a text names, each behind the place where it does: by an address of theirs, by the whole name, or by
     initials and the family name if these fit one author only. If nobody is found, an address that is made of a name counts,
     and at last a family name that stands alone, as in "Prof. Doe (office@...)", but not the "MA" in "Boston, MA 02215"."""
-    places = {id(a): m.start() for a in authors for m in _EMAIL.finditer(said) if m[0].lower() in a["email"].lower().split(", ")}
+    places = {id(a): m.start() for m in _EMAIL.finditer(said) for a in _owner_of(m[0], authors)}
     rest = _EMAIL.sub(lambda m: " " * len(m[0]), said)
     for way, other in ((0, 0), (1, 2), (2, 2)):  # "LI Yan" can be Yan Li and L. I. Yan
         fits: dict[tuple[int, int], set[int]] = {}  # to each name in the text the authors whom it can mean
@@ -378,8 +384,7 @@ def _give_addresses(text: str, authors: list[dict], marked: list[dict]) -> list[
         return [x for x in addresses if x not in owners], [a for a in marked if not a["email"] and id(a) not in owning]
 
     for address in left()[0]:
-        found = [a for a in authors if address.lower() in a["email"].lower().split(", ")] or _made_of_one(address, authors, alone=False)
-        owners.update({address: a for a in found if len(found) == 1})
+        owners.update({address: a for a in _owner_of(address, authors) or _made_of_one(address, authors, alone=False)})
     named = _named_in(_EMAIL.sub(lambda m: " " * len(m[0]), text), authors)
     for address in left()[0]:
         inside = re.match(r"\s*[(\[][^()\[\]@]*", text[(behind := places[address] + len(address)):])  # "jane@... (Jane Doe)"
