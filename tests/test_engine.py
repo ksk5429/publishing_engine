@@ -1620,6 +1620,48 @@ def test_values_stay_as_they_are_typed():
         assert 'Submission of "Mini"' in text and "In 2026 at {place}." in text and "EditorJournal X" in text, text
 
 
+def test_every_sentence_of_the_cover_letter_is_printed():
+    """Its lines are joined as in Markdown, and the log names a field that is not used or not known."""
+    from unittest import TestCase
+    header = "title: CO$_{2}$ in $x_{max}$\nauthor: Pat Tester"
+    letter = ("---\nTo: Editor of J\nSubject: Paper {no}\nNo: 7\ndate: May\n---\n\nWe submit \"{Title}\",\nwhich is new. <!-- how? -->\n\n"
+              "---\nAll approve\\\nof {it} and $a_{b}$:\n- One\n  thing\n- Two\n")
+    with TestCase().assertLogs("coverletter", "WARNING") as logs:
+        text = _render_file(f"---\n{header}\n---\n\nText.\n", "render_coverletter", cover_letter__md=letter)
+    for line in ("Editor of J", "Paper 7", 'We submit "CO$_{2}$ in $x_{max}$", which is new.', "All approveof {it} and $a_{b}$:",
+                 "- One thing", "- Two"):
+        assert line in text, (line, text)
+    assert len(logs.output) == 2 and "{it}" in logs.output[0] and '"date:"' in logs.output[1], logs.output
+    with TestCase().assertLogs("coverletter", "WARNING") as logs:  # two fields that name each other
+        _render_file(_MINI_QMD, "render_coverletter", cover_letter__md="---\nto: '{a}'\na: '{b}'\nb: '{a}'\n---\n\nText.\n")
+    assert len(logs.output) == 1 and "no value for {a}" in logs.output[0], logs.output
+
+
+def test_the_supplement_says_what_it_holds():
+    from unittest import TestCase
+    table = "tables:\n  - headers: [a]\n    rows: [[1]]\n"
+    text = _render_file(_MINI_QMD, "render_supplementary", supplementary__yaml=table)
+    assert "This document contains the supplementary tables of the manuscript." in text, text
+    methods = "methods:\n  - Tests \\textit{in situ}, a<br>b, `r nrow(d)`.\n  - The law $$ a = b $$ holds.\n"
+    with TestCase().assertLogs("render_paper", "WARNING") as logs:
+        text = _render_file(_MINI_QMD, "render_supplementary", supplementary__yaml=methods + table)
+    assert "This document contains the extended methods and supplementary tables of the manuscript." in text, text
+    assert "The law a=b holds." in text and "".join(logs.output).count("printed as typed") == 3, logs.output
+    for header, content, message in (("no", None, "no supplementary.yaml in"), ("no", "", "no methods and no tables in"),
+                                     ("", "methods:\ntables:\n", "no methods and no tables in")):
+        with TestCase().assertLogs("supplementary", "WARNING") as logs:
+            text = _render_file(f"---\ntitle: Mini\nsupplementary: {header}\n---\n\nText.\n", "render_supplementary",
+                                **({} if content is None else {"supplementary__yaml": content}))
+        assert message in logs.output[0] and "This document" not in "".join(text), (logs.output, text)
+        assert "[Supplementary methods and tables: write them in supplementary.yaml.]" in text, text
+    try:
+        _render_file("---\ntitle: Mini\nsupplementary: supplement.pdf\n---\n\nText.\n", "render_supplementary")
+    except ValueError as e:
+        assert 'not "supplement.pdf"' in str(e), str(e)
+    else:
+        raise AssertionError("no message")
+
+
 def test_what_yaml_would_change_is_kept_or_named():
     """An interval, "Null", a formula in double quotes, a value with " #2" and a note in <!-- -->."""
     from unittest import TestCase

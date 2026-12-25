@@ -413,7 +413,7 @@ _AS_TYPED = {
 }
 
 
-def _warn_of_code(texts: list[str]) -> None:
+def warn_of_code(texts: list[str]) -> None:
     """Name what is printed as typed: whoever sends the paper has to find it before."""
     found = {"pieces of inline code": [m[0] for text in texts for m in LITERAL.finditer(text)
                                        if re.match(r"(r|python|julia|\{(r|python|julia)\})\s", m["code"] or "")]}
@@ -549,7 +549,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         log.warning('the section that declares the use of generative AI is left out: "%s..."%s; '
                     "add it to the document if the journal asks for it", own["ai_disclosure"][0][:80],
                     f' and {len(own["ai_disclosure"]) - 1} more paragraphs, pictures or tables' if own["ai_disclosure"][1:] else "")
-    _warn_of_code(_printed(meta, own, blocks))
+    warn_of_code(_printed(meta, own, blocks))
     inline = inline_formatter(meta, own, blocks, bib)
     abstract_source = meta.get("abstract") or " ".join(own["abstract"])
     abstract = inline(abstract_source)

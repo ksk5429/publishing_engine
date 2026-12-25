@@ -10,12 +10,12 @@ Usage:
     python engine/render_supplementary.py sample
 """
 from __future__ import annotations
-import argparse, logging, sys
+import argparse, logging, re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import DocxBuilder
-from qmd_parser import as_cell, as_list, authors_from_meta, parse_qmd, read_text, read_yaml, title_from_meta
-from render_paper import inline_formatter, load_bib, take_sections
+from qmd_parser import as_cell, as_list, as_text, authors_from_meta, parse_qmd, read_text, read_yaml, title_from_meta
+from render_paper import inline_formatter, load_bib, take_sections, warn_of_code
 
 PAPERS_DIR = Path(__file__).parent.parent
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", datefmt="%H:%M:%S")
@@ -28,7 +28,9 @@ PLACEHOLDER = {"methods": ["[Supplementary methods and tables: write them in sup
 def _check(supp, source) -> None:
     """Stop with a message if the content does not have the form that is described above."""
     if not isinstance(supp, dict) or not {*supp} <= {"methods", "tables"}:
-        found = ", ".join(f'"{name}:"' for name in supp if name not in ("methods", "tables")) if isinstance(supp, dict) else "a list"
+        found = "a list" if isinstance(supp, list) else f'"{supp}"'
+        if isinstance(supp, dict):
+            found = ", ".join(f'"{name}:"' for name in supp if name not in ("methods", "tables"))
         raise ValueError(f'{source}: write "methods:" and a list of paragraphs, "tables:" and a list of tables, '
                          f"not {found}")
     for table in as_list(supp.get("tables")):
@@ -52,31 +54,35 @@ def render_supplementary(paper_name: str) -> Path:
     title = title_from_meta(meta, paper_dir.name)
 
     supp, source = meta.get("supplementary"), paper_dir / "manuscript.qmd"
-    if not supp and (paper_dir / "supplementary.yaml").exists():
+    if as_text(supp).lower() in ("", "no", "false"):
         source = paper_dir / "supplementary.yaml"
-        supp = read_yaml(read_text(source), source)
-    if not supp:
-        log.warning("no supplementary.yaml in %s: the document holds a placeholder", paper_dir)
+        supp = read_yaml(read_text(source), source) if source.exists() else None
+    if supp:
+        _check(supp, source)
+    parts = {"methods": "extended methods", "tables": "supplementary tables"}
+    parts = [words for name, words in parts.items() if supp and as_list(supp.get(name))]
+    if not parts:
+        log.warning("%s: the document holds a placeholder", f"no methods and no tables in {source}" if source.exists()
+                    else f"no supplementary.yaml in {paper_dir}")
         supp = PLACEHOLDER
-    _check(supp, source)
 
     b = DocxBuilder(
         title=f"Supplementary Material\n{title}",
         authors=authors_from_meta(meta),
         running_header="Supplementary Material",
-        abstract="This document contains supplementary tables, extended methods, "
-                 "and additional data supporting the main manuscript.",
+        abstract=f"This document contains the {' and '.join(parts)} of the manuscript." if parts else "",
     )
+    methods, tables = as_list(supp.get("methods")), as_list(supp.get("tables"))
+    warn_of_code([*map(as_text, methods), *(as_text(part) for table in tables for part in table.values())])
 
     # Extended methods
-    methods = as_list(supp.get("methods"))
     if methods:
         b.heading("Supplementary Methods", level=1)
-        for m in methods:
-            b.paragraph(inline(m))
+        for text in methods:  # "$$...$$" is a formula in the line
+            b.paragraph(inline(re.sub(r"\$\$\s*(.+?)\s*\$\$", r"$\1$", as_text(text), flags=re.DOTALL)))
 
     # Extended tables
-    for i, tbl_data in enumerate(as_list(supp.get("tables"))):
+    for i, tbl_data in enumerate(tables):
         if i or methods:
             b.page_break()
         b.table([inline(h) for h in tbl_data["headers"]],

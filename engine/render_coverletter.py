@@ -4,6 +4,7 @@ Generate a cover letter DOCX for journal submission.
 Reads cover_letter.md from the paper's folder: the text of the letter, below a YAML header
 with `to:` and, if wanted, `subject:`. "{title}" in the text stands for the title of the paper,
 and "{name}" for any other field of the header. The signature comes from the manuscript.
+A blank line or a marker such as "- " begins a paragraph, "\\" at the end of a line a new line.
 
 Usage:
     python engine/render_coverletter.py sample
@@ -16,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.shared import Pt, Inches, RGBColor
-from qmd_parser import as_text, authors_from_meta, parse_qmd, split_frontmatter, title_from_meta
+from qmd_parser import COMMENT, as_text, authors_from_meta, parse_qmd, split_frontmatter, title_from_meta
 
 PAPERS_DIR = Path(__file__).parent.parent
 BODY_FONT = "Times New Roman"
@@ -45,18 +46,26 @@ def render_coverletter(paper_name: str) -> Path:
     else:
         log.warning("no cover_letter.md in %s: the letter holds placeholders", paper_dir)
         cl_meta, cl_body = {"to": "[Editor, journal]"}, PLACEHOLDER
-    fields = {**{name: as_text(value) for name, value in cl_meta.items()}, "title": title}
+    fields = {str(name).lower(): as_text(value) for name, value in cl_meta.items()}
+    unused = {name for name in fields if name not in ("to", "subject", "title")}
 
-    def fill(text: str) -> str:
+    def fill(text: str, inside: tuple[str, ...] = ()) -> str:
         """Put the fields of the header into a text. A field can name another one: "subject: On {title}"."""
-        for _ in range(2):
-            text = re.sub(r"\{([\w-]+)\}", lambda m: fields.get(m[1]) or m[0], text)
-        for name in re.findall(r"\{[\w-]+\}", text):
-            log.warning("no value for %s in cover_letter.md", name)
-        return text
+        def value(m) -> str:
+            name = m[1].lower()
+            unused.discard(name)
+            if name == "title":
+                return title
+            if name in inside or not fields.get(name):
+                log.warning("no value for %s in cover_letter.md", m[0])
+                return m[0]
+            return fill(fields[name], (*inside, name))
+        return re.sub(r"(?<![_^])\{([\w-]+)\}", value, text)  # "x_{max}" names no field
 
     to, subject = fill(fields.get("to") or "Dear Editor,"), fill(fields.get("subject") or "Re: {title}")
-    cl_body = fill(cl_body)
+    cl_body = fill(COMMENT.sub("", cl_body))
+    for name in sorted(unused):
+        log.warning('"%s:" in cover_letter.md is not in the letter: write {%s} where it belongs', name, name)
 
     doc = Document()
     style = doc.styles["Normal"]
@@ -99,9 +108,10 @@ def render_coverletter(paper_name: str) -> Path:
     doc.add_paragraph()
 
     # Body
-    for para_text in cl_body.split("\n\n"):
-        para_text = para_text.strip()
-        if not para_text or para_text.startswith("---"):
+    cl_body = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", cl_body)  # a line between two parts
+    for para_text in re.split(r"\n[ \t]*\n|\n(?=[ \t]*(?:[-*+\u2022]|\d+[.)])[ \t])", cl_body):
+        para_text = re.sub(r"[ \t]*(\\|[ \t]{2})?\n[ \t]*", lambda m: "\n" if m[1] else " ", para_text.strip())
+        if not para_text:
             continue
         p = doc.add_paragraph()
         p.paragraph_format.first_line_indent = Pt(0)

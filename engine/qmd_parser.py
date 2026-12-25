@@ -28,7 +28,7 @@ _TABLE_CAPTION = re.compile(r"(?:[Tt]able)?:(?!:)\s*")
 _INCLUDE = re.compile(r"\{\{<\s*include\s+([\"']?)(.+?)\1\s*>\}\}")
 _TEXT_FILES = (".qmd", ".md", ".rmd", ".markdown", ".txt")
 # A note for the author, not part of the paper
-_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 # Alone in a line: a page break, and what Pandoc prints as a line or as an empty line
 _PAGE_BREAK = re.compile(r"\\(?:newpage|pagebreak|clearpage)(?:\{\}|\[\d\])?|\{\{<\s*pagebreak\s*>\}\}")
 _RULE = re.compile(r"([-*_])(?: *\1){2,}|\\")
@@ -395,7 +395,7 @@ _Loader.add_constructor("!expr", lambda loader, node: str(node.value))
 
 def read_yaml(text: str, source: str):
     """Read YAML. An error names the source and the line, and so does a warning if a value ends at " #2"."""
-    text = _COMMENT.sub(lambda m: "\n" * m.group().count("\n"), text)
+    text = COMMENT.sub(lambda m: "\n" * m.group().count("\n"), text)
     # YAML allows a tab between and behind the entries of a line, but PyYAML does not
     text = re.sub(r"(?<=\S)[ \t]*\t[ \t]*", " ", text)
     try:
@@ -433,7 +433,7 @@ def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] 
 
     As in Quarto, a path begins in the folder of the manuscript. `above` are the files that led here.
     """
-    text = _COMMENT.sub("", text)
+    text = COMMENT.sub("", text)
     lines, code, above = [], False, (*above, path.resolve())
     for line in text.split("\n"):
         code = code != line.strip().startswith("```")
