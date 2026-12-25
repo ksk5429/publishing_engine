@@ -156,8 +156,7 @@ def add_equation(doc: Document, latex: str, eq_num: int) -> bool:
         return False
 
     # Try markdocx first (fast, pure Python), then pandoc (subprocess).
-    # markdocx does not know "aligned"; inside one equation "split" means the same.
-    omml = _try_markdocx(clean.replace("{aligned}", "{split}"))
+    omml = _try_markdocx(clean)
     if omml is None:
         log.debug("markdocx failed for eq %d, trying pandoc...", eq_num)
         omml = _try_pandoc(clean)

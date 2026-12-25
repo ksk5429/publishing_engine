@@ -76,6 +76,9 @@ def _clean_latex(latex_str):
     s = re.sub(r"\\arg(?![A-Za-z])", r"\\operatorname{arg}", s)
     s = re.sub(r"\\sym(bf|rm|it|cal|bb|frak|sf|tt)(?![A-Za-z])", r"\\math\1", s)
     s = s.replace(r"\operatorname*", r"\operatorname")
+    s = s.replace("{aligned}", "{split}")
+    # The number of an equation stands below it. The rows of "align" would have numbers of their own
+    s = re.sub(r"\{(?:align|flalign|eqnarray)\*?\}|\{alignat\*?\}(?:\s*\{\d+\})?", "{align*}", s)
     s = _TEXT.sub(_clean_text, s)
 
     # Normalize common shortcuts, but not the first letter of a command such as \Rightarrow

@@ -600,6 +600,20 @@ def test_more_commands_in_formulas():
         math_renderer._MS_XSLT_TRANSFORM = None
 
 
+def test_equations_with_several_rows():
+    """No row has a number of its own: the one below the equation counts, and the text refers to it."""
+    import math_renderer
+    try:
+        for transform in (math_renderer._load_ms_xslt(), False):
+            math_renderer._MS_XSLT_TRANSFORM = transform
+            for name in ("align", "align*", "aligned", "split", "flalign", "alignat}{2", "eqnarray*"):
+                end = name.split("}")[0]
+                got = math_renderer.latex_to_omml(rf"\begin{{{name}}} a &= b \\ c &= d \nonumber \end{{{end}}}")
+                assert got is not None and "".join(got.itertext()) == "a=bc=d", (name, got)
+    finally:
+        math_renderer._MS_XSLT_TRANSFORM = None
+
+
 def test_display_equations_are_printed_once():
     """Also one that cannot be converted, here with two exponents: it stands there as typed."""
     text = _render(r"$$\begin{aligned} a &= b \\ c &= d \end{aligned}$$" "\n\n$$x^a^b$$")
