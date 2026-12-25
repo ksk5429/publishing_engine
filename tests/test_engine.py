@@ -440,6 +440,19 @@ def test_signs_drawn_by_word_look_like_the_text():
     assert seen >= {"acc", "d", "f", "nary", "rad"}, seen
 
 
+def test_no_formula_inside_a_formula():
+    """Word calls such a file corrupted. The built-in converter made them on every computer without Word."""
+    import math_renderer
+    from docx.oxml.ns import qn
+    math_renderer._MS_XSLT_TRANSFORM = False
+    for latex in (r"\frac{a+1}{b}", r"\sqrt{a+b}", r"\sqrt[n+1]{a}", r"x^{2+n}", r"x_{i+1}", r"x_{i+1}^{n+1}", r"\hat{x}",
+                  r"\overline{ab}", r"\underline{ab}", r"\overset{a+b}{=}", r"\sum\limits_{i=1}^{n} x_i",
+                  r"\lim\limits_{x\to 0} x", r"\left( \frac{a+b}{c} \right)", r"\begin{pmatrix} a+b \\ c \end{pmatrix}"):
+        inner = [el.getparent().tag for el in math_renderer.latex_to_omml(latex).iter(qn("m:oMath")) if el.getparent() is not None]
+        assert not inner, (latex, inner)
+    math_renderer._MS_XSLT_TRANSFORM = None
+
+
 def test_unknown_commands_in_formulas_are_named():
     """They are printed as typed. A warning names them, for a formula in the text and for an equation."""
     from unittest import TestCase
@@ -1020,6 +1033,7 @@ def run_all():
         test_formulas_inside_text,
         test_formulas_have_no_empty_parts,
         test_signs_drawn_by_word_look_like_the_text,
+        test_no_formula_inside_a_formula,
         test_unknown_commands_in_formulas_are_named,
         test_display_equations_are_printed_once,
         test_revised_text_is_marked,

@@ -141,6 +141,11 @@ def _mathml_to_omml(mathml_str):
         root = etree.fromstring(mathml_str.encode('utf-8'))
         # Build OMML
         omml = _convert_mathml_element(root)
+        # Word does not open a file with a formula inside a formula: their content takes the place of the inner ones
+        for inner in [group for group in omml.iter(f"{{{_OMML_NS}}}oMath") if group is not omml]:
+            parent = inner.getparent()
+            at = parent.index(inner)
+            parent[at:at + 1] = list(inner)
         return omml
     except Exception as e:
         logger.warning(f"MathML→OMML conversion failed: {e}")
