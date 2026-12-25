@@ -307,10 +307,11 @@ _WITHOUT_CAPITALS = str.maketrans({"\u00c4": "Ae", "\u00d6": "Oe", "\u00dc": "Ue
 _PLAIN = str.maketrans({"\u00f8": "o", "\u0142": "l", "\u0131": "i", "\u0111": "d", "\u00f0": "d", "\u00fe": "th", "\u00df": "ss", "\u00e6": "ae", "\u0153": "oe"})
 
 
-def _is_made_of(address: str, name: str, alone: bool, nearly: bool) -> bool:
+def _is_made_of(address: str, name: str, alone: bool, nearly: int) -> bool:
     """Whether an address holds a name and nothing else: jane.doe@, j.m.doe@, jdoe@, doe.j@, or one name `alone`, doe@ or jane@.
 
-    `nearly`: one part is the family name, and another one begins like a given name: jane.m.doe@, andy.doe@ for Andrew Doe.
+    `nearly`: one part is the family name or a half of it, and another one is a given name (1), as in jane.m.doe@ for Jane Doe-Roe,
+    or begins like one (2), as in andy.doe@ for Andrew Doe. With 3 the family name is enough.
     """
     def plain(text: str) -> str:
         return re.sub(r"[^a-z]", "", unicodedata.normalize("NFKD", text).lower().translate(_PLAIN))
@@ -328,8 +329,9 @@ def _is_made_of(address: str, name: str, alone: bool, nearly: bool) -> bool:
         return True
     if nearly:
         parts = {*map(plain, re.split(r"[._+]", address.split("@")[0]))} - {""}
-        return not parts.isdisjoint(families) and any(
-            part.startswith(word[:2]) or part == word[:1] for part in parts - families for word in first if word)
+        families.update(map(plain, family.split("-")))
+        return not parts.isdisjoint(families) and (nearly == 3 or any(
+            part == word or nearly == 2 and (part.startswith(word[:2]) or part == word[:1]) for part in parts - families for word in first if word))
     return any(local in (front + last, last + front) for front in fronts for last in families - {""})
 
 
@@ -340,14 +342,15 @@ def _owner_of(address: str, authors: list[dict]) -> list[dict]:
 
 
 def _made_of_one(address: str, authors: list[dict], alone: bool = True) -> list[dict]:
-    """The author whose name an address holds, also one name `alone`. If it can be that of several authors, nobody."""
-    def fits(a: dict, alone: bool, nearly: bool) -> bool:
+    """The author whose name an address holds, also one name `alone` or a short form. If it can be that of several authors, nobody."""
+    def fits(a: dict, alone: bool, nearly: int) -> bool:
         name = a["name"].translate(_WITHOUT_SIGNS)
         return any(_is_made_of(address, way, alone, nearly) for way in (a["name"], name, name.translate(_WITHOUT_CAPITALS)))
 
-    for nearly in (False, True):
+    for nearly in range(3 if alone else 2):
         if found := [a for a in authors if not _is_several(a["name"]) and fits(a, True, nearly)]:
-            return found if len(found) == 1 and fits(found[0], alone, nearly) else []
+            able = [a for a in authors if fits(a, True, 3)] if nearly == 2 else found  # bob.lee@ is not that of Bo Lee beside Robert Lee
+            return found if len(able) == 1 and fits(found[0], alone, nearly) else []
     return []
 
 

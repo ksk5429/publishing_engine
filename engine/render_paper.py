@@ -473,8 +473,10 @@ def _abstract(meta: dict, own: dict[str, list[str]]) -> str:
     return re.sub(r"(?m)^[ \t]*#{1,6}[ \t]+(.+?)[ \t#:.]*$", r"\1:", given) or " ".join(own["abstract"])
 
 
-# The title of a box that belongs to the statement on the use of AI above it
-_ON_AI = re.compile(r"\b(prompts?|chats?|transcripts?|conversations?|AI|LLMs?|(chat)?gpt|claude|copilot|gemini|generative|artificial)\b", re.IGNORECASE)
+# The title of a box that belongs to the statement on the use of AI above it: "Prompts used in this study", but not "Data and prompts"
+_AI_WORDS = r"prompts?|chats?|transcripts?|conversations?|AI|LLMs?|(?:chat)?gpt|claude|copilot|gemini|generative"
+_ON_AI = re.compile(rf"(?=.*\b(?:{_AI_WORDS})\b)(?:\W*\b(?:{_AI_WORDS}|artificial|intelligence|\d+|an?|the|of|on|in|for|with|by|to|and|we|our|that|this|used?|using"
+                    r"|examples?|full|list|logs?|history|tools?|models?|statement|declaration|disclosure|study|paper|manuscript)\b)+\W*", re.IGNORECASE)
 
 
 def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
@@ -485,7 +487,7 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
     _join_abstract(blocks)
     _name_sections(blocks)
     for idx, block in enumerate(blocks):  # what stands below the next heading is no text of this one, if that heading is taken out
-        block.empty = block.empty or block.type == "heading" and _is_empty(blocks, idx)
+        block.empty = _is_empty(blocks, idx)
     taken: dict[str, list[str]] = {"abstract": [], "highlights": [], "ai_disclosure": []}
     kept, kind = [], ""
     for block in blocks:
@@ -496,17 +498,19 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
             if kind in ("abstract", "highlights") and taken[kind]:
                 log.warning('a second section "%s" stays in the paper', block.text)
                 kind = ""
-        elif block.in_box and (kind in ("abstract", "highlights") or kind == "ai_disclosure" and not _ON_AI.search(block.text)
+        elif block.in_box and (kind in ("abstract", "highlights") or kind == "ai_disclosure" and not _ON_AI.fullmatch(block.text)
                                and (taken[kind] or _begins_statement(f"{block.text}: "))):
             log.warning('the box "%s" stays in the paper, with the text below it: it ends the section "%s"', block.text, kind.replace("_", " "))
             kind = ""
-        elif block.type == "references" or kind == "ai_disclosure" and not block.in_box and _begins_statement(block.text) \
+        elif block.type == "references" or kind == "ai_disclosure" and _begins_statement(block.text) \
                 or block.type == "page_break" and kind in ("abstract", "highlights") and taken[kind]:
             kind = ""  # another statement below the one on the use of AI, or an introduction without a heading
         if kind not in taken:
             kept.append(block)
         elif kind == "ai_disclosure" and block.type != "heading":
             taken[kind].append(block.text or block.caption or block.type)
+        elif block.in_box:  # any other one ends the section
+            log.warning('the box "%s" is left out, it belongs to the section that declares the use of generative AI', block.text)
         elif block.text and block.type != "heading":  # an abstract can have numbered points
             in_front = f"{block.label} " if kind == "abstract" and block.label not in ("", "\u2022") else ""
             taken[kind].append(in_front + block.text)
@@ -530,10 +534,11 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
     return taken
 
 
-# A number that the authors typed in front of a heading or a caption: "2.1 Site", "**Figure 3:** The pile"
+# A number that the authors typed in front of a heading or a caption: "2.1 Site", "**Figure 3:** The pile", "Table S2.1. *E. coli*"
 _TYPED_HEADING = re.compile(r"([\s*_]*)(\d{1,2}(?:\.\d{1,2})*)([.):]?)\s+(?=\S)")
-_TYPED_CAPTION = re.compile(r"(\**)(?:fig(?:ure)?|tab(?:le)?|\uadf8\ub9bc|\ud45c)\.?\s*(S?\d{1,3}[a-z]?)(\**)"
-                            r"(?:\s*[.:|]\s*(\**)|\s+[\u2013\u2014-]\s|\s*$)\s*", re.IGNORECASE)
+_TYPED_CAPTION = re.compile(r"([*_]*)(?:(?:suppl?(?:ement(?:ary|al)?)?\.?|supporting|appendix|extended data|SI)\s+)?(?:fig(?:ure)?|tab(?:le)?|\uadf8\ub9bc|\ud45c)\.?\s*"
+                            r"((?:[A-Z]{1,2}[.-]?)?\d{1,3}(?:[.-]\d{1,3})*[a-z]?)(\1)?"
+                            r"(?:\s*[.:|](?!\d)(\1)?|\s+[\u2013\u2014-]\s|\s*$|(?<=[\d*])(?=\s+(?-i:[^\W\d_a-z]|\()))\s*", re.IGNORECASE)
 
 
 def drop_typed_numbers(blocks: list[Block]) -> None:
