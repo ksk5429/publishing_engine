@@ -60,14 +60,20 @@ KEY = r"\w(?:[:./+-]?\w)*"
 
 # Inline formula, with the rules of Pandoc: no space inside the dollar signs and no digit after
 # them, so that "between $5 and $10" stays text. Only a single command or sign, as in "$\pm$5",
-# may stand before a digit. A dollar sign can also be written as \$.
-FORMULA = re.compile(r"(?<!\\)\$(?=\S)((?:\\[A-Za-z]+|[<>=~])(?=\$\d)|(?:\\.|[^$\\])+?(?<=\S)(?=\$(?!\d)))\$")
+# may stand before a digit. A dollar sign can also be written as \$, and \text{if $x$ is 1} holds formulas of its own.
+_IN_TEXT = r"\\text\{(?:[^{}]|\{[^{}]*\})*\}"
+FORMULA = re.compile(rf"(?<!\\)\$(?=\S)((?:\\[A-Za-z]+|[<>=~])(?=\$\d)|(?:{_IN_TEXT}|(?!{_IN_TEXT})\\.|[^$\\])+?"
+                     r"(?:(?<=\S)|(?<=\\ ))(?=\$(?!\d)))\$")
 # A formula or a code span: a "|" does not end a table cell in it, and a "*" is no Markdown
 LITERAL = re.compile(FORMULA.pattern + r"|(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)")
 # The same, or the "$$" of a display equation where it is no part of them
 _DISPLAY = re.compile(LITERAL.pattern + r"|\\.|(?P<display>\$\$)")
 # Directly behind the closing "$$": its label, and in front of it or behind it a sign such as a full stop
 _BEHIND_EQUATION = re.compile(r"\s*([.,;:](?=\s|\{|$))?\s*(\{[^{}]*\})?\s*([.,;:](?!\S))?")
+# In an equation of several lines: a comment up to the end of its line
+_TEX_COMMENT = re.compile(r"(?<!\\)%.*")
+# An equation without a formula: definitions of commands, as in the guide of Quarto, or nothing at all
+_DEFINITIONS = re.compile(r"\s*(?:\\(?:(?:re|provide)?newcommand|def|let|DeclareMathOperator)\b.*)?", re.DOTALL)
 
 
 @dataclass
@@ -346,6 +352,15 @@ def _equation_start(text: str) -> int:
     return next((m.start() for m in _DISPLAY.finditer(text) if m["display"]), -1)
 
 
+def formulas_in_line(text: str) -> str:
+    """A cell, a caption or a paragraph of a YAML file with its "$$...$$" as "$...$": it can hold no equation."""
+    signs = [m.start() for m in _DISPLAY.finditer(text) if m["display"]] if "$$" in text else []
+    for start, end in reversed(list(zip(signs[::2], signs[1::2]))):
+        if latex := text[start + 2:end].strip():
+            text = f"{text[:start]}${latex}${text[end + 2:]}"
+    return text
+
+
 def _equation(latex: str, after: str) -> tuple[Block, str]:
     """A display equation, and what follows its closing "$$" and its label.
 
@@ -369,9 +384,12 @@ def _paragraph(first: Block, lines: list[str], i: int, in_list: bool) -> tuple[l
         start = _equation_start(block.text) if equations and "$$" in block.text else -1
         if start >= 0:
             text, end = block.text, i
+            if "$$" not in text[start + 2:]:
+                text = text[:start + 2] + _TEX_COMMENT.sub("", text[start + 2:])
             while ("$$" not in text[start + 2:] and end < len(lines) and lines[end].strip()
                    and not (in_list and _LIST_ITEM.match(lines[end].strip()))):
-                text += " " + lines[end].strip()
+                more, closing, behind = lines[end].strip().partition("$$")
+                text += " " + _TEX_COMMENT.sub("", more) + closing + behind
                 end += 1
             latex, closing, after = text[start + 2:].partition("$$")
             if closing and latex.strip():
@@ -663,18 +681,24 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
 
         # Display equation: $$...$$ on one line or over several, then optionally {#eq-label}
         if stripped.startswith("$$"):
-            first = stripped
+            first = " ".join([stripped, *filter(None, map(str.strip, lines[i + 1:]))][:1 if stripped[2:] else 2])
             latex, closing, after = stripped[2:].partition("$$")
+            if not closing:
+                latex, gap = _TEX_COMMENT.sub("", latex), False
             while not closing:
                 i += 1
                 if i == len(lines):
                     raise ValueError(f'{qmd_path}: no closing "$$" for the equation "{first}"')
-                if not lines[i].strip():
+                if not lines[i].strip() and not gap:
+                    gap = True
                     log.warning('a blank line in the equation "%s": is its closing "$$" missing?', first)
                 more, closing, after = lines[i].strip().partition("$$")
-                latex += " " + more
+                latex += " " + _TEX_COMMENT.sub("", more)
             equation, after = _equation(latex, after)
-            blocks.append(equation)
+            if not _DEFINITIONS.fullmatch(equation.latex):
+                blocks.append(equation)
+            elif equation.latex:
+                log.warning("definitions of LaTeX commands are not read: %s", equation.latex)
             i += 1
             if after:  # the words behind it are a paragraph, whatever they begin with
                 more_blocks, i = _paragraph(Block(type="paragraph", text=after), lines, i, in_list)

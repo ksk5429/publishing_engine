@@ -24,8 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import RED, DocxBuilder, find_picture
-from qmd_parser import (ATTRIBUTES, FORMULA, KEY, LITERAL, Block, as_cell, as_list, as_text, authors_from_meta, highlights_from_meta,
-                        is_hidden, parse_qmd, title_from_meta)
+from qmd_parser import (ATTRIBUTES, FORMULA, KEY, LITERAL, Block, as_cell, as_list, as_text, authors_from_meta, formulas_in_line,
+                        highlights_from_meta, is_hidden, parse_qmd, title_from_meta)
 from bib_formatter import IS_KEY, OTHER_KIND, BibFormatter
 
 PAPERS_DIR = Path(__file__).parent.parent
@@ -87,7 +87,7 @@ def _clean_markdown(text: str, bib: BibFormatter | None = None,
             literals.append(m.group())
         return f"\x00{len(literals) - 1}\x00"
 
-    text = _LITERAL.sub(_take_out, text)
+    text = _LITERAL.sub(_take_out, formulas_in_line(text))
     # Bold/italic markdown. A star beside a space marks nothing: "5 * 3", "* p < 0.05"
     text = re.sub(r"(?<!\S)\*\*(?![\s*])((?:(?!\*\*).)+)\*\*(?!\S)", r"\1", text)  # also "**Limits: ** We"
     text = re.sub(r"\*\*(?![\s*])(.+?)(?<![\s*])\*\*", r"\1", text)
@@ -394,6 +394,8 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
         elif block.text and block.type != "heading":  # an abstract can have numbered points
             in_front = f"{block.label} " if kind == "abstract" and block.label not in ("", "\u2022") else ""
             taken[kind].append(in_front + block.text)
+        elif block.type == "equation" and kind == "abstract":
+            taken[kind].append(f"${block.latex}$")
         elif block.type in ("figure", "table", "equation"):
             log.warning('the %s below the heading "%s" stands behind the title page: %s', block.type, kind,
                         (block.caption or block.latex)[:60])

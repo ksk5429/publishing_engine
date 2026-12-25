@@ -646,8 +646,10 @@ def test_spaces_and_upright_letters_in_formulas():
             (r"E = 210\,\mathrm{GPa}", "E=210\u2009GPa", "GPa"),
             (r"a \quad b", "a\u2003b", ""),
             (r"a\!b", "ab", ""),
-            (r"\lim x", "limx", "lim"),
-            (r"\operatorname*{argmax} x", "argmaxx", "argmax"),
+            (r"\lim x", "lim\u2009x", "lim"),
+            (r"\operatorname*{argmax} x", "argmax\u2009x", "argmax"),
+            (r"2\log_2 x + a\ln(b) + \log\sin y", "2\u2009log2\u2009x+a\u2009ln(b)+log\u2009sin\u2009y", "loglnlogsin"),
+            (r"\Lambda_x \sim \varGamma", "\u039bx\u223c\U0001d6e4", "\u039b"),
             (r"\int f\,\mathrm{d}x", "\u222bf\u2009dx", "d"),
             (r"x_{\text{obs}}", "xobs", "obs"),
             ("x \\text{for\n   all }", "xfor all ", "forall"),
@@ -730,13 +732,118 @@ def test_signs_in_the_text_of_a_formula():
         math_renderer._MS_XSLT_TRANSFORM = None
 
 
+def _with_both_converters():
+    """The module for formulas with Microsoft's stylesheet, if it is there, and then with the built-in converter."""
+    import math_renderer
+    try:
+        for transform in (None, False):
+            math_renderer._MS_XSLT_TRANSFORM = transform
+            yield math_renderer
+    finally:
+        math_renderer._MS_XSLT_TRANSFORM = None
+
+
+def _rows(latex, converter):
+    """The rows of the first table in a display equation, and how its columns are aligned."""
+    from docx.oxml.ns import qn
+    omml = converter.latex_to_omml_para(latex)
+    assert omml is not None, latex
+    table = next(omml.iter(qn("m:m"), qn("m:eqArr")))
+    rows = ["".join(row.itertext()).replace("\u00a0", " ") for row in table if row.tag in (qn("m:mr"), qn("m:e"))]
+    return rows, " ".join(side.get(qn("m:val")) for side in table.iter(qn("m:mcJc")))
+
+
+def test_rows_of_equations():
+    """No row runs into another one, none is lost, and the equals signs of "align" stand below each other."""
+    for converter in _with_both_converters():
+        for latex, rows, sides in (
+                (r"\begin{align} a &= b \\ c + d &= e \end{align}", ["a=b", "c+d=e"], "right left"),
+                (r"\begin{aligned}[t] a &= b \\[2mm] c &= d \\* e &= f \end{aligned}", ["a=b", "c=d", "e=f"], "right left"),
+                (r"\begin{alignedat}{2} a &= b & c &= d \end{alignedat}", ["a=bc=d"], "right left right left"),
+                (r"\begin{eqnarray} a &=& b \\ c &=& d \end{eqnarray}", ["a=b", "c=d"], "right center left"),
+                (r"a &= b \\ c &= d", ["a=b", "c=d"], "right left"),
+                (r"\begin{cases} 1 & x > 0 \\ 0 & \end{cases}", ["1x>0", "0"], "left left"),
+                (r"\begin{dcases} 1 & x \\ 0 & y \end{dcases}", ["1x", "0y"], "left left"),
+                (r"\begin{rcases} 1 & x \\ 0 & y \end{rcases} = z", ["1x", "0y"], "left left"),
+                (r"\begin{flalign} a &= b & \\ c &= d & \end{flalign}", ["a=b", "c=d"], "right left right"),
+                (r"\begin{pmatrix} 1 & 2 \\ 3 & \end{pmatrix}", ["12", "3"], "center center"),
+                (r"\begin{bmatrix*}[r] -1 & 2 \\ 3 & 4 \end{bmatrix*}", ["\u221212", "34"], "center center"),
+                (r"\begin{array}{@{}l|r@{}} a & b \\ \hline c & d \end{array}", ["ab", "cd"], "left right"),
+                (r"\begin{align} [c] &= a [m] \\ [m] &= 1 \end{align}", ["[c]=a[m]", "[m]=1"], "right left"),
+                (r"\begin{bmatrix} [c] & 0 \\ 0 & [k] \end{bmatrix}", ["[c]0", "0[k]"], "center center"),
+                (r"\begin{aligned} & \textbf{for } i = 1 \textbf{ to } V \\ & \textbf{end for} \end{aligned}",
+                 ["for i=1 to V", "end for"], "right left")):
+            assert _rows(latex, converter) == (rows, sides), (latex, _rows(latex, converter))
+        for name in ("gather", "gather*", "gathered", "multline", "multline*", "multlined"):
+            assert _rows(rf"\begin{{{name}}} a = b \\ c = d \end{{{name}}}", converter)[0] == ["a=b", "c=d"], name
+        assert _rows(r"\frac{a}{b} \\ \left\{ c \right\}", converter)[0] == ["ab", "c"]
+        assert "".join(converter.latex_to_omml_para(r"\sum_{\substack{i \\ j}} x \\").itertext()) == "ijx"
+
+
+def test_words_and_brackets_in_formulas():
+    """The name of an environment is a word elsewhere, and braces in a text group it without a sign of their own."""
+    for converter in _with_both_converters():
+        for latex, shown in (
+                (r"\mathcal{L}_{align} + N_{\text{aligned}} + s_{\mathrm{align}}", "\u2112align+Naligned+salign"),
+                (r"\frac{{\text{{Not explained}}}}{{\text{{All}}}}", "Not explainedAll"),
+                (r"\text{if $x_{i} > 0$ or \textbf{so}}, \text{\clap{Time}}", "if xi>0 or so,Time"),
+                (r"5\,\mbox{{\mu}M \{a\}}", "5\u2009\u03bcM {a}"),
+                (r"X \mathrel{\perp} Y \mathbin{+} \mathop{\mathrm{argmax}}_x Z", "X\u27c2Y+argmaxxZ"),
+                (r"\big{(} a \big{)} \not= b \not\in c", "(a)\u2260b\u2209c"),
+                (r"\text{1--2 ``a'' --- b}", "1\u20132 \u201ca\u201d \u2014 b"), (r"\genfrac{}{}{0pt}{2}{a}{b}", "ab"),
+                (r"95% + 5\ ", "95%+5 "), (r"\underbracket[0.2pt]{a}_{b}", "ab")):
+            printed = "".join(converter.latex_to_omml(latex).itertext()).replace("\u00a0", " ").replace("\u23b5", "")
+            assert printed == shown, (latex, printed)
+    text, log = _log(r"The errors are $\varepsilon \sim \N(0, 1)$.")  # \N is the normal distribution for most authors
+    assert "The errors are \u03b5\u223c\\N(0,1)." in text and r"\N in the formula" in log, (text, log)
+
+
+def test_limits_boxes_and_braces():
+    """In an equation the limits stand above and below a sum, in a line beside it. A brace is as wide as its text."""
+    from docx.oxml.ns import qn
+    for converter in _with_both_converters():
+        def places(latex, name, display):
+            omml = (converter.latex_to_omml_para if display else converter.latex_to_omml)(latex)
+            return [part.get(qn("m:val")) for part in omml.iter(qn(f"m:{name}"))]
+        for latex in (r"\sum_{i=1}^n x_i", r"\sum_i x_i", r"\prod^n x"):
+            assert (places(latex, "limLoc", True), places(latex, "limLoc", False)) == (["undOvr"], ["subSup"]), latex
+        assert places(r"\int_0^1 f", "limLoc", True) == ["subSup"]
+        for latex, name in ((r"\lim_{x \to 0} f", "limLow"), (r"\operatorname{arg\,min}_x f", "limLow"), (r"\boxed{a}", "borderBox"),
+                            (r"\cancel{a}", "strikeBLTR"), (r"\phantom{a} b", "phant"), (r"\underbrace{a}_{b}", "groupChr")):
+            assert len(places(latex, name, True)) == 1, latex
+        assert places(r"\lim_{x \to 0} f", "limLow", False) == []
+
+
+def test_comments_and_definitions_in_equations():
+    """A comment ends with its line, and an equation with nothing but definitions has no number."""
+    text, log = _log("$$\ny = a % the first % one\n% + b\n+ 5\\% c\n$$\n\nSo\n$$ z % not\n= 1 $$\n\n::: {.hidden}\n$$\n\\newcommand{\\bX}{\\mathbf{X}}\n"
+                     "$$\n:::\n\n$$\n$$\n\n$$\n\\newcommand{\\bY}{\\mathbf{Y}}\n$$\n\n$$ 95% = c $$ {#eq-c}\n\nSee @eq-c.")
+    assert [line for line in text if "=" in line or line.startswith("(")] == ["y=a+5%c", "(1)", "z=1", "(2)", "95%=c", "(3)"], text
+    assert "See Eq. (3)." in text and r"not read: \newcommand{\bY}" in log, (text, log)
+    text = _render(r"It is $5\,\text{mg L$^{-1}$}$, $y = \text{1 if $z$}$ and $5\ $kN." "\n\n1. Budget ($)\n2. Mid ($$)\n3. Up ($$$)\n")
+    text = [line.replace("\u00a0", " ") for line in text]
+    assert "It is 5\u2009mg L\u200b\u22121, y=1 if z and 5 kN." in text and "2. Mid ($$)" in text, text
+    for body, named in (("$$\na = b\n$$\n\nText.\n\n$$\nc = d\n\nMore.\n\nEnd.", '"$$ c = d"'), ("$$ a = b\n", '"$$ a = b"')):
+        try:
+            _render(body)
+            raise AssertionError("no error")
+        except ValueError as e:
+            assert named in str(e), e
+
+
+def test_equations_where_only_a_line_has_room():
+    """In a cell, a caption, the abstract and the supplement "$$...$$" is a formula in the line."""
+    text, log = _log("| a |\n|---|\n| $$x^2$$ |\n\n: Values of $$ y_1 $$ and `$$ a $$`\n", header="title: Mini\nauthor: A\nabstract: So $$ z^2 $$ is.")
+    assert "x2" in text and "Table 1. Values of y1 and $$ a $$" in text and "So z2 is." in text and "\\" not in log, (text, log)
+
+
 def test_more_commands_in_formulas():
     """Commands of LaTeX that the converter does not know, and those that print nothing."""
     import math_renderer
     try:
         for transform in (math_renderer._load_ms_xslt(), False):
             math_renderer._MS_XSLT_TRANSFORM = transform
-            for latex, shown in ((r"\arg\min_x f", "argminxf"), (r"\Bigl\lVert x \Bigr\rVert", "‖x‖"),
+            for latex, shown in ((r"\arg\min_x f", "arg\u2009minx\u2009f"), (r"\Bigl\lVert x \Bigr\rVert", "‖x‖"),
                                  (r"\Big\{ a \Big\}", "{a}"), (r"\big( a \big)", "(a)"),
                                  (r"\bigcup_j A", "jA"),  # its sign can be an attribute
                                  (r"a = b \label{eq:x} \nonumber", "a=b"), (r"1\,\text{\AA}", "1\u2009Å"),
@@ -1497,10 +1604,10 @@ def test_what_stands_below_the_title_page_is_not_lost():
     """A picture, a formula and a table below "Abstract", and the abstracts of the chapters of a thesis."""
     text, log = _log("# Abstract\n\nWe show\n\n$$ E = m $$\n\nall.\n\n![Graphical.](a.png){#fig-ga}\n\n| a |\n|---|\n| 1 |\n\n"
                      "# Study 1\n\nSee @fig-ga.\n\n## Abstract\n\nSand.\n\n## Method\n\nText.")
-    for line in ("We show all.", "E=m", "Fig. 1. Graphical.", "a", "1",
+    for line in ("We show E=m all.", "Fig. 1. Graphical.", "a", "1",
                  "1. Study 1", "See Fig. 1.", "Abstract", "Sand.", "1.1. Method"):
         assert line in text, (line, text)
-    assert "Graphical." in log and "E = m" in log and 'second section "Abstract"' in log, log
+    assert "Graphical." in log and "E = m" not in log and 'second section "Abstract"' in log, log
     _, log = _log("Text.", header="abstract: A.")
     assert 'no "title:"' in log and 'no "author:"' in log, log
 

@@ -64,12 +64,8 @@ def _name_unknown_commands(latex: str, omml: etree._Element) -> None:
 def _try_markdocx(latex: str) -> etree._Element | None:
     """Use markdocx's MathML→OMML converter (pure Python)."""
     try:
-        from math_renderer import latex_to_omml_para, latex_to_omml
-        result = latex_to_omml_para(latex)
-        if result is not None:
-            return _fill_gaps(result)
-        result = latex_to_omml(latex)
-        return _fill_gaps(result)
+        from math_renderer import latex_to_omml_para
+        return _fill_gaps(latex_to_omml_para(latex))
     except Exception as e:
         log.debug("markdocx math_renderer failed: %s", e)
         return None
