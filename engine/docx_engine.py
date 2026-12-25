@@ -450,6 +450,7 @@ class DocxBuilder:
             p = self.doc.add_paragraph()
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.paragraph_format.first_line_indent = Pt(0)
+            p.paragraph_format.keep_with_next = True  # the caption does not go to the next page alone
             run = p.add_run()
             run.add_picture(str(path), width=Inches(width))
         else:
@@ -474,6 +475,7 @@ class DocxBuilder:
             p.paragraph_format.first_line_indent = Pt(0)
             p.paragraph_format.space_before = Pt(12)
             p.paragraph_format.space_after = Pt(4)
+            p.paragraph_format.keep_with_next = True
             _add_text(p, f"{label}.", CAP_SIZE, bold=True)
             if caption_text:
                 _add_text(p, f" {caption_text}", CAP_SIZE, italic=True)

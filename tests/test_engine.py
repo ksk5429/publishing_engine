@@ -463,6 +463,17 @@ def test_signs_drawn_by_word_look_like_the_text():
     assert seen == {"acc", "bar", "d", "f", "nary", "rad"}, seen
 
 
+def test_a_caption_stays_with_its_picture_or_table():
+    from docx_engine import DocxBuilder
+    builder = DocxBuilder("Mini", [], "Mini")
+    before = len(builder.doc.paragraphs)
+    builder.figure(Path(__file__).parent.parent / "sample/figures/fig1_feature_ranking.png", "A picture.")
+    builder.table(["A"], [["1"]], "A table.")
+    after = builder.doc.paragraphs[before:]
+    assert [(p.text, p.paragraph_format.keep_with_next) for p in after] == [
+        ("", True), ("Fig. 1. A picture.", None), ("Table 1. A table.", True), ("", None)]
+
+
 def test_an_equation_stays_with_its_number():
     from docx import Document
     from equation_handler import add_equation
@@ -1235,81 +1246,7 @@ def test_sample_authors_are_invented():
 # ── Runner ────────────────────────────────────────────────────────────
 
 def run_all():
-    tests = [
-        test_qmd_parser_import,
-        test_block_dataclass,
-        test_bib_formatter_import,
-        test_bib_formatter_author_parsing,
-        test_citations,
-        test_numbers_follow_the_order_of_the_text,
-        test_latex_in_bib_files,
-        test_accents_and_signs_in_bib_files,
-        test_names_in_citations_and_references,
-        test_references_name_the_publisher,
-        test_sources_without_an_author,
-        test_sources_of_a_biblatex_file,
-        test_docx_engine_import,
-        test_cell_properties_are_in_order,
-        test_math_renderer_import,
-        test_formula_converters,
-        test_clean_markdown,
-        test_clean_markdown_code_spans,
-        test_clean_markdown_crossrefs,
-        test_sample_exists,
-        test_sample_parse,
-        test_yaml_header,
-        test_header_entries_in_all_forms,
-        test_style_checker_gives_the_lines_of_the_file,
-        test_formulas_inside_text,
-        test_formulas_have_no_empty_parts,
-        test_signs_drawn_by_word_look_like_the_text,
-        test_an_equation_stays_with_its_number,
-        test_spaces_and_upright_letters_in_formulas,
-        test_brackets_and_signs_above_and_below,
-        test_no_formula_inside_a_formula,
-        test_unknown_commands_in_formulas_are_named,
-        test_display_equations_are_printed_once,
-        test_equations_that_begin_inside_a_line,
-        test_revised_text_is_marked,
-        test_phrases_can_be_copied_from_the_source,
-        test_numbers_and_cross_references,
-        test_sections_that_begin_with_two_signs,
-        test_table_captions,
-        test_figures_stand_alone,
-        test_text_beside_other_blocks,
-        test_literal_text_stays_as_typed,
-        test_errors_name_the_place,
-        test_message_on_a_heading_without_a_number,
-        test_render_sections_once,
-        test_own_statements_replace_the_defaults,
-        test_usual_headings_of_the_statements_are_known,
-        test_only_special_sections_are_special,
-        test_bibliography_file_of_the_header,
-        test_several_bibliography_files,
-        test_empty_acknowledgements_uses_neutral_default,
-        test_revision_author_is_first_author,
-        test_companion_documents_use_manuscript_authors,
-        test_authors_and_affiliations_as_in_quarto,
-        test_only_the_corresponding_author_has_a_star,
-        test_companion_documents_use_the_files_of_the_paper,
-        test_companion_documents_hold_nothing_of_the_sample,
-        test_message_on_an_unreadable_responses_file,
-        test_messages_on_unreadable_files_of_a_paper,
-        test_comments_without_an_id,
-        test_figures_and_tables_match_the_manuscript,
-        test_companion_documents_have_no_empty_page,
-        test_all_documents_show_the_numbers_of_the_reference_list,
-        test_citations_in_a_table_count_behind_its_caption,
-        test_supplement_lists_the_sources_that_only_it_cites,
-        test_credit_bolds_the_manuscript_authors,
-        test_builder_leaves_no_temp_folder,
-        test_all_discovers_paper_folders,
-        test_exit_code_after_a_failure,
-        test_pandoc_found_on_path,
-        test_manuscript_without_authors_gets_a_placeholder,
-        test_no_fixed_person_in_the_engine,
-        test_sample_authors_are_invented,
-    ]
+    tests = [function for name, function in globals().items() if name.startswith("test_")]
 
     passed = 0
     failed = 0

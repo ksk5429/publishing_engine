@@ -23,7 +23,7 @@ The documents change: render your papers again and read them before you send the
 - Word can open documents that were made on a computer without Microsoft Word. Before, it called them corrupted if a formula had a fraction such as `\frac{a+b}{c}`, a power such as `x^{n+1}` or a root in it
 - Brackets grow with the fraction or the matrix between them. Lines, accents and texts above a sign (`\overline`, `\dot`, `\overset`) stand in the right place, also without Microsoft's stylesheet
 - Spaces in formulas stay (`210\,\mathrm{GPa}`), and names such as `\lim` and `\max`, units and the d in `\mathrm{d}x` are upright
-- An equation and its number stay on one page. `figures_and_tables.docx` and the supplement have no empty page
+- An equation and its number stay on one page, and so do a picture or a table and its caption. `figures_and_tables.docx` and the supplement have no empty page
 - A paper whose sections begin with `##` has the numbers 1 and 1.1 instead of 0.1 and 0.1.1
 - A sum, a product and an integral have their operand. Word showed an empty box behind them, and the same box in `kN/m$^2$`
 - Fraction bars, roots, brackets and sum signs have the size of the text around them, and are red in a red formula
@@ -58,7 +58,7 @@ The documents change: render your papers again and read them before you send the
 
 ### Changed
 - Sample: invented authors (example.org), synthetic data and figures drawn by `sample/make_figures.py`, new reviewer comments and responses; sample documents rendered again
-- CI runs the 73 tests and renders all seven sample documents on Python 3.10 to 3.15 with actions v7
+- CI runs the 74 tests and renders all seven sample documents on Python 3.10 to 3.15 with actions v7
 - `--validate` gives a warning if ai_style_checker is not found
 - `pypandoc` is no longer required
 - `engine/math_renderer.py` names its source and license (markdocx, MIT)

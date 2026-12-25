@@ -1,6 +1,6 @@
 # Publishing Engine
 
-> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works for its sample: today the 73 tests pass and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016.
+> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works for its sample: today the 74 tests pass and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016.
 > Checked by an AI agent on Windows with Python 3.10 to 3.15; not checked by a person.
 
 Python-based manuscript rendering pipeline for generating publication-quality DOCX files for SCI journal submission. No Quarto or LaTeX dependency -- builds Word documents entirely from Python.
@@ -104,7 +104,7 @@ publishing_engine/
 ├── sample/                      # Demo manuscript with all its files: invented authors, synthetic data
 │   └── make_figures.py          # Draws the three sample figures from synthetic numbers
 ├── tests/
-│   └── test_engine.py           # 73 tests
+│   └── test_engine.py           # 74 tests
 ├── requirements.txt
 └── README.md
 ```
