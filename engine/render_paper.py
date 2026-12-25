@@ -607,7 +607,13 @@ _AS_TYPED = {
 
 
 def warn_of_code(texts: list[str]) -> None:
-    """Name what is printed as typed: whoever sends the paper has to find it before."""
+    """Name what is printed as typed: whoever sends the paper has to find it before.
+
+    Code for another kind of document is left out, and is named if it has words: "Fig~\\ref{fig1}", but not "\\newline".
+    """
+    if raw := [m[0] for text in texts for m in _RAW.finditer(text)
+               if re.search(r"[^\W\d_]{2}", re.sub(r"\\[A-Za-z]+|<[^<>]*>", "", m[0].rpartition("{")[0]))]:
+        log.warning("left out: %d pieces of code for another format, the first one is %s", len(raw), raw[0][:80])
     found = {"pieces of inline code": [piece for text in texts for m in LITERAL.finditer(text)
                                        for piece in re.findall(CODE, m[0])]}
     for name, pattern in _AS_TYPED.items():

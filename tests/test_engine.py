@@ -1701,10 +1701,11 @@ def test_line_breaks_are_not_printed():
 def test_what_a_word_document_has_no_place_for():
     """Notes in the form of a link, code for LaTeX inside a line, and the title of a callout, which is a text."""
     text, log = _log("See the [guide][1], [1][2] and A[i][j].\n\n[1]: https://x.org \"Guide\"\n\n[//]: # (Reviewer 2 (again) will hate it)\n\n"
-                     "[comment]: <> \"hidden\"\nNext.\n\n```\n[//]: # (code)\n```\n\nThe text`\\cite{a}`{=latex} here, `code`.\n\n`\\newpage`{=latex}\n")
+                     "[comment]: <> \"hidden\"\nNext.\n\n```\n[//]: # (code)\n```\n\nThe text`\\cite{doe}`{=latex} here, `code`.\n\n`\\newpage`{=latex}\n")
     start = text.index("See the [guide][1], [1][2] and A[i][j].")
     assert text[start:start + 4] == ["See the [guide][1], [1][2] and A[i][j].", '[1]: https://x.org "Guide"', "Next.", "The text here, code."], text
     assert "2 links, the first one is [guide][1]" in log and "[//]: # (code)" in log and "hate" not in "".join(text) + log, log
+    assert "left out: 1 pieces of code for another format, the first one is `\\cite{doe}`{=latex}" in log, log
     assert _parts("# A\n\n::: {.callout-note title=\"The limits\"}\nIt is small.\n:::\n\n::: {.callout-tip appearance=\"simple\"}\nB\n:::\n\n## C") == [
         "1. A", "The limits", "It is small.", "B", "1.1. C"]
     assert _parts("::: {.callout-note collapse=true title='It''s'}\nA\n:::")[-1] == "A"
@@ -1723,7 +1724,7 @@ def test_tables_of_other_forms_are_named():
     """Only a table with "|" at both ends of its rows is read. The others become a text, and the log says so."""
     for body in ("Soil | Angle\n-----|------\nSand | 38", "  Soil     Angle\n  ------  ------\n  Sand        38", "a|b\n:-:|:-:\n1|2\n"):
         assert 'printed as text: 1 tables or lines with "|"' in _log(body)[1], body
-    for body in ("The range 1 --- 2 --- 3 of `a --- --- b` and $a --- --- b$, x -|- y.", "A\n---\n\nB", "The bond C-|-C and a|b."):
+    for body in ("The range 1 --- 2 --- 3 of `a --- --- b` and $a --- --- b$, x -|- y.", "A\n---\n\nB", "The bond C-|-C and a|b.", "A package --- `x` --- for R."):
         assert "printed as text" not in _log(body)[1], body
 
 
@@ -2255,7 +2256,8 @@ def test_a_job_is_no_role():
     from qmd_parser import _roles
     for role, printed in (("Professor of Data Analysis", ""), ("Software Engineer", ""), (["Editor-in-chief", "Lead"], ""),
                           ("Writing \u2013 original draft", "Writing \u2013 original draft"), ("Software", "Software"),
-                          (["Data collection", "Formal analysis"], "Data collection, Formal analysis"),
+                          (["Data collection", "Formal analysis"], "Data collection, Formal analysis"), ("Study coordinator", ""),
+                          (["Statistical analysis", "Experimental design"], "Statistical analysis, Experimental design"),
                           ([{"writing": "lead"}, {"project-administration": ""}], "writing (lead), project-administration"),
                           ("Conceptualisation, reviewing & editing (equal)", "Conceptualisation, reviewing & editing (equal)")):
         assert _roles({"role": role}) == printed, (role, _roles({"role": role}))

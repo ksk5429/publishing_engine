@@ -162,10 +162,10 @@ _BESIDE_PLACE = (*_IDS, "ref", "url", "affiliation-url", "ror", "isni", "grid", 
 # Entries that name an affiliation: "affiliation", "affiliations", "affil-id", "institute" and misspelt ones
 _PLACES = re.compile(r"affil(?!iated)[a-z]*(-ids?)?|institut(e|ion)s?")
 # A role of CRediT, also in other words for it. "Professor of Data Analysis" is a job
-_CREDIT_ROLE = re.compile(r"(?=.*[a-z])(?:conceptuali[sz](?:ation|ing)|data|curation|formal|analys[ei]s|funding|acquisition"
-                          r"|investigations?|methodology|project|administration|resources|software|supervision|validation"
-                          r"|visuali[sz]ation|writing|original|draft|preparation|review|reviewing|editing|revision|and"
-                          r"|\([^()]*\)|[\W_])+", re.IGNORECASE)
+_CREDIT_ROLE = re.compile(r"(?=.*[a-z])(?:conceptuali[sz](?:ation|ing)|data|curation|formal|statistical|analys[ei]s|funding|acquisition"
+                          r"|collection|investigations?|methodology|project|administration|resources|software|coding|supervision"
+                          r"|validation|visuali[sz]ation|(?:study|experimental) design|writing|original|draft|preparation|review"
+                          r"|reviewing|editing|revisions?|and|\([^()]*\)|[\W_])+", re.IGNORECASE)
 # The entry of the header or of an author that names the corresponding one, without the signs in its name
 CORRESPONDING = re.compile(r"(is)?correspond(ing|ence)(author)?")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -857,7 +857,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
                     len(typed), typed[0][:80])
     if other := [block.text for block in blocks if re.match(r"\|.*\|$|\+[-=+:]+\+(\s|$)", block.text)
                  or re.search(r"(?<![\w-])(:?-{3,}:?(\s*\+\s*|\s+):?-{3,}|(?=[:-]{2}):?-+:?\s*\|\s*(?=[:-]{2}):?-+:?(?![\w-]))",
-                              LITERAL.sub("", block.text))]:
+                              LITERAL.sub("x", block.text))]:
         log.warning('printed as text: %d tables or lines with "|". A table has a "|" at both ends of its rows and a line '
                     'such as "|---|---|" below its headings: %s', len(other), other[0][:80])
     for block in blocks:

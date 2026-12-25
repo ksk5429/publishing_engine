@@ -145,7 +145,7 @@ Labels are written as in Quarto: `{#fig-setup}`, `{#tbl-params}`, `{#eq-energy}`
 | `@doe2020`, `@doe2020 [p. 5]`, `Doe [-@doe2020]` | Doe (2020), Doe (2020, p. 5), Doe (2020) |
 | the same with `citation_style: numbered` | [1, 2], [see 1, p. 5], [1], [1, p. 5], Doe [1] |
 
-`{{< include methods.qmd >}}` puts another file in this place, and so does a code block with `child="methods.qmd"`. `{{< pagebreak >}}` and `\newpage` begin a new page, and a line `---` is left out. Hidden blocks and blocks for other formats, such as `::: {.content-visible when-format="html"}`, are left out as well. The reference list stands at `::: {#refs}`, else below a heading such as "References" or "Bibliography", else at the end. Sources under `nocite:` are listed, too.
+`{{< include methods.qmd >}}` puts another file in this place, and so does a code block with `child="methods.qmd"`. `{{< pagebreak >}}` and `\newpage` begin a new page, and a line `---` is left out. Hidden blocks, and blocks and code for other formats, such as `::: {.content-visible when-format="html"}` and `` `\newline`{=latex} ``, are left out as well. The reference list stands at `::: {#refs}`, else below a heading such as "References" or "Bibliography", else at the end. Sources under `nocite:` are listed, too.
 
 In `Reviewers_Comments.txt` a line such as `Reviewer #1` stands above the comments, and an ID in front of each one: `R1.2:` is the second comment of the first reviewer. `responses.yaml` has the answers under these IDs.
 
