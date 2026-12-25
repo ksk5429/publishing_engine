@@ -2525,6 +2525,27 @@ def test_no_fixed_person_in_the_engine():
         assert not found, f"{path.name}: {found}"
 
 
+def test_the_examples_of_the_readme_are_true():
+    """Its header is read, and its table of references and citations shows what the document shows."""
+    import re
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    header = re.search(r"```yaml\n---\n(.*?)\n---\n```", readme, re.DOTALL)[1]
+    rows = [[cell.strip() for cell in row.strip("|").split(" | ")]
+            for row in readme.split("| In the source | In the document |\n")[1].split("\n\n")[0].split("\n")[1:]]
+    typed = [", ".join(re.findall(r"`([^`]+)`", source)) for source, _ in rows[:4]]
+    paper = ("# One\n\n# Two {#sec-methods}\n\n![A](a.png){#fig-setup}\n\n| A |\n|---|\n| 1 |\n\n: T {#tbl-params}\n\n$$ E $$ {#eq-energy}\n\n"
+             "TYPED.\n\nEnd.")
+    bib = "@misc{doe2020, author = {Doe, J.}, year = 2020}\n@misc{roe2021, author = {Roe, R.}, year = 2021}"
+    text, log = _log(paper.replace("TYPED", ".\n\n".join(typed)), header, references__bib=bib)
+    assert text[text.index("(1)") + 1:text.index("End.")] == [f"{shown}." for _, shown in rows[:4]], text
+    for line in ("Author Name a,*", "Keywords: keyword1; keyword2", "\u2022  highlight1", "Scour depth ratio", "\u03b1", "Slope"):
+        assert line in text, (line, text)
+    text = _render(paper.replace("TYPED", ", ".join(typed[2:])), header.replace("authoryear", "numbered"), references__bib=bib)
+    assert f"{rows[4][1]}." in text, text
+    count = sum(name.startswith("test_") for name in globals())
+    assert readme.count(f"{count} tests") == 2, count
+
+
 def test_sample_authors_are_invented():
     """The sample names invented people with example.org addresses and no ORCID."""
     from qmd_parser import parse_qmd

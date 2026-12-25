@@ -1,6 +1,6 @@
 # Publishing Engine
 
-> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works for its sample: today the 103 tests pass and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016.
+> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works: today the 139 tests pass, and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016. 611 of 694 public manuscripts written for Quarto render as well; for the others the engine names the reason, mostly an included file that was not at hand.
 > Checked by an AI agent on Windows with Python 3.10 to 3.15; not checked by a person.
 
 Python-based manuscript rendering pipeline for generating publication-quality DOCX files for SCI journal submission. No Quarto or LaTeX dependency -- builds Word documents entirely from Python.
@@ -9,8 +9,8 @@ Python-based manuscript rendering pipeline for generating publication-quality DO
 
 - **Native OMML equations** -- editable in Word, rendered via MathML to OMML, also inside text (`$...$`)
 - **Booktabs-style tables** -- navy headers, alternating rows, no vertical borders
-- **Embedded figures** -- PNG/JPG with auto-numbered captions
-- **Bibliography from .bib** -- pybtex parses BibTeX; supports `(Author, Year)` or `[1]` numbered styles
+- **Embedded figures** -- PNG, JPG and, with the package PyMuPDF, PDF, with auto-numbered captions
+- **Bibliography from .bib** -- pybtex parses BibTeX and biblatex files; `(Doe, 2020)` and `Doe (2020)`, or `[1]` as numbered style
 - **Auto cross-references** -- `@fig-label`, `@eq-label`, `@tbl-label`, `@sec-label` to `Fig. 3`, `Eq. (2)`, `Table 1`, `Section 4`
 - **Track Changes XML** -- revised paragraphs marked with `w:ins` elements
 - **Word/page count validation** -- auto-check against journal limits
@@ -104,7 +104,7 @@ publishing_engine/
 ├── sample/                      # Demo manuscript with all its files: invented authors, synthetic data
 │   └── make_figures.py          # Draws the three sample figures from synthetic numbers
 ├── tests/
-│   └── test_engine.py           # 103 tests
+│   └── test_engine.py           # 139 tests
 ├── requirements.txt
 └── README.md
 ```
@@ -123,39 +123,71 @@ author:  # or "authors:"
     corresponding: true  # has the star; if nobody is named, the first author with an address has it
 keywords: [keyword1, keyword2]
 highlights: [highlight1, highlight2]
-nomenclature:
-  - ["S/D", "--", "Scour depth ratio"]  # symbol, unit, meaning; the unit can be left out
+nomenclature:  # symbol, unit, meaning; the unit can be left out
+  - [S/D, "--", Scour depth ratio]
+  - ['$\alpha$', rad, Slope]
 limits:
-  max_words: 9000
+  max_words: 9000  # also max_pages and max_figures
 citation_style: authoryear  # or "numbered"
 bibliography: references.bib
 ---
 ```
 
-Values stay as they are typed: `2.50`, `no` and `2020-01-31` need no quotes. All files are UTF-8.
+Values stay as they are typed: `2.50`, `no` and `2020-01-31` need no quotes. A text with `: ` or ` #` in it needs them, and so does a comma inside `[ ]`. A text with a backslash stands in single quotes. All files are UTF-8.
 
 Labels are written as in Quarto: `{#fig-setup}`, `{#tbl-params}`, `{#eq-energy}`, `{#sec-methods}`. The caption of a table is a line such as `: Soil layers. {#tbl-params}` above or below it. Sections can begin with `#` or, in the whole paper, with `##`.
 
-`{{< include methods.qmd >}}` puts another file in this place. `{{< pagebreak >}}` and `\newpage` begin a new page, and a line `---` is left out. The reference list stands at `::: {#refs}`, else below a heading such as "References" or "Bibliography", else at the end.
+| In the source | In the document |
+|---|---|
+| `@fig-setup`, `Figure @fig-setup`, `[-@fig-setup]` | Fig. 1, Figure 1, 1 |
+| `@tbl-params`, `@eq-energy`, `@sec-methods` | Table 1, Eq. (1), Section 2 |
+| `[@doe2020; @roe2021]`, `[see @doe2020, p. 5]` | (Doe, 2020; Roe, 2021), (see Doe, 2020, p. 5) |
+| `@doe2020`, `@doe2020 [p. 5]`, `Doe [-@doe2020]` | Doe (2020), Doe (2020, p. 5), Doe (2020) |
+| the same with `citation_style: numbered` | [1, 2], [see 1, p. 5], [1], [1, p. 5], Doe [1] |
+
+`{{< include methods.qmd >}}` puts another file in this place, and so does a code block with `child="methods.qmd"`. `{{< pagebreak >}}` and `\newpage` begin a new page, and a line `---` is left out. Hidden blocks and blocks for other formats, such as `::: {.content-visible when-format="html"}`, are left out as well. The reference list stands at `::: {#refs}`, else below a heading such as "References" or "Bibliography", else at the end. Sources under `nocite:` are listed, too.
 
 In `Reviewers_Comments.txt` a line such as `Reviewer #1` stands above the comments, and an ID in front of each one: `R1.2:` is the second comment of the first reviewer. `responses.yaml` has the answers under these IDs.
 
 ## Limits
 
+The log names texts, figures and tables that are left out, what cannot be read, and what is printed as typed. Read these messages before you send a document.
+
+**Text**
+
 - Bold and italic type is lost, the words stay. Code is not run: code blocks are left out, and with them the figures and tables that they make.
-- Links, footnotes, quotes, dashes (`--`), `~sub~` and `^super^` stay as they are typed. So do code inside a line, other shortcodes, LaTeX commands outside of formulas, HTML tags and a picture that does not stand alone, with a warning. A picture that is stored in the text itself (`data:image/png;base64,`) is not shown.
-- The answers to the reviewers, the cover letter, the keywords and the page header are plain text: `$f_1$` and `*` stay as they are typed. The title and the nomenclature show formulas, but `*` and `\%` stay.
-- Nested lists come out on one level. Items with letters (`a.`, `b.`) are joined to the item above.
-- Only tables of the form `| a | b |` are read. Other lines with `:::` are left out: a figure made of several pictures has no number of its own, and a table or a picture loses a label that stands there, as in `::: {#tbl-params}`.
-- Headings below level 3 have no number.
-- A display equation stands between `$$` and always has a line and a number of its own. Its rows have none. `\begin{equation}` without the dollar signs stays as it is typed.
-- Two dollar signs in one paragraph or table row can make a formula, as in Quarto. Write `\$` for the currency.
-- In a formula there is no space between a name and what follows it: write `\sin\,x`. `\not=` does not come out right, `\neq` does. Without Microsoft Word on the computer, `\boxed`, `\cancel`, `\phantom`, `\mathop` and `\sideset` do not come out right either.
-- The reference list has author, year, title, journal or book, volume, pages, publisher, and DOI or note. Other fields of the `.bib` file, such as `url`, `number` and `edition`, are not read. A `?` stands for a missing author or year. The list stands in the order of the citations, and a bracket with two sources is printed as `(Doe, 2020); (Roe, 2021)`. Two sources of one author and year look the same, with a warning: write `2020a` and `2020b` into the `.bib` file.
+- Links, footnotes, block quotes, `~sub~`, `^super^`, `~~struck out~~`, code inside a line, other shortcodes, LaTeX commands outside of formulas and HTML tags stay as they are typed. So do dashes (`--`) and straight quotation marks, but the log does not name these.
+- Nested lists come out on one level. Items with letters (`a.`, `b.`) are joined to one paragraph.
+- A paragraph that stands in square brackets as a whole counts as a note and is left out. A note for the margin stands in brackets behind its word.
+- Headings, figures and tables have numbers of the engine. One that is typed in front of a heading or a caption is left out, and the log names those that change. Headings below level 3 have no number.
+
+**Figures and tables**
+
+- A picture is as wide as the text, or as `width=` and `height=` say, and never larger than the page. One that is not alone in its paragraph stays as it is typed, and one that is stored in the text itself (`data:image/png;base64,`) is not shown.
+- Pictures and tables without a caption and a label have no number.
+- Only tables of the form `| a | b |` with a line `|---|---|` are read.
+- Other lines with `:::` are left out: a figure made of several pictures has no number of its own, and a table or a picture loses a label that stands there, as in `::: {#tbl-params}`.
 - The tables of the supplement begin with Table 1 again.
-- A paragraph that stands in square brackets as a whole counts as a note and is left out.
+
+**Formulas**
+
+- A display equation stands between `$$` and has a line and a number of its own. Its rows have none, and a `\tag{1}` is printed beside that number. In a table, a caption or the abstract it is a formula inside the text. `\begin{equation}` without the dollar signs stays as it is typed.
+- Commands of your own (`\newcommand`) and of packages such as siunitx (`\SI`, `\qty`) are not known. They stay as they are typed, and the log names them.
+- Two dollar signs in one paragraph or table row can make a formula, as in Quarto. Write `\$` for the currency.
+
+**References**
+
+- Only `.bib` files are read. The reference list has author, year, title, journal or book, volume, pages, publisher, and DOI or note. Other fields, such as `url`, `number` and `edition`, are not read. More than three authors are the first one and "et al.", and a `?` stands for a missing author or year.
+- The list stands in the order of the citations. Two sources of one author and year look the same in the text, with a warning: write `2020a` and `2020b` into the `.bib` file.
+
+**Statements of the authors**
+
 - The sections on CRediT and on competing interests are known by their usual headings, such as "Author contributions" or "Declaration of interest", or by such words in bold in front of the text (`**Competing interests:** None.`). Entries of the header such as `author-contributions:` and `conflict-of-interest:` count as well. If there is none, the document has a placeholder in square brackets, and the renderer warns. It states nothing in the name of the authors.
 - A section that declares the use of generative AI is left out with its text. The renderer warns about it: add it to the document if the journal asks for it.
+
+**Other documents**
+
+- The answers to the reviewers, the cover letter, the keywords and the page header are plain text: `$f_1$` and `*` stay as they are typed. The title and the nomenclature show formulas, but `*` and `\%` stay.
 - Phrases in `revision_marks.py` are found as they are printed or as they stand in the source. In a formula only the source counts: write `\pi_6`, not `π₆`. The renderer warns about a comment without a match. Only the abstract, paragraphs and list items are marked, and a formula in them is red, but not a tracked change.
 - `revision_marks.py` is run as Python code. Do not render a folder from somebody else without reading that file.
 
@@ -163,7 +195,7 @@ In `Reviewers_Comments.txt` a line such as `Reviewer #1` stands above the commen
 
 - Python 3.10+ (CI tests 3.10 to 3.15)
 - python-docx, pybtex, latex2mathml, lxml, pyyaml (see `requirements.txt`)
-- Optional: Microsoft Word's `MML2OMML.XSL` (used when found on Windows; otherwise a built-in MathML-to-OMML converter is used) and `pandoc` on `PATH` as a last fallback for equations
+- Optional: Microsoft Word's `MML2OMML.XSL` (used when found on Windows; otherwise a built-in MathML-to-OMML converter is used), PyMuPDF for PDF pictures, and `pandoc` on `PATH` as a last fallback for equations
 - The sample figures script needs numpy and matplotlib
 
 ## Ecosystem
