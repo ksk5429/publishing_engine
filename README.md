@@ -1,6 +1,6 @@
 # Publishing Engine
 
-> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works: today the 185 tests pass, and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016. 611 of 694 public manuscripts written for Quarto render as well; for the others the engine names the reason, mostly an included file that was not at hand.
+> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works: today the 186 tests pass, and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016. 611 of 694 public manuscripts written for Quarto render as well; for the others the engine names the reason, mostly an included file that was not at hand.
 > Checked by an AI agent on Windows with Python 3.10 to 3.15; not checked by a person.
 
 Python-based manuscript rendering pipeline for generating publication-quality DOCX files for SCI journal submission. No Quarto or LaTeX dependency -- builds Word documents entirely from Python.
@@ -13,7 +13,7 @@ Python-based manuscript rendering pipeline for generating publication-quality DO
 - **Bibliography from .bib** -- pybtex parses BibTeX and biblatex files; `(Doe, 2020)` and `Doe (2020)`, or `[1]` as numbered style
 - **Auto cross-references** -- `@fig-label`, `@eq-label`, `@tbl-label`, `@sec-label` to `Fig. 3`, `Eq. (2)`, `Table 1`, `Section 4`
 - **Track Changes XML** -- revised paragraphs marked with `w:ins` elements
-- **Word/page count validation** -- auto-check against journal limits
+- **Word/page count validation** -- the last line of the manuscript has the counts, and a limit of the journal that is passed stands there in red
 - **Pre-render AI validation** -- `--validate` flag runs ai_style_checker before rendering
 - **7 output documents** per manuscript:
 
@@ -104,7 +104,7 @@ publishing_engine/
 ├── sample/                      # Demo manuscript with all its files: invented authors, synthetic data
 │   └── make_figures.py          # Draws the three sample figures from synthetic numbers
 ├── tests/
-│   └── test_engine.py           # 185 tests
+│   └── test_engine.py           # 186 tests
 ├── requirements.txt
 └── README.md
 ```
@@ -189,7 +189,10 @@ The log names texts, figures and tables that are left out, what cannot be read, 
 
 **Other documents**
 
-- In `cover_letter.md` the text below a closing line such as "Kind regards," is the signature, whoever signs. If there is none, the corresponding author signs there. A letter without a closing line is signed if the name of an author stands in a line of its own below the last sentence, else the corresponding author signs at its end. The log says which of the two it was. Short lines, as in an address, stay lines, and those of a text are joined.
+- The last line of the manuscript documents has the numbers of words, figures, tables, equations and pages (estimated). The title page, headings, captions and references count as well. Delete this line before you send the document.
+- Above the text of `cover_letter.md` stand the date of today, `to:` (else "Dear Editor,") and `subject:` (else "Re:" and the title). A date, a salutation or a line "Subject: ..." that the letter has itself is not put there a second time.
+- What stands below a closing line of the letter, such as "Kind regards,", is the signature, whoever signs. If there is nothing, the corresponding author signs there. A letter without a closing line is signed if the name of an author stands in a line of its own below the last sentence, else the corresponding author signs at its end. The log says who signs.
+- The lines of a text in the letter are joined, and those of an address, a list of names or a signature stay lines. A `\` at the end of a line keeps it in any case.
 - The answers to the reviewers, the cover letter, the keywords and the page header are plain text: `$f_1$` and `*` stay as they are typed. The title and the nomenclature show formulas, but `*` and `\%` stay.
 - Phrases in `revision_marks.py` are found as they are printed or as they stand in the source. In a formula only the source counts: write `\pi_6`, not `π₆`. The renderer warns about a comment without a match. Only the abstract, paragraphs and list items are marked, and a formula in them is red, but not a tracked change.
 - `revision_marks.py` is run as Python code. Do not render a folder from somebody else without reading that file.

@@ -22,18 +22,20 @@ The documents change: render your papers again and read them before you send the
 - A section is special only if its heading says so: "Competing failure modes" or "Generative AI in design" stay in the paper. Other statements below the one on the use of generative AI stay as well
 - The reply to reviewers, the supplement and the cover letter of a paper no longer contain the text of the sample. Without a file of its own a paper gets placeholders, an unanswered comment is "Open", not "Addressed", and the letter says that every comment is addressed only if every one has an answer and no line of a reviewer is left out. `figures_and_tables.docx` no longer says that it has all figures and tables
 - All documents take the authors from the manuscript instead of fixed names. Without authors there is a placeholder, and no address is rewritten
-- Only the corresponding author has a star, with the address if there is one: the authors with `corresponding: true`, the one under `corresponding-author:` or with `*` beside the number of the affiliation (`2,*`), else the first one with an address. An address that stands there or behind `email:` goes to the author whom it names (`jane.doe@...`) or beside whose name it stands, and the log names one whose owner is not clear. A `*` that the header explains in another way, such as "Equal contribution", marks nobody
+- Only the corresponding author has a star, with the address if there is one: the authors with `corresponding: true`, the one under `corresponding-author:` or with `*` beside the number of the affiliation (`2,*`), else the first one with an address. An address that stands there or behind `email:` goes to the author whom it names (`jane.doe@...`) or beside whose name it stands. The log says if only the order of the authors tells whose it is, and names one whose owner is not clear. A `*` that the header explains in another way, such as "Equal contribution", marks nobody
 - What the authors did for the paper is printed, also in other words than those of CRediT. A job title such as "Professor of Data Analysis" is not
-- A cover letter that has a signature below its closing line, or ends with the name of an author, is not signed a second time, and the log says who signs. Its own closing line is used, and the lines of an address and a signature stay lines
+- A cover letter that has a signature below its closing line, or ends with the name of an author, is not signed a second time, and the log says who signs. Its own closing line is used
+- A date, a salutation and a subject that a cover letter has itself are not put in front of it once more
 
 ### Fixed: text
-- An abstract with headings such as "Background" and "Methods" is printed as a whole, and it ends at a page break. Below "Results", "Use of generative AI" is a part of the study and stays
+- An abstract with headings such as "Background" and "Methods" is printed as a whole, and it ends at a page break or at a callout with a title. Below "Results", "Use of generative AI" is a part of the study and stays
 - Abstract and highlights were printed twice, and the text of a section that was left out stood in the section above it
 - Values of the header and of the YAML files stay as they are typed, such as `2.50`, `no`, `1:50` and `2020-01-31`. `keywords: piles, sand` without a list was printed letter by letter
 - A YAML header with `---` inside a value is read to its end, and one with tabs or `!expr` is read at all. `author: Jane Doe` without a list is one author
 - A broken header, an equation or a code block without its end and a table row with too many cells are errors that name the header, the equation, the block or the row. A file that is not UTF-8 is named, too
 - A paper whose sections begin with `##` has the numbers 1 and 1.1 instead of 0.1 and 0.1.1. A number that is typed in front of a heading or a caption is no longer printed beside that of the engine, "1. 1. 1." in a list is 1, 2, 3, also around a code block, and a callout with a title stays in the paper without a number, also if it is called "Highlights"
 - The hint how to fill the table of contents disappears when Word fills it
+- The lines of a text in a cover letter are joined as in Markdown. Those of an address, a list of names and a signature stay lines
 - Comments (`<!-- -->`) and code between `~~~` or four backticks are not printed, nor is a line `---` or the `\` of a line break
 - Code spans, web addresses, `\%` and `\&`, the stars in "5 * 3 * 2" and "0.51***", signs such as `&mu;`, spans such as `[mice]{.pkg}` and underlined headings are printed as Pandoc reads them
 
@@ -61,7 +63,7 @@ The documents change: render your papers again and read them before you send the
 - The caption of a table stands above or below it, also with a blank line between them, and a caption may go over several lines
 - A `|` inside a formula or a code span does not end a table cell, an empty cell keeps its place, and a line that begins with `|` is a table only above `|---|---|`
 - The nomenclature has no table number, so tables are numbered as in the text and in `figures_and_tables.docx`. A picture or a table without a caption and a label has none either
-- A picture and a table stay on one page with their captions, no picture is larger than the page, and `figures_and_tables.docx` and the supplement have no empty page. `figures_and_tables.docx` has no table of contents, which would be empty
+- A picture and a table stay on one page with their captions, no picture is larger than the page, and `figures_and_tables.docx` and the supplement have no empty page. `figures_and_tables.docx` has no table of contents, which would be empty, and its page header shows the title of the paper instead of the name of the folder
 - The document shows the picture that the paper names, not an older PNG of the same name. A damaged picture gets a placeholder, and one that is stored in the text (`data:image/png;base64,`) is not printed as one endless word, at which Word hung
 - Borders and shading of tables follow the order of the file format
 

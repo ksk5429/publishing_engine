@@ -48,7 +48,7 @@ def render_figures_tables(paper_name: str) -> Path:
     b = DocxBuilder(
         title=f"Figures and Tables — {title}",
         authors=authors_from_meta(meta),
-        running_header=f"Figures & Tables — {paper_dir.name}",
+        running_header=f"Figures & Tables — {title[:55] + '...' if len(title) > 55 else title}",
         abstract=f"This companion document contains the {found} of the manuscript, presented at full page "
                  "width for review. Their numbers correspond to those cited in the main text." if found else "",
         contents=False,  # it would list headings, and there are none

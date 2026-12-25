@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import re
 import string
+import unicodedata
 import yaml
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -98,6 +99,7 @@ class Block:
     latex: str = ""
     numbered: bool = True
     in_box: bool = False  # the title of a callout, a tab or a theorem: no section
+    empty: bool = False  # a heading without a text below it
     kinds: list[str] = field(default_factory=list)  # the special sections that a heading names, see render_paper.py
 
 
@@ -277,53 +279,94 @@ def _is_several(name: str) -> bool:
     return len(parts) > 2 or len(whole) > 1 or bool(re.search(r"[;&]|\s(and|und|et|y)\s", _bare(name)))
 
 
-def ways_to_name(name: str) -> tuple[str, str, str, str]:
-    """Patterns that find a person in a text: by the whole name, by initials in front of the family name or behind it, and by
-    the family name alone."""
+def _given_and_family(name: str) -> tuple[list[str], str]:
     name = _bare(name)
-    orders = [name]
     family, _, first = (part.strip() for part in name.partition(","))
     if first:  # "Doe, Jane"
-        orders.append(f"{first} {family}")
-        given = [first]
-    else:
-        *given, family = name.split()
+        return [first], family
+    *given, family = name.split()
+    return given, family
+
+
+def ways_to_name(name: str) -> tuple[str, str, str]:
+    """Patterns that find a person in a text: by the whole name, and by initials in front of the family name or behind it."""
+    given, family = _given_and_family(name)
+    orders = dict.fromkeys([_bare(name), " ".join([*given, family])])
     whole = "|".join(r"(?:[\s.-]|\([^()]*\))*".join(map(re.escape, re.split(r"[\s.-]+", order))) for order in orders)
     before, behind, family = whole, whole, re.escape(family)
     if given:
         # "J.", "JWY", "J.-W." and "J. W. Y.", or one of the names in front
         front = "|".join([re.escape(given[0][0]) + r"\.?(?:[\s.-]*(?-i:[^\W\d_a-z])\.?){0,3}", *map(re.escape, given)])
         before, behind = rf"(?:{front})[\s.]+(?:\w\.?\s+)?{family}", rf"{family},?\s+(?:{front})"
-    return tuple(rf"(?<!\w)(?:{pattern})(?!\w)" for pattern in (whole, before, behind, family))
+    return tuple(rf"(?<!\w)(?:{pattern})(?!\w)" for pattern in (whole, before, behind))
 
 
-def _named_in(said: str, authors: list[dict], alone: bool = True) -> list[tuple[int, dict]]:
+_WITHOUT_SIGNS = str.maketrans({"\u00e4": "ae", "\u00f6": "oe", "\u00fc": "ue", "\u00df": "ss", "\u00e5": "aa", "\u00f8": "oe", "\u00e6": "ae"})
+
+
+def _is_made_of(address: str, name: str, alone: bool) -> bool:
+    """Whether an address holds a name and nothing else: jane.doe@, j.m.doe@, jdoe@, doe.j@, or one name `alone`, doe@ or jane@."""
+    def plain(text: str) -> str:
+        return re.sub(r"[^a-z]", "", unicodedata.normalize("NFKD", text).lower())
+
+    given, family = _given_and_family(name)
+    families = {plain(family)}
+    while given and given[-1].islower():  # "van der Berg"
+        family = given.pop() + family
+        families.add(plain(family))
+    first = [*filter(None, map(plain, re.split(r"[\s.-]+", " ".join(given))))] or [""]
+    initials = "".join(word[0] for word in first if word)
+    fronts = {first[0], "".join(first), first[0][:1], initials, first[0] + initials[1:]} - {""}
+    local = plain(address.split("@")[0])
+    if alone and len(local) > 2 and local in {first[0], "".join(first), *families}:
+        return True
+    return any(local in (front + last, last + front) for front in fronts for last in families - {""})
+
+
+def _made_of_one(address: str, authors: list[dict], alone: bool = True) -> list[dict]:
+    """The author whose name an address holds, also one name `alone`. If it can be that of several authors, nobody."""
+    def fits(a: dict, alone: bool) -> bool:
+        return any(_is_made_of(address, name, alone) for name in (a["name"], a["name"].translate(_WITHOUT_SIGNS)))
+
+    found = [a for a in authors if not _is_several(a["name"]) and fits(a, True)]
+    return found if len(found) == 1 and fits(found[0], alone) else []
+
+
+def _named_in(said: str, authors: list[dict]) -> list[tuple[int, dict]]:
     """The authors that a text names, each behind the place where it does: by an address of theirs, by the whole name, or by
-    initials and the family name if these fit one author only. If nobody is found, the family name `alone` counts, and at last
-    the names in the addresses: jane.doe@..."""
+    initials and the family name if these fit one author only. If nobody is found, an address that is made of a name counts,
+    and at last a family name that stands alone, as in "Prof. Doe (office@...)", but not the "MA" in "Boston, MA 02215"."""
     places = {id(a): m.start() for a in authors for m in _EMAIL.finditer(said) if m[0].lower() in a["email"].lower().split(", ")}
     rest = _EMAIL.sub(lambda m: " " * len(m[0]), said)
-    for way in range(4 if alone else 3):
-        fits: dict[tuple[int, int], list[dict]] = {}  # to each name in the text the authors whom it can mean
-        for a in authors if way < 3 or not places else ():
-            if way < 3 or not _is_several(a["name"]):
-                for m in re.finditer(ways_to_name(a["name"])[way], rest, re.IGNORECASE):
-                    fits.setdefault(m.span(), []).append(a)
+    for way, other in ((0, 0), (1, 2), (2, 2)):  # "LI Yan" can be Yan Li and L. I. Yan
+        fits: dict[tuple[int, int], set[int]] = {}  # to each name in the text the authors whom it can mean
+        for n, a in ((n, a) for n in (way, other) for a in authors):
+            for m in re.finditer(ways_to_name(a["name"])[n], rest, re.IGNORECASE):
+                if n == way or m.span() in fits:
+                    fits.setdefault(m.span(), set()).add(id(a))
         for (begin, end), found in sorted(fits.items(), key=lambda fit: fit[0][0] - fit[0][1]):  # "Mary Jane Doe" is not Jane Doe
             if "\0" not in rest[begin:end]:
                 rest = rest[:begin] + "\0" * (end - begin) + rest[end:]
                 if len(found) == 1:
-                    places[id(found[0])] = min(begin, places.get(id(found[0]), begin))
-    if not places and "@" in said:
-        return _named_in(re.sub(r"@\S*", " ", said), authors, alone)
+                    a, = found
+                    places[a] = min(begin, places.get(a, begin))
+    if not places:
+        places = {id(a): m.start() for m in _EMAIL.finditer(said) for a in _made_of_one(m[0], authors)}
+    if not places:
+        for part in re.finditer(r"(?:(?!\s(?:and|und|et|y)\s)[^,;:()<>&/])+", rest):
+            words = [word for word in re.findall(r"\w+", part[0]) if word.lower() not in _BESIDE_NAME]
+            found = [a for a in authors if words and words == re.findall(r"\w+", _given_and_family(a["name"])[1]) and not _is_several(a["name"])]
+            if len(found) == 1:
+                places.setdefault(id(found[0]), part.start())
     return sorted(((places[id(a)], a) for a in authors if id(a) in places), key=lambda found: found[0])
 
 
 def _give_addresses(text: str, authors: list[dict], marked: list[dict]) -> list[str]:
     """Give the addresses in a text to the corresponding authors who have none, and return those that are not printed.
 
-    An address can say whose it is, jane.doe@... Else it belongs to the name in the same place if there are as many names as
-    addresses, and beside one name the first address behind it. What is left is given in its order to as many authors.
+    An address can say whose it is, jane.doe@... Else it belongs to the name that stands behind it in brackets, to the name in
+    the same place if there are as many names as addresses, or to the name directly in front of it. What is left is given in
+    its order to as many authors.
     """
     places = {m[0]: m.start() for m in reversed([*_EMAIL.finditer(text)])}
     addresses = sorted(places, key=places.__getitem__)
@@ -335,21 +378,28 @@ def _give_addresses(text: str, authors: list[dict], marked: list[dict]) -> list[
         return [x for x in addresses if x not in owners], [a for a in marked if not a["email"] and id(a) not in owning]
 
     for address in left()[0]:
-        found = [a for a in authors if address.lower() in a["email"].lower().split(", ")]
-        found = found or [a for _, a in _named_in(address.split("@")[0], authors, alone=False)]
-        if len(found) == 1:
-            owners[address] = found[0]
+        found = [a for a in authors if address.lower() in a["email"].lower().split(", ")] or _made_of_one(address, authors, alone=False)
+        owners.update({address: a for a in found if len(found) == 1})
     named = _named_in(_EMAIL.sub(lambda m: " " * len(m[0]), text), authors)
-    pairs = {address: a for address, (_, a) in zip(addresses, named)}
+    for address in left()[0]:
+        inside = re.match(r"\s*[(\[][^()\[\]@]*", text[(behind := places[address] + len(address)):])  # "jane@... (Jane Doe)"
+        owners.update({address: a for place, a in named if inside and behind <= place < behind + inside.end()})
+    pairs = {address: a for address in addresses for a in _made_of_one(address, [a for _, a in named])}
+    if len(pairs) < len(addresses):
+        pairs = {address: a for address, (_, a) in zip(addresses, named)}
     if len(named) == len(addresses) and all(owners.get(address, a) is a for address, a in pairs.items()):
         owners.update(pairs)
-    elif len(named) == 1 and left()[0] and id(named[0][1]) not in map(id, owners.values()):
-        (place, a), = named
-        owners[min(left()[0], key=lambda address: (places[address] < place, places[address]))] = a
     for address in left()[0]:
-        if len(found := _named_in(address.split("@")[0], left()[1])) == 1:
-            owners[address] = found[0][1]
+        owners.update({address: a for a in _made_of_one(address, authors) or _made_of_one(address, left()[1])})
+    # "Jane Doe (jd12@...), Bo Roe", but not "Jane Doe and Bo Roe (jd12@...)"
+    line = sorted([*named, *((place, address) for address, place in places.items())], key=lambda entry: entry[0])
+    for (_, above), (_, a), (_, address) in zip([(0, ""), *line], line, line[1:]):
+        if isinstance(a, dict) and isinstance(address, str) and not isinstance(above, dict) and id(a) not in map(id, owners.values()):
+            owners.setdefault(address, a)
     if len(left()[0]) == len(left()[1]):
+        if left()[1][1:]:
+            log.warning("the addresses do not say whose they are, the authors get them in their order: %s",
+                        ", ".join(f"{a['name']} {address}" for address, a in zip(*left())))
         owners.update(zip(*left()))
     for a in marked:
         a["email"] = a["email"] or ", ".join(address for address in addresses if owners.get(address) is a)
@@ -980,7 +1030,8 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
                 if title := re.search(r"\.callout-.*?\btitle\s*=\s*(?:\"([^\"]+)\"|'([^']+)')", fence[1]):
                     blocks.append(Block(type="heading", text=title[1] or title[2], level=4, numbered=False, in_box=True))
             elif open_blocks:
-                open_blocks.pop()
+                if _NO_SECTIONS.search(open_blocks.pop()) and blocks and blocks[-1].in_box:
+                    blocks[-1].empty = True
         if refs or fence:
             i += 1
             continue

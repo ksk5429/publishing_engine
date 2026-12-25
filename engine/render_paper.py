@@ -107,7 +107,8 @@ def _clean_markdown(text: str, bib: BibFormatter | None = None,
     text = re.sub(r"(?<!\S)\*\*(?![\s*])((?:(?!\*\*).)+)\*\*(?!\S)", r"\1", text)  # also "**Limits: ** We"
     text = re.sub(r"\*\*(?![\s*])(.+?)(?<![\s*])\*\*", r"\1", text)
     text = re.sub(r"(?<!\*)\*(?![\s*])(.+?)(?<![\s*])\*(?!\*)", r"\1", text)
-    text = re.sub(r'(?<![\w@])(__?)(?=\S)(.+?)(?<=\S)\1(?!\w)', r'\2', text)
+    # "Other: ____" is a blank to fill in
+    text = re.sub(r"(?<![\w@])(_{1,3})(?![\s_])((?:(?!___).)+?)(?<![\s_])\1(?!\w)", r"\2", text)
     # Quarto cross-ref and attribute tags
     text = re.sub(r"\[([^\[\]]+)\]\((?:#[^()\s]+)?\)", r"\1", text)  # a link to a place in the paper, or to none
     for _ in range(3):  # a span may stand inside another one
@@ -449,7 +450,9 @@ def _join_abstract(blocks: list[Block]) -> None:
     if blocks[end].level <= blocks[start].level and all(_kinds(block.text) or _BACK_MATTER.search(block.text) for block in others):
         return  # they are the sections of the paper themselves
     end = next((i for i in range(start, end) if blocks[i].in_box), end)  # a box with a title ends the abstract
-    parts = {name: i for name, i in parts.items() if i < end}
+    if end < max(parts.values()):
+        log.warning('the headings below "Abstract" stay sections of the paper, because the box "%s" stands between them', blocks[end].text)
+        return
     inside = blocks[start:end]
     while inside[-1].type == "page_break":
         inside.pop()
@@ -477,6 +480,8 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
     """
     _join_abstract(blocks)
     _name_sections(blocks)
+    for idx, block in enumerate(blocks):  # what stands below the next heading is no text of this one, if that heading is taken out
+        block.empty = block.empty or block.type == "heading" and _is_empty(blocks, idx)
     taken: dict[str, list[str]] = {"abstract": [], "highlights": [], "ai_disclosure": []}
     kept, kind = [], ""
     for block in blocks:
@@ -487,10 +492,10 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
             if kind in ("abstract", "highlights") and taken[kind]:
                 log.warning('a second section "%s" stays in the paper', block.text)
                 kind = ""
-        elif block.in_box and kind:
-            log.warning('the box "%s" stays in the paper, with the text below it: it ends the section "%s"', block.text, kind.replace("_", " "))
+        elif block.in_box and kind in ("abstract", "highlights"):
+            log.warning('the box "%s" stays in the paper, with the text below it: it ends the section "%s"', block.text, kind)
             kind = ""
-        elif block.type == "references" or kind == "ai_disclosure" and _begins_statement(block.text) \
+        elif block.type == "references" or kind == "ai_disclosure" and _begins_statement(f"{block.text}: " if block.in_box else block.text) \
                 or block.type == "page_break" and kind in ("abstract", "highlights") and taken[kind]:
             kind = ""  # another statement below the one on the use of AI, or an introduction without a heading
         if kind not in taken:
@@ -615,7 +620,9 @@ def _number_blocks(blocks: list[Block]) -> dict[str, dict[str, str]]:
 
 
 def _is_empty(blocks: list[Block], idx: int) -> bool:
-    """Whether no text stands below a heading."""
+    """Whether no text stands below a heading, or in a box."""
+    if blocks[idx].empty:
+        return True
     below = next((block for block in blocks[idx + 1:] if block.type not in ("page_break", "references")), None)
     return not below or below.type == "heading" and below.level <= blocks[idx].level
 
