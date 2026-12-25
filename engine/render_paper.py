@@ -119,7 +119,9 @@ def _span(m: re.Match) -> str:
 
 
 def _is_note(text: str) -> bool:
-    """A paragraph in square brackets as a whole, such as "[TODO: add a figure]", is a note."""
+    """A paragraph in square brackets as a whole, such as "[TODO: add a figure]", is a note. "[@doe2020]" is a source."""
+    if re.match(r"\[-?@", text):
+        return False
     depth = 0
     for i, char in enumerate(text):
         depth += (char == "[") - (char == "]")
@@ -692,6 +694,9 @@ def render_one(paper_name: str, include_figures: bool = True,
         log.warning('the section that declares the use of generative AI is left out: "%s..."%s; '
                     "add it to the document if the journal asks for it", own["ai_disclosure"][0][:80],
                     f' and {len(own["ai_disclosure"]) - 1} more paragraphs, pictures or tables' if own["ai_disclosure"][1:] else "")
+    if notes := [block.text for block in blocks if block.type == "paragraph" and _is_note(block.text)]:
+        log.warning("left out as notes, because they stand in square brackets as a whole: %d paragraphs, the first one is %s",
+                    len(notes), notes[0][:100])
     warn_of_code(_printed(meta, own, blocks))
     inline = inline_formatter(meta, own, blocks, bib)
     abstract_source = meta.get("abstract") or " ".join(own["abstract"])

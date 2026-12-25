@@ -39,7 +39,7 @@ _NOTE = re.compile(rf"(?P<code>^[ \t]*(?=(?:{_FENCE.pattern})$)(?P<fence>`{{3,}}
                    r"(?:^[ \t]*(?P=fence)[`~]*[ \t]*$|\Z)"
                    r"|(?<!`)(?P<ticks>`+)(?!`)(?s:(?!\n[ \t]*\n).)+?(?<!`)(?P=ticks)(?!`))"
                    r"|^[ \t]*<!--(?s:(?!-->).)*-->[ \t]*\n|<!--(?s:.*?)-->", re.MULTILINE)
-_CODE = "```"  # stands for a code block
+_CODE = "\x01"  # begins the line that stands for a code block, in front of the figure or table that its code makes
 # Blocks ":::" with headings that are no sections: callouts, tabs, theorems
 _NO_SECTIONS = re.compile(r"\.callout-|\.panel-tabset|#(?:thm|lem|cor|prp|cnj|def|exm|exr|rem|sol|nte|tip|wrn|imp|cau)-")
 # Attributes in braces, such as {#sec-a .unnumbered key="x"}. "{E. coli}" is a text
@@ -330,7 +330,7 @@ def _begins_table(lines: list[str], i: int) -> bool:
 def _goes_on(lines: list[str], i: int) -> bool:
     """Whether the line i goes on with the paragraph above it: it is not blank and starts no other block."""
     line = lines[i].strip()
-    return not (line in ("", _CODE) or line.startswith(("#", "| ", "$$", "![", ":::")) or _PAGE_BREAK.fullmatch(line)
+    return not (not line or line.startswith(("#", "| ", "$$", "![", ":::", _CODE)) or _PAGE_BREAK.fullmatch(line)
                 or _DASHES.fullmatch(line) or _begins_table(lines, i))
 
 
@@ -496,7 +496,7 @@ def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] 
     """Return the text of a file, with other files in the place of lines such as {{< include methods.qmd >}}.
 
     As in Quarto, a path begins in the folder of the manuscript. `above` are the files that led here.
-    Notes are left out, and a line "```" stands for each code block.
+    Notes are left out, and one line stands for each code block.
     """
     above = (*above, path.resolve())
 
@@ -522,7 +522,7 @@ def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] 
                 continue
             fence = ""
             names = _child_documents(chunk)
-            lines += [part for name in names for part in ("", included(name, chunk[0]), "")] if names else [_CODE]
+            lines += [part for name in names for part in ("", included(name, chunk[0]), "")] if names else [_CODE + _figure_of_code(chunk)]
         elif m := _FENCE.fullmatch(stripped):
             fence, chunk = m[1] or m[2], [stripped]
         elif (m := _INCLUDE.fullmatch(stripped)) and m[2].lower().endswith(_TEXT_FILES):
@@ -534,11 +534,23 @@ def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] 
     return "\n".join(lines)
 
 
+def _options(chunk: list[str]) -> str:
+    """The options of a code block, such as {r, fig.cap="Loads"} or "#| fig-cap: Loads". "" if its code is not run."""
+    options = " ".join([chunk[0], *(line[2:] for line in chunk[1:] if line.startswith("#|"))])
+    return "" if re.search(r"\beval\s*[=:]\s*(?:FALSE|F|false|no)\b", options) else options
+
+
+def _figure_of_code(chunk: list[str]) -> str:
+    """The label of the figure or table that a code block makes, or its first line if it has only a caption."""
+    options = _options(chunk)
+    label = re.search(r"(?:\blabel\s*[=:]\s*[\"']?|\{\w+[\s,]+)((?:fig|tbl)-[\w.:-]+)", options)
+    return label[1] if label else chunk[0] if re.search(r"\b(?:fig|tbl|tab)[.-]cap\s*[=:]", options) else ""
+
+
 def _child_documents(chunk: list[str]) -> list[str]:
     """The files that knitr puts in the place of a code block: {r, child="methods.qmd"} or "#| child: methods.qmd"."""
-    options = " ".join([chunk[0], *(line[2:] for line in chunk[1:] if line.startswith("#|"))])
-    found = re.search(r"\bchild\s*[=:](.*)", options)
-    if not found or re.search(r"\beval\s*[=:]\s*(?:FALSE|F|false|no)\b", options):
+    found = re.search(r"\bchild\s*[=:](.*)", _options(chunk))
+    if not found:
         return []
     names = [first or second or third for first, second, third in re.findall(
         r"""\"([^\"]+)\"|'([^']+)'|([^\s\"'(),\[\]{}]+)""", found[1])]
@@ -617,6 +629,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     counts: dict[int, tuple[str, int]] = {}  # for each indentation in a list the sign and the number of the last item
     blank = True  # whether the line above is blank or ends another block
     open_blocks: list[str] = []  # the first lines of the blocks ":::" that the line stands in
+    drawn: list[str] = []  # the figures and tables that code would make
 
     while i < len(lines):
         line = lines[i]
@@ -648,7 +661,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             blocks.append(_parse_table(table_lines, above))
             table_lines, above = [], ("", "")
 
-        if stripped == _CODE or stripped.startswith(":::"):
+        if stripped.startswith((_CODE, ":::")):
             parted = len(blocks)
             blank = True
 
@@ -677,7 +690,8 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             blank = True
             continue
 
-        if stripped == _CODE:
+        if stripped.startswith(_CODE):
+            drawn += filter(None, [stripped[1:]])
             i += 1
             continue
 
@@ -787,6 +801,9 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
 
     if not meta:
         log.warning('%s has no YAML header between two lines "---"', qmd_path)
+    if drawn:
+        log.warning("left out with the code that makes them: %d figures or tables, the first one is %s. "
+                    "Save them as files and put these into the text", len(drawn), drawn[0])
     if other := [block.text for block in blocks if re.match(r"\|.*\|$|\+[-=+:]+\+(\s|$)", block.text)]:
         log.warning('printed as text: %d lines with "|", a table needs a line such as "|---|---|" below its headings: %s',
                     len(other), other[0][:80])

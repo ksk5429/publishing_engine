@@ -1315,6 +1315,19 @@ def test_code_blocks_of_every_form_are_left_out():
         "We drove 12 piles.", "Table 1. T", "A", "1"]
 
 
+def test_what_is_left_out_is_named():
+    """A figure that only code would draw, and a paragraph in square brackets: both may belong to the paper."""
+    for chunk, name in (("```{r}\n#| label: fig-a\n#| fig-cap: The load", "fig-a"), ('```{r fig-b, fig.cap="The load"}', "fig-b"),
+                        ("```{python}\n#| label: 'tbl-c.1'\n#| echo: false", "tbl-c.1"), ('```{r, fig.cap = "The load"}', '```{r, fig.cap = "The load"}')):
+        text, log = _log(f"One.\n\n{chunk}\nx\n```\nTwo.\n\n```{{r}}\n#| fig-width: 7\nx\n```")
+        assert "One." in text and "Two." in text and f"makes them: 1 figures or tables, the first one is {name}. Save" in log, (text, log)
+    for chunk in ("```{r}\n#| label: setup\n#| fig-width: 7", "```{r fig-a, eval=FALSE}", "```{r}\n#| label: fig-a\n#| eval: false", "```r"):
+        assert "makes them" not in _log(f"{chunk}\nfig-cap: x\n```")[1], chunk
+    text, log = _log("One.\n\n[The pile was driven, see [1] for more.]\n\n[Two] and [three]\n\n[TODO]\n\n[@doe; @roe]")
+    assert "driven" not in "".join(text) and "[Two] and [three]" in text and "[@doe; @roe]" in text, text
+    assert "2 paragraphs, the first one is [The pile was driven" in log, log
+
+
 def test_blocks_for_other_formats_are_left_out():
     """A block for the web only is not in a Word document, and the title of a callout is no section."""
     for attributes, printed in (('.content-visible when-format="html"', False), ('.content-visible when-format="docx"', True),
