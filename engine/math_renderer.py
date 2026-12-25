@@ -1,7 +1,8 @@
 # This file comes from markdocx 10.0.2 (https://pypi.org/project/markdocx/), markdocx/math_renderer.py.
-# Changed here: the shortcuts \R, \N, \Z, \Q, \C and \operatorname* in _clean_latex; _prepare and _put_in_brackets
-# are new; in the built-in converter, groups are no longer nested, letters are upright, bold or italic as in the
-# source, and accents, lines and texts above a sign have elements of their own.
+# Changed here: _clean_latex with the shortcuts \R, \Z, \Q, \C, the signs inside \text{...} and commands and
+# environments that latex2mathml does not know; _prepare, _put_in_brackets and _finish are new; display equations are
+# converted as such; in the built-in converter, groups are no longer nested, letters are upright, bold or italic as in
+# the source, and accents, lines, boxes, sums and texts above a sign have elements of their own.
 #
 # MIT License
 #
@@ -32,6 +33,7 @@ Chuyển đổi công thức LaTeX thành OMML (Office Math Markup Language)
 
 import logging
 import re
+import unicodedata
 from lxml import etree
 
 import latex2mathml.converter
@@ -45,24 +47,127 @@ _OMML_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 _MATHML_NS = "http://www.w3.org/1998/Math/MathML"
 
 
-def _clean_latex(latex_str):
+# What stands in a pair of braces, with other pairs in it
+_INSIDE = r"((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)"
+_TEXT = re.compile(r"(\\(?:text(?!style|color)\w*|[hmf]box)\s*\{)" + _INSIDE + r"\}")
+# Signs of a text that latex2mathml does not escape or takes for a comment, and what stands for them meanwhile
+_SIGNS = {"<": "\ue000", "&": "\ue001", "%": "\ue002"}
+
+
+def _clean_text(m):
+    """\\text{...} with its signs as they are printed, and with the formulas in it outside of the text."""
+    parts = []
+    for i, part in enumerate(re.split(r"(?<!\\)\$([^$]+)(?<!\\)\$", m[2])):
+        if i % 2:
+            parts.append("{" + part + "}")
+            continue
+        # The braces, and the commands in front of them such as \clap or \textbf, are not printed. "\mu{}" is a sign
+        part = re.sub(r"\\[A-Za-z]+\s*(?=\{)|(?<!\\)[{}]", "", re.sub(r"(\\[A-Za-z]+)\s*(?:\{\s*)?\}", "\\1\x00", part))
+        for n, piece in enumerate(re.split(r"(\\[A-Za-z]+)\s*", part)):  # a sign such as \mu
+            if n % 2:
+                parts.append("{" + piece + "}")
+            elif piece := piece.replace("\x00", ""):
+                piece = re.sub(r"\\([&%_#${}])", r"\1", re.sub(r"\\[ ,;]|~", " ", piece))
+                for typed, sign in (("---", "\u2014"), ("--", "\u2013"), ("``", "\u201c"), ("''", "\u201d")):
+                    piece = piece.replace(typed, sign)
+                parts.append(m[1] + piece.translate(str.maketrans(_SIGNS)) + "}")
+    return parts[0] if len(parts) == 1 else "{" + "".join(parts) + "}" if parts else m[0]
+
+
+_ROWS = r"(\\(?:begin|end)\s*)\{"
+# What latex2mathml does not know or reads in another way, and what stands for it. The order counts
+_CHANGES = [(re.compile(old), new) for old, new in (
+    (r"(?<!\\)%", r"\\%"),  # not a comment: the parser has taken those out
+    (r"(?<!\\)\\$", r"\\ "),  # a space at the end
+    # A label is not printed, and a sign behind \big or \middle has its usual size
+    (r"\\label\s*\{[^{}]*\}|\\(?:nonumber|notag)(?![A-Za-z])", ""),
+    (r"\\[bB]igg?[lrm]?(?:(?=\s*\\)|\s*\{([^{}]+)\})|\\(?:middle|ensuremath)(?![A-Za-z])", r"\1"),
+    (r"(\\(?:under|over)bracket)\s*(?:\[[^\[\]]*\])+", r"\1"),
+    (r"\\AA(?![A-Za-z])", "\u00c5"),
+    (r"\\arg(?![A-Za-z])", r"\\operatorname{arg}"),
+    (r"\\operatorname\*", r"\\operatorname"),
+    (r"(\\operatorname\s*\{[A-Za-z]+)(?:\\[,;: ]|~)(?=[A-Za-z]+\})", "\\1\u2006"),
+    (r"\\genfrac\s*\{\}\s*\{\}\s*\{0pt\}\s*\{\d?\}\s*\{" + _INSIDE + r"\}\s*\{" + _INSIDE + r"\}",
+     r"{{\1} \\atop {\2}}"),
+    (r"\\genfrac\s*\{\(\}\s*\{\)\}\s*\{0pt\}\s*\{\d?\}", r"\\binom"),
+    (r"\\sym(bf|rm|it|cal|bb|frak|sf|tt)(?![A-Za-z])", r"\\math\1"),
+    (r"\\mathscr(?![A-Za-z])", r"\\mathcal"),
+    (r"\\textbf(?=\s*\{[A-Za-z0-9]+\})", r"\\mathbf"),  # a matrix or a vector stays bold
+    (r"\\([RZQC])(?![A-Za-z])", r"\\mathbb{\1}"),  # but not the first letter of a command such as \Rightarrow
+    (r"\\(?:short)?intertext\s*\{" + _INSIDE + r"\}", r"\\text{\1} \\\\ "),
+    # The number of an equation stands below it: the rows of "align" would have numbers of their own
+    (_ROWS + r"(?:aligned|alignedat|split)\}(?:\s*\[[tcb]\]|\s*\{\d+\})?", r"\1{split}"),
+    (_ROWS + r"(?:align|alignat|flalign)\*?\}(?:\s*\{\d+\})?", r"\1{align*}"),
+    (_ROWS + r"(?:gather|multline)(?:e?d|\*)?\}(?:\s*\[[tcb]\])?", r"\1{matrix}"),
+    (r"\\begin\s*\{eqnarray\*?\}", r"\\begin{array}{rcl}"),
+    (r"\\end\s*\{eqnarray\*?\}", r"\\end{array}"),
+    (r"\\begin\s*\{d?rcases\*?\}", r"\\left.\\begin{array}{ll}"),
+    (r"\\end\s*\{d?rcases\*?\}", r"\\end{array}\\right\\}"),
+    (_ROWS + r"d?cases\*?\}", r"\1{cases}"),
+    (_ROWS + r"([pbvBV]?matrix)\*\}(?:\s*\[[lcr]\])?", r"\1{\2}"),
+    # The distance behind the end of a row, an empty cell at the end of the last one, and a "[" at the beginning
+    (r"\\\\\*?(?:\s*\[\s*-?[\d.]+\s*[a-z]+\s*\])?", r"\\\\ "),
+    (r"&\s*(?=\\end\s*\{)", r"&{} "),
+    (r"(\\begin\s*\{(?:align\*|split|cases|[pbvBV]?matrix)\})\s*(?=\[)", r"\1{}"),
+)]
+# The columns of a table, such as {@{}l|*{2}{c}@{}}
+_COLUMNS = re.compile(r"(\\begin\s*\{array\})\s*(?:\[[^\[\]]*\]\s*)?\{" + _INSIDE + r"\}")
+_BETWEEN = re.compile(r"([@!<>])\s*\{" + _INSIDE + r"\}")
+_SPACE = re.compile(r"\\[hv]space\*?\s*\{[^{}]*\}|\\extracolsep\s*\{[^{}]*\}|\\(?:q?quad|fill|hfill|[ ,;:!])|[\s{}~]")
+# An environment or a pair of braces without another one in it
+_INNERMOST = re.compile(r"\\begin\s*\{[^{}]*\}(?:(?!\\begin|\\end).)*\\end\s*\{[^{}]*\}|\\[&{}]|(?<!\\begin)(?<!\\end)\{[^{}]*\}",
+                        re.DOTALL)
+
+
+def _columns(m):
+    """The columns of a table as latex2mathml knows them, with l, c, r and lines alone: "*{2}{c}@{}p{3cm}" is "ccl"."""
+    for sign, between in _BETWEEN.findall(m[2]):
+        if sign in "@!" and (between := _SPACE.sub("", between)):
+            logger.warning("not printed, because it stands between the columns of an array: %s", between)
+    columns, before = _BETWEEN.sub("", m[2]), ""
+    while columns != before:
+        before = columns
+        columns = re.sub(r"\*\s*\{\s*(\d{1,2})\s*\}\s*(?:\{([^{}]*)\}|(\w))", lambda n: (n[2] or n[3]) * int(n[1]), columns)
+    columns = re.sub(r"[wW]\s*\{\s*(\w)\s*\}\s*\{[^{}]*\}", r"\1", columns)  # with a width
+    columns = re.sub(r"[pmbX]\s*\{[^{}]*\}|X", "l", columns)
+    return m[1] + "{" + re.sub(r"[^lcr|]", "", columns) + "}"
+
+
+def _clean_latex(latex_str, display=False):
     """
     Clean/normalize LaTeX string for latex2mathml compatibility.
     """
     s = latex_str.strip()
-
-    s = s.replace(r"\operatorname*", r"\operatorname")
-
-    # Normalize common shortcuts, but not the first letter of a command such as \Rightarrow
-    return re.sub(r"\\([RNZQC])(?![A-Za-z])", r"\\mathbb{\1}", s)
+    for old, new in _CHANGES:
+        s = old.sub(new, s)
+    s = _COLUMNS.sub(_columns, s)
+    s = _TEXT.sub(_clean_text, s)
+    if display:  # rows without an environment stand below each other as well
+        outside, before = s, ""
+        while outside != before:
+            outside, before = _INNERMOST.sub("", outside), outside
+        if "&" in outside or re.search(r"\\\\\s*\S", outside):
+            name = "split" if "&" in outside else "matrix"
+            s = rf"\begin{{{name}}}{s}\end{{{name}}}"
+    return s
 
 
 _SPACES = {"0.167em": "\u2009", "0.222em": "\u2005", "0.278em": "\u2005", "0.333em": "\u2004", "0.5em": "\u2002",
            "1em": "\u2003", "2em": "\u2003\u2003"}
+_EMS = {"em": 1, "ex": 0.43, "mu": 1 / 18, "pt": 0.1, "px": 0.075, "mm": 0.285, "cm": 2.85, "in": 7.2}
 # Signs above a letter, and the signs that Word sets as an accent
 _ACCENTS = {"^": "\u0302", "~": "\u0303", "\u02d9": "\u0307", "\u00a8": "\u0308", "\u2192": "\u20d7",
             "\u02c7": "\u030c", "\u02d8": "\u0306", "\u00b4": "\u0301", "`": "\u0300", "\u02da": "\u030a"}
 _BRACKETS = {("(", ")"), ("[", "]"), ("{", "}"), ("|", "|"), ("\u2016", "\u2016")}
+# Names with their limits below them in a display equation
+_LIMITS = {"lim", "limsup", "liminf", "max", "min", "sup", "inf", "argmax", "argmin", "det", "gcd", "Pr"}
+
+
+def _space(width):
+    """Spaces of about this width, but "" for a line break, a depth or a negative width."""
+    size = re.fullmatch(r"(\d+\.?\d*|\.\d+)\s*([a-z]+)", width)
+    ems = float(size[1]) * _EMS.get(size[2], 1) if size else 0
+    return _SPACES.get(width) or "\u2003" * round(ems) or ("\u2002" if ems > 0.35 else "\u2009" if ems else "")
 
 
 def _put_in_brackets(opening, closing):
@@ -78,18 +183,51 @@ def _put_in_brackets(opening, closing):
     row.insert(first, fenced)
 
 
-def _prepare(mathml):
+def _is_name(el):
+    """Whether it is a name such as log or max, and not a variable or a sign."""
+    return el.tag == f"{{{_MATHML_NS}}}mi" and len(el.text or "") > 1 and el.text.replace("\u2006", "").isalpha()
+
+
+def _set_names_apart(root):
+    """A thin space between a name and the letter or number beside it, as LaTeX has it in "2 log x"."""
+    for name in [el for el in root.iter() if _is_name(el)]:
+        whole = name
+        while whole.getparent() is not None and _local(whole.getparent().tag)[:4] in ("msub", "msup", "mund", "move") \
+                and whole.getparent()[0] is whole:  # its limits belong to it
+            whole = whole.getparent()
+        for beside, at in ((whole.getnext(), -1), (whole.getprevious(), 0)):
+            step = 0 if at else -1
+            while beside is not None and len(beside) and _local(beside.tag) not in ("mtable", "mfenced"):
+                beside = beside[step]
+            if beside is not None and _local(beside.tag) in ("mi", "mn") and beside.text and (at or not _is_name(beside)):
+                space = etree.Element(f"{{{_MATHML_NS}}}mtext")
+                space.text = "\u2009"
+                whole.addnext(space) if at else whole.addprevious(space)
+
+
+def _prepare(mathml, display=False):
     """Write in another way what the step from MathML to OMML would lose or draw wrongly."""
     # latex2mathml writes the upright d of \\mathrm{d} as a number
     mathml = re.sub(r"<mi>(&#x000[4-7][0-9A-F];)</mi>", r'<mi mathvariant="normal">\1</mi>', mathml)
     root = etree.fromstring(mathml)
+    for el in root.iter():
+        el.text = (el.text or "").translate(str.maketrans({other: sign for sign, other in _SIGNS.items()}))
     for el in list(root.iter()):
         tag, text, before, after = _local(el.tag), el.text or "", el.getprevious(), el.getnext()
-        if tag == "mspace" and el.get("width") in _SPACES:
-            el.text = _SPACES[el.attrib.pop("width")]
-            el.tag = f"{{{_MATHML_NS}}}mtext"
+        if tag == "msub" and display and re.sub(r"\s", "", "".join(el[0].itertext())) in _LIMITS:
+            el.tag = f"{{{_MATHML_NS}}}munder"
+        if tag == "mpadded" and "".join(el.itertext()) == "\u29f8" and after is not None and after.text:  # \not
+            after.text = unicodedata.normalize("NFC", after.text[0] + "\u0338" + after.text[1:])
+            el.getparent().remove(el)
+        elif tag == "mspace" and (space := _space(el.get("width", ""))):
+            el.tag, el.text = f"{{{_MATHML_NS}}}mtext", space
+            el.attrib.clear()
         elif tag == "mtext":  # several spaces, or the end of a line, are one space as in LaTeX
             el.text = re.sub(r"\s+", "\u00a0", text)
+        elif tag == "mi" and text == "~":  # \sim, a relation with spaces around it
+            el.tag, el.text = f"{{{_MATHML_NS}}}mo", "\u223c"
+        elif tag == "mi" and "\u0391" <= text <= "\u03a9" and not el.get("mathvariant"):  # as in LaTeX
+            el.set("mathvariant", "normal")
         elif tag == "mo" and len(text) > 1 and text.replace("\u2006", "").isalpha():  # a name such as lim or max
             el.tag = f"{{{_MATHML_NS}}}mi"
             el.attrib.clear()
@@ -104,15 +242,17 @@ def _prepare(mathml):
         elif (tag == "mtable" or tag == "mfrac" and el.get("linethickness") == "0") \
                 and before is not None and after is not None and (before.text, after.text) in _BRACKETS:
             _put_in_brackets(before, after)
+    _set_names_apart(root)
     return etree.tostring(root, encoding="unicode")
 
 
-def latex_to_mathml(latex_str):
+def latex_to_mathml(latex_str, display=False):
     """
     Convert LaTeX math string to MathML XML string.
 
     Args:
         latex_str: LaTeX math expression (without $ delimiters)
+        display: whether it is a display equation, with the limits of a sum above and below the sign
 
     Returns:
         MathML XML string, or None on failure
@@ -120,10 +260,10 @@ def latex_to_mathml(latex_str):
     if not latex_str or not latex_str.strip():
         return None
 
-    cleaned = _clean_latex(latex_str)
+    cleaned = _clean_latex(latex_str, display)
 
     try:
-        return _prepare(latex2mathml.converter.convert(cleaned))
+        return _prepare(latex2mathml.converter.convert(cleaned, display="block" if display else "inline"), display)
     except Exception as e:
         logger.warning(f"latex2mathml failed for: {latex_str!r} → {e}")
         return None
@@ -182,7 +322,7 @@ def _mathml_to_omml(mathml_str):
     # Try Microsoft's XSLT first (produces best results)
     result = _mathml_to_omml_xslt(mathml_str)
     if result is not None:
-        return result
+        return _finish(result, mathml_str)
 
     # Fallback: custom converter
     try:
@@ -199,10 +339,40 @@ def _mathml_to_omml(mathml_str):
             parent = inner.getparent()
             at = parent.index(inner)
             parent[at:at + 1] = list(inner)
-        return omml
+        return _finish(omml, mathml_str)
     except Exception as e:
         logger.warning(f"MathML→OMML conversion failed: {e}")
         return None
+
+
+def _finish(omml, mathml_str):
+    """What neither of the two ways to OMML does: columns as in "align", and braces as wide as what they span."""
+    tables = [table for table in etree.fromstring(mathml_str.encode("utf-8")).iter(f"{{{_MATHML_NS}}}mtable")
+              if len(table[0]) > 1]
+    matrices = [matrix for matrix in omml.iter(f"{{{_OMML_NS}}}m")
+                if len(matrix.find(f"{{{_OMML_NS}}}mr")) > 1]
+    for table, matrix in zip(tables, matrices) if len(tables) == len(matrices) else ():
+        columns = matrix.find(f".//{{{_OMML_NS}}}mcs")
+        columns[:] = [_make_omml("mc") for _ in table[0]]
+        if [cell.get("columnalign") for cell in table[0]] == ["right", "left"]:  # as wide as in "a = b"
+            for name, value in (("cGpRule", "3"), ("cGp", "60")):
+                gap = _make_omml(name)
+                gap.set(f"{{{_OMML_NS}}}val", value)
+                columns.addprevious(gap)
+        for column, cell in zip(columns, table[0]):
+            properties = etree.SubElement(column, f"{{{_OMML_NS}}}mcPr")
+            for name, value in (("count", "1"), ("mcJc", cell.get("columnalign", "center"))):
+                etree.SubElement(properties, f"{{{_OMML_NS}}}{name}").set(f"{{{_OMML_NS}}}val", value)
+    for name, sign, place, other in (("limLow", "\u23df", "bot", "top"), ("limUpp", "\u23de", "top", "bot")):
+        for limit in list(omml.iter(f"{{{_OMML_NS}}}{name}")):
+            base, around = limit.find(f"{{{_OMML_NS}}}e"), limit.find(f"{{{_OMML_NS}}}lim")
+            if "".join(around.itertext()).strip() == sign:
+                limit.tag = f"{{{_OMML_NS}}}groupChr"
+                properties = _make_omml("groupChrPr")
+                for part, value in (("chr", sign), ("pos", place), ("vertJc", other)):
+                    etree.SubElement(properties, f"{{{_OMML_NS}}}{part}").set(f"{{{_OMML_NS}}}val", value)
+                limit[:] = [properties, base]
+    return omml
 
 
 def _make_omml(tag, text=None):
@@ -261,97 +431,14 @@ def _convert_mathml_element(elem):
         return omath
 
     elif tag == "mrow":
-        # Detect matrix pattern: mo(delimiter) + mtable + mo(delimiter)
-        # latex2mathml produces this for pmatrix, bmatrix, vmatrix, etc.
-        children = list(elem)
-        child_tags = [_local(c.tag) for c in children]
-
-        # Pattern 1: mo + mtable + mo  (pmatrix, bmatrix, vmatrix, Bmatrix, Vmatrix)
-        if child_tags == ["mo", "mtable", "mo"]:
-            open_delim = _get_text(children[0]) or "("
-            close_delim = _get_text(children[2]) or ")"
-            d = etree.Element(f"{{{_OMML_NS}}}d")
-            dPr = etree.SubElement(d, f"{{{_OMML_NS}}}dPr")
-            begChr = etree.SubElement(dPr, f"{{{_OMML_NS}}}begChr")
-            begChr.set(f"{{{_OMML_NS}}}val", open_delim)
-            endChr = etree.SubElement(dPr, f"{{{_OMML_NS}}}endChr")
-            endChr.set(f"{{{_OMML_NS}}}val", close_delim)
-            e_elem = etree.SubElement(d, f"{{{_OMML_NS}}}e")
-            mtable_omml = _convert_mathml_element(children[1])
-            if mtable_omml is not None:
-                e_elem.append(mtable_omml)
-            return d
-
-        # Pattern 2: mo + mtable  (cases — only opening delimiter)
-        if child_tags == ["mo", "mtable"]:
-            open_delim = _get_text(children[0]) or "{"
-            d = etree.Element(f"{{{_OMML_NS}}}d")
-            dPr = etree.SubElement(d, f"{{{_OMML_NS}}}dPr")
-            begChr = etree.SubElement(dPr, f"{{{_OMML_NS}}}begChr")
-            begChr.set(f"{{{_OMML_NS}}}val", open_delim)
-            endChr = etree.SubElement(dPr, f"{{{_OMML_NS}}}endChr")
-            endChr.set(f"{{{_OMML_NS}}}val", "")
-            e_elem = etree.SubElement(d, f"{{{_OMML_NS}}}e")
-            mtable_omml = _convert_mathml_element(children[1])
-            if mtable_omml is not None:
-                e_elem.append(mtable_omml)
-            return d
-
-        # Pattern 3: mixed content containing mo + mtable (e.g. I = (matrix))
-        # Detect mtable surrounded by mo delimiters within a larger mrow
-        mtable_idx = None
-        for i, t in enumerate(child_tags):
-            if t == "mtable":
-                mtable_idx = i
-                break
-
-        if mtable_idx is not None:
-            # Check for delimiter mo before and/or after the mtable
-            has_open = (mtable_idx > 0 and child_tags[mtable_idx - 1] == "mo")
-            has_close = (mtable_idx < len(child_tags) - 1 and child_tags[mtable_idx + 1] == "mo")
-
-            if has_open or has_close:
-                group = etree.Element(f"{{{_OMML_NS}}}oMath")
-                # Convert children before the opening delimiter
-                start = (mtable_idx - 1) if has_open else mtable_idx
-                for child in children[:start]:
-                    result = _convert_mathml_element(child)
-                    if result is not None:
-                        _append_flattened(group, result)
-
-                # Build the delimiter-wrapped matrix
-                open_delim = _get_text(children[mtable_idx - 1]) if has_open else ""
-                close_delim = _get_text(children[mtable_idx + 1]) if has_close else ""
-
-                d = etree.Element(f"{{{_OMML_NS}}}d")
-                dPr = etree.SubElement(d, f"{{{_OMML_NS}}}dPr")
-                begChr = etree.SubElement(dPr, f"{{{_OMML_NS}}}begChr")
-                begChr.set(f"{{{_OMML_NS}}}val", open_delim or "")
-                endChr_el = etree.SubElement(dPr, f"{{{_OMML_NS}}}endChr")
-                endChr_el.set(f"{{{_OMML_NS}}}val", close_delim or "")
-                e_elem = etree.SubElement(d, f"{{{_OMML_NS}}}e")
-                mtable_omml = _convert_mathml_element(children[mtable_idx])
-                if mtable_omml is not None:
-                    e_elem.append(mtable_omml)
-                group.append(d)
-
-                # Convert children after the closing delimiter
-                end = (mtable_idx + 2) if has_close else (mtable_idx + 1)
-                for child in children[end:]:
-                    result = _convert_mathml_element(child)
-                    if result is not None:
-                        _append_flattened(group, result)
-                return group
-
-        # Default: group — just convert children sequentially
         group = etree.Element(f"{{{_OMML_NS}}}oMath")
-        for child in children:
+        for child in elem:
             result = _convert_mathml_element(child)
             if result is not None:
                 _append_flattened(group, result)
         return group
 
-    elif tag in ("mi", "mn", "mo", "mtext"):
+    elif tag in ("mi", "mn", "mo", "mtext") and not len(elem):  # \mathrel{...} is an "mo" with other elements in it
         text = (elem.text or "").strip(" \t\r\n")  # other spaces belong to the formula
         if not text:
             return None
@@ -419,6 +506,23 @@ def _convert_mathml_element(elem):
             if base_content is not None:
                 e_elem.append(base_content)
         return rad
+
+    elif tag in ("msub", "msup", "msubsup", "munder", "mover", "munderover") and _get_text(elem[0]) in _NARY:
+        # A sum, a product or an integral: the limits stand beside the sign, or above and below it
+        nary = etree.Element(f"{{{_OMML_NS}}}nary")
+        naryPr = etree.SubElement(nary, f"{{{_OMML_NS}}}naryPr")
+        parts = dict(zip(("sub", "sup") if tag in ("msubsup", "munderover") else
+                         ("sub",) if tag in ("msub", "munder") else ("sup",), list(elem)[1:]))
+        for name, value in (("chr", _get_text(elem[0])), ("limLoc", "undOvr" if tag[1] in "uo" else "subSup"), ("grow", "1"),
+                            ("subHide", "0" if "sub" in parts else "1"), ("supHide", "0" if "sup" in parts else "1")):
+            etree.SubElement(naryPr, f"{{{_OMML_NS}}}{name}").set(f"{{{_OMML_NS}}}val", value)
+        for name in ("sub", "sup"):
+            part = etree.SubElement(nary, f"{{{_OMML_NS}}}{name}")
+            content = _convert_mathml_element(parts[name]) if name in parts else None
+            if content is not None:
+                part.append(content)
+        etree.SubElement(nary, f"{{{_OMML_NS}}}e")
+        return nary
 
     elif tag == "msup":
         children = list(elem)
@@ -525,44 +629,19 @@ def _convert_mathml_element(elem):
         children = list(elem)
         if len(children) < 3:
             return None
-        # nary (summation, product, integral, etc.) or limLow+sup
-        base_text = _get_text(children[0])
-        nary_chars = {"∑", "∏", "∫", "∬", "∭", "⋃", "⋂", "⋁", "⋀"}
-        if base_text in nary_chars:
-            nary = etree.Element(f"{{{_OMML_NS}}}nary")
-            naryPr = etree.SubElement(nary, f"{{{_OMML_NS}}}naryPr")
-            chr_el = etree.SubElement(naryPr, f"{{{_OMML_NS}}}chr")
-            chr_el.set(f"{{{_OMML_NS}}}val", base_text)
-            sub = etree.SubElement(nary, f"{{{_OMML_NS}}}sub")
-            sub_c = _convert_mathml_element(children[1])
-            if sub_c is not None:
-                sub.append(sub_c)
-            sup = etree.SubElement(nary, f"{{{_OMML_NS}}}sup")
-            sup_c = _convert_mathml_element(children[2])
-            if sup_c is not None:
-                sup.append(sup_c)
-            e_elem = etree.SubElement(nary, f"{{{_OMML_NS}}}e")
-            return nary
-        else:
-            # Generic: use limLow then wrap in sSup
-            limLow = etree.Element(f"{{{_OMML_NS}}}limLow")
-            e_elem = etree.SubElement(limLow, f"{{{_OMML_NS}}}e")
-            base = _convert_mathml_element(children[0])
+        # Something below the base, and something above both
+        limLow = etree.Element(f"{{{_OMML_NS}}}limLow")
+        limUpp = etree.Element(f"{{{_OMML_NS}}}limUpp")
+        for limit, child in ((limLow, children[1]), (limUpp, children[2])):
+            e_elem = etree.SubElement(limit, f"{{{_OMML_NS}}}e")
+            base = _convert_mathml_element(children[0]) if limit is limLow else limLow
             if base is not None:
                 e_elem.append(base)
-            lim = etree.SubElement(limLow, f"{{{_OMML_NS}}}lim")
-            lim_c = _convert_mathml_element(children[1])
-            if lim_c is not None:
-                lim.append(lim_c)
-            # Wrap in sSup for the overscript
-            sSup = etree.Element(f"{{{_OMML_NS}}}sSup")
-            e2 = etree.SubElement(sSup, f"{{{_OMML_NS}}}e")
-            e2.append(limLow)
-            sup = etree.SubElement(sSup, f"{{{_OMML_NS}}}sup")
-            sup_c = _convert_mathml_element(children[2])
-            if sup_c is not None:
-                sup.append(sup_c)
-            return sSup
+            lim = etree.SubElement(limit, f"{{{_OMML_NS}}}lim")
+            content = _convert_mathml_element(child)
+            if content is not None:
+                lim.append(content)
+        return limUpp
 
     elif tag == "mfenced":
         # Delimiters: parentheses, brackets, braces, cases, etc.
@@ -623,10 +702,6 @@ def _convert_mathml_element(elem):
                             e_elem.append(_omml_run(cell_elem.text.strip()))
         return m
 
-    elif tag == "mspace":
-        # An em space, but no gap for a line break, a depth or a negative width
-        return _omml_run("\u2003") if re.match(r"[\d.]", elem.get("width", "")) else None
-
     elif tag == "mpadded":
         # Just process children
         group = etree.Element(f"{{{_OMML_NS}}}oMath")
@@ -646,13 +721,33 @@ def _convert_mathml_element(elem):
         return group
 
     elif tag == "menclose":
-        # Treat as grouping
-        group = etree.Element(f"{{{_OMML_NS}}}oMath")
+        # \boxed, or \cancel: a box without its sides and with a line through it
+        box = etree.Element(f"{{{_OMML_NS}}}borderBox")
+        boxPr = etree.SubElement(box, f"{{{_OMML_NS}}}borderBoxPr")
+        notation = elem.get("notation", "")
+        for name, there in (*((side, "box" not in notation) for side in ("hideTop", "hideBot", "hideLeft", "hideRight")),
+                            ("strikeH", "horizontalstrike" in notation), ("strikeBLTR", "updiagonalstrike" in notation),
+                            ("strikeTLBR", "downdiagonalstrike" in notation)):
+            if there:
+                etree.SubElement(boxPr, f"{{{_OMML_NS}}}{name}").set(f"{{{_OMML_NS}}}val", "1")
+        e_elem = etree.SubElement(box, f"{{{_OMML_NS}}}e")
         for child in elem:
             result = _convert_mathml_element(child)
             if result is not None:
-                _append_flattened(group, result)
-        return group
+                e_elem.append(result)
+        return box
+
+    elif tag == "mphantom":
+        # \phantom: the space that something takes, without a sign
+        phantom = etree.Element(f"{{{_OMML_NS}}}phant")
+        phantomPr = etree.SubElement(phantom, f"{{{_OMML_NS}}}phantPr")
+        etree.SubElement(phantomPr, f"{{{_OMML_NS}}}show").set(f"{{{_OMML_NS}}}val", "0")
+        e_elem = etree.SubElement(phantom, f"{{{_OMML_NS}}}e")
+        for child in elem:
+            result = _convert_mathml_element(child)
+            if result is not None:
+                e_elem.append(result)
+        return phantom
 
     else:
         # Unknown tag — try to process children or text
@@ -668,6 +763,9 @@ def _convert_mathml_element(elem):
         return None
 
 
+_NARY = {"∑", "∏", "∐", "∫", "∬", "∭", "∮", "⋃", "⋂", "⋁", "⋀", "⨁", "⨂", "⨀"}
+
+
 def _get_text(elem):
     """Get all text content from a MathML element recursively."""
     texts = []
@@ -680,17 +778,18 @@ def _get_text(elem):
     return "".join(texts).strip()
 
 
-def latex_to_omml(latex_str):
+def latex_to_omml(latex_str, display=False):
     """
     Convert LaTeX math to an OMML element that can be inserted into a DOCX paragraph.
 
     Args:
         latex_str: LaTeX math expression (without $ delimiters)
+        display: whether it is a display equation
 
     Returns:
         lxml Element (OMML oMath), or None on failure
     """
-    mathml = latex_to_mathml(latex_str)
+    mathml = latex_to_mathml(latex_str, display)
     if mathml is None:
         return None
 
@@ -708,7 +807,7 @@ def latex_to_omml_para(latex_str):
     Returns:
         lxml Element (OMML oMathPara), or None on failure
     """
-    omath = latex_to_omml(latex_str)
+    omath = latex_to_omml(latex_str, display=True)
     if omath is None:
         return None
 

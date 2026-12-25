@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from docx_engine import DocxBuilder
+from docx_engine import DocxBuilder, find_picture
 from qmd_parser import authors_from_meta, parse_qmd, title_from_meta
 from render_paper import inline_formatter, load_bib, take_sections
 
@@ -40,13 +40,18 @@ def render_figures_tables(paper_name: str) -> Path:
     inline = inline_formatter(meta, own, blocks, load_bib(paper_dir, meta))
 
     title = title_from_meta(meta, paper_dir.name)
+    found = {"figures": any(block.type == "figure" for block in blocks),
+             "tables": any(block.type == "table" and block.headers for block in blocks)}
+    found = " and ".join(name for name, there in found.items() if there)
+    if not found:
+        log.warning("%s: no figures and no tables, the document is empty", paper_name)
     b = DocxBuilder(
-        title=f"Figures and Tables — {title[:60]}" + ("..." if len(title) > 60 else ""),
+        title=f"Figures and Tables — {title}",
         authors=authors_from_meta(meta),
-        running_header=f"Figures & Tables — {paper_dir.name}",
-        abstract="This companion document contains all figures and tables for the manuscript, "
-                 "presented at full page width for review. Figure and table numbers correspond "
-                 "to those cited in the main text.",
+        running_header=f"Figures & Tables — {title[:55] + '...' if len(title) > 55 else title}",
+        abstract=f"This companion document contains the {found} of the manuscript, presented at full page "
+                 "width for review. Their numbers correspond to those cited in the main text." if found else "",
+        contents=False,  # it would list headings, and there are none
     )
 
     fig_count = 0
@@ -55,10 +60,10 @@ def render_figures_tables(paper_name: str) -> Path:
     for block in blocks:
         if block.type == "figure":
             fig_count += 1
-            fig_path = paper_dir / block.path
-            if fig_count + tbl_count > 1:  # the first one stands on the page behind the contents
+            if fig_count + tbl_count > 1:  # the first one stands on the page behind the title
                 b.page_break()
-            b.figure(fig_path, inline(block.caption), width=6.3)
+            b.figure(find_picture(paper_dir, block.path), inline(block.caption), width=6.3,
+                     numbered=block.numbered)
 
         elif block.type == "table" and block.headers:
             tbl_count += 1
@@ -66,7 +71,7 @@ def render_figures_tables(paper_name: str) -> Path:
                 b.page_break()
             b.table([inline(h) for h in block.headers],
                     [[inline(cell) for cell in row] for row in block.rows],
-                    caption_text=inline(block.caption))
+                    caption_text=inline(block.caption), numbered=block.numbered)
 
     out_dir = paper_dir / "_output"
     out_dir.mkdir(parents=True, exist_ok=True)

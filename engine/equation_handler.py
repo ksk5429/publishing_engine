@@ -64,12 +64,8 @@ def _name_unknown_commands(latex: str, omml: etree._Element) -> None:
 def _try_markdocx(latex: str) -> etree._Element | None:
     """Use markdocx's MathML→OMML converter (pure Python)."""
     try:
-        from math_renderer import latex_to_omml_para, latex_to_omml
-        result = latex_to_omml_para(latex)
-        if result is not None:
-            return _fill_gaps(result)
-        result = latex_to_omml(latex)
-        return _fill_gaps(result)
+        from math_renderer import latex_to_omml_para
+        return _fill_gaps(latex_to_omml_para(latex))
     except Exception as e:
         log.debug("markdocx math_renderer failed: %s", e)
         return None
@@ -137,7 +133,6 @@ def _try_pandoc(latex: str) -> etree._Element | None:
             doc = Document(str(docx_path))
         except Exception:
             return None
-        ns = {"m": OMML_NS}
         for p in doc.paragraphs:
             found = p._p.findall(f".//{{{OMML_NS}}}oMathPara")
             if found:
@@ -156,8 +151,7 @@ def add_equation(doc: Document, latex: str, eq_num: int) -> bool:
         return False
 
     # Try markdocx first (fast, pure Python), then pandoc (subprocess).
-    # markdocx does not know "aligned"; inside one equation "split" means the same.
-    omml = _try_markdocx(clean.replace("{aligned}", "{split}"))
+    omml = _try_markdocx(clean)
     if omml is None:
         log.debug("markdocx failed for eq %d, trying pandoc...", eq_num)
         omml = _try_pandoc(clean)

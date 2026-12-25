@@ -29,9 +29,12 @@ Usage by per-paper renderers:
 from __future__ import annotations
 
 import logging
+import os
 import re
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
+from urllib.parse import unquote
 
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
@@ -59,7 +62,39 @@ RED = RGBColor(0xC6, 0x28, 0x28)
 HEADER_FILL = "D9E1F2"
 ALT_ROW_FILL = "F5F7FB"
 
+MAX_FIGURE_HEIGHT = 8.0  # inches. The page has 9 between its margins, and the caption needs some of them
+_UNITS = {"in": 1, "cm": 1 / 2.54, "mm": 1 / 25.4, "pt": 1 / 72, "pc": 1 / 6, "px": 1 / 96, "": 1 / 96}
+
 log = logging.getLogger("docx_engine")
+
+
+def find_picture(folder: Path, typed: str) -> Path:
+    """The file of a picture. As in Quarto its path may have "%20" for a space, stand between "<" and ">", or have a
+    title in quotes behind it."""
+    typed = re.sub(r"""\s+(["']).*\1$""", "", typed.strip())
+    typed = re.sub(r"^<(.*)>$", r"\1", typed)
+    path = Path(folder) / typed
+    return path if os.path.exists(path) else Path(folder) / unquote(typed)
+
+
+def _picture(path: Path) -> str | BytesIO:
+    """A picture for Word. A PDF is drawn as a PNG, if there is none of the same name that is as new."""
+    if path.suffix.lower() != ".pdf":
+        return str(path)
+    png = path.with_suffix(".png")
+    if png.exists() and png.stat().st_mtime > path.stat().st_mtime - 60:  # one script may write both
+        return str(png)
+    import pymupdf
+    with pymupdf.open(str(path)) as doc:
+        return BytesIO(doc[0].get_pixmap(dpi=200).tobytes("png"))
+
+
+def _inches(size: str, whole: float) -> float:
+    """A size such as "80%", "4in" or "300px" in inches, 0 if it is none. `whole` is 100 %."""
+    m = re.fullmatch(r"([\d.]+)\s*(%|[a-z]*)", size.strip().lower())
+    if not m or m[2] not in ("%", *_UNITS) or m[1].count(".") > 1 or m[1] == ".":
+        return 0
+    return float(m[1]) * (whole / 100 if m[2] == "%" else _UNITS[m[2]])
 
 
 def _add_text(p, text: str, size, italic: bool | None = None, bold: bool | None = None,
@@ -157,6 +192,7 @@ class DocxBuilder:
         keywords: list[str] | None = None,
         highlights: list[str] | None = None,
         abstract_revised_by: str = "",
+        contents: bool = True,
     ):
         self.doc = Document()
         self.title = title
@@ -173,6 +209,8 @@ class DocxBuilder:
         self._ins_num = 0
         self._configure()
         self._title_page()
+        if contents:
+            self._table_of_contents()
 
     def _configure(self):
         section = self.doc.sections[0]
@@ -213,11 +251,12 @@ class DocxBuilder:
 
         self.doc.add_paragraph()  # spacer
 
-        # Build affiliation map: unique affiliations → letter labels (a, b, c...)
+        # Build affiliation map: unique affiliations → letter labels (a, b, c... and aa, bb... behind z)
         affil_map: dict[str, str] = {}
         for au in self.authors:
             for aff in as_list(au.get("affiliation")):
-                affil_map.setdefault(aff, chr(ord("a") + len(affil_map)))
+                n = len(affil_map)
+                affil_map.setdefault(aff, chr(ord("a") + n % 26) * (n // 26 + 1))
 
         # Author names in single line: "Name^a, Name^a,*"
         p = self.doc.add_paragraph()
@@ -333,7 +372,8 @@ class DocxBuilder:
 
         self.doc.add_page_break()
 
-        # ── Table of Contents field (user updates in Word via F9) ──
+    def _table_of_contents(self):
+        """A field that the user updates in Word (F9). The contents then stand in the place of the hint."""
         p = self.doc.add_paragraph()
         p.paragraph_format.first_line_indent = Pt(0)
         r = p.add_run("Table of Contents")
@@ -362,12 +402,15 @@ class DocxBuilder:
         r._r.append(instr)
         r._r.append(fld_sep)
         toc_para._p.append(placeholder_r)
-        r._r.append(fld_end)
+        toc_para.add_run()._r.append(fld_end)
 
         self.doc.add_page_break()
 
-    def heading(self, text: str, level: int = 1, numbered: bool = True) -> str:
-        if numbered and level <= 3:
+    def heading(self, text: str, level: int = 1, numbered: bool = True, number: str | None = None) -> str:
+        """Add a heading. It has the given number, such as "2.1", else the next one of its level."""
+        if number and numbered and level <= 3:
+            display = f"{number}. {text}"
+        elif numbered and level <= 3:
             if level == 1:
                 self._section_counters[0] += 1
                 self._section_counters[1] = 0
@@ -428,33 +471,35 @@ class DocxBuilder:
             ins.append(r._r)
 
     def figure(self, path: str | Path, caption_text: str,
-               width: float = 6.5) -> str:
-        self._fig_num += 1
-        label = f"Fig. {self._fig_num}"
-        path = Path(path)
-        if path.suffix.lower() == ".pdf":
-            png = path.with_suffix(".png")
-            if png.exists():
-                path = png
-            else:
-                try:
-                    import fitz
-                    doc = fitz.open(str(path))
-                    pix = doc[0].get_pixmap(dpi=200)
-                    pix.save(str(png))
-                    doc.close()
-                    path = png
-                except Exception:
-                    pass
-        if path.exists() and path.suffix.lower() in (".png", ".jpg", ".jpeg"):
-            p = self.doc.add_paragraph()
-            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            p.paragraph_format.first_line_indent = Pt(0)
-            p.paragraph_format.keep_with_next = True  # the caption does not go to the next page alone
-            run = p.add_run()
-            run.add_picture(str(path), width=Inches(width))
+               width: float = 6.5, size: dict[str, str] | None = None, numbered: bool = True) -> str:
+        """Add a picture, and its caption if it has a number. `size` is what the author wrote: {"width": "80%"}."""
+        self._fig_num += numbered
+        label = f"Fig. {self._fig_num}" if numbered else ""
+        path, size = Path(path), size or {}
+        p = self.doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.first_line_indent = Pt(0)
+        p.paragraph_format.keep_with_next = numbered  # the caption does not go to the next page alone
+        problem = "" if os.path.exists(path) else "there is no such file"  # Path.exists() stops at a long name
+        try:
+            picture = problem or p.add_run().add_picture(_picture(path))
+        except ImportError:
+            problem = "a PDF picture needs the package PyMuPDF, or a PNG of the same name that is not older"
+        except Exception as e:  # python-docx has no common class for the faults of a file
+            problem = f"it is damaged or no PNG, JPEG or PDF file ({type(e).__name__})"
+        if problem:
+            p._p.getparent().remove(p._p)
+            log.warning("a placeholder stands for %s: %s", path, problem)
+            self.paragraph(f"[{label} placeholder: {path.name}]".replace("[ ", "["), indent=False, italic=True)
         else:
-            self.paragraph(f"[{label} placeholder: {path.name}]", indent=False, italic=True)
+            shape = picture.height / picture.width
+            high = _inches(size.get("height", ""), MAX_FIGURE_HEIGHT)
+            wide = _inches(size.get("width", ""), width) or high / shape or width
+            high = high or wide * shape
+            smaller = min(1, width / wide, MAX_FIGURE_HEIGHT / high)
+            picture.width, picture.height = Inches(wide * smaller), Inches(high * smaller)
+        if not numbered:
+            return label
         p = self.doc.add_paragraph()
         p.paragraph_format.first_line_indent = Pt(0)
         p.paragraph_format.space_before = Pt(4)
@@ -570,6 +615,8 @@ class DocxBuilder:
             if "max_figures" in limits and stats["figures"] > limits["max_figures"]:
                 violations.append(f"OVER figure limit: {stats['figures']} > {limits['max_figures']}")
             if violations:
+                log.warning("the document says it in red below its last line: %s%s", "; ".join(violations),
+                            ". Its title page, headings, captions and references count as well" if re.search("word|page", violations[0]) else "")
                 p2 = self.doc.add_paragraph()
                 p2.paragraph_format.first_line_indent = Pt(0)
                 r2 = p2.add_run("WARNING: " + "; ".join(violations))
@@ -584,7 +631,6 @@ class DocxBuilder:
         p.paragraph_format.first_line_indent = Pt(0)
         p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
         # Bold author names, regular contribution text
-        import re
         names = [a["name"] for a in self.authors if a.get("name")]
         pattern = "(" + "|".join(re.escape(n) for n in names) + ")" if names else r"(?!x)x"
         parts = re.split(pattern, text)
@@ -612,7 +658,6 @@ class DocxBuilder:
         self.paragraph(text, indent=False)
 
     def references_list(self, refs: list[str]):
-        self.heading("References", level=1, numbered=False)
         for ref in refs:
             p = self.doc.add_paragraph()
             p.paragraph_format.left_indent = Inches(0.5)
