@@ -1454,6 +1454,10 @@ def test_warnings_on_what_is_printed_as_typed():
     assert [line.split("typed: ")[1] for line in logs.output if "typed: " in line] == [
         "2 pieces of inline code, the first one is `r nrow(d)`", "1 shortcodes, the first one is {{< var n >}}",
         "2 LaTeX commands outside of formulas, the first one is \\noindent", "1 HTML tags, the first one is <br>"], logs.output
+    # A "$" in R code ends no formula, so the words behind it stay words
+    text, log = _log("$t(`r a$df`) = `r a$t`$, $p < 0.05$. It is $5 and `r b$n` or $6. The end is $x$ here.")
+    assert "t(r a$df) = r a$t, p<0.05. It is $5 and r b$n or $6. The end is x here." in text, text
+    assert "3 pieces of inline code, the first one is `r a$df`" in log, log
 
 
 def test_errors_name_the_place():

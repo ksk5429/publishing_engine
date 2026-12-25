@@ -62,7 +62,9 @@ KEY = r"\w(?:[:./+-]?\w)*"
 # them, so that "between $5 and $10" stays text. Only a single command or sign, as in "$\pm$5",
 # may stand before a digit. A dollar sign can also be written as \$, and \text{if $x$ is 1} holds formulas of its own.
 _IN_TEXT = r"\\text\{(?:[^{}]|\{[^{}]*\})*\}"
-FORMULA = re.compile(rf"(?<!\\)\$(?=\S)((?:\\[A-Za-z]+|[<>=~])(?=\$\d)|(?:{_IN_TEXT}|(?!{_IN_TEXT})\\.|[^$\\])+?"
+# R or Python code in a line. Only Quarto runs it, and a "$" in it ends no formula: "$t = `r model$t`$"
+CODE = r"`(?:r|python|julia|\{(?:r|python|julia)\})\s[^`]*`"
+FORMULA = re.compile(rf"(?<!\\)\$(?=\S)((?:\\[A-Za-z]+|[<>=~])(?=\$\d)|(?:{CODE}|{_IN_TEXT}|(?!{_IN_TEXT})\\.|(?!{CODE})[^$\\])+?"
                      r"(?:(?<=\S)|(?<=\\ ))(?=\$(?!\d)))\$")
 # A formula or a code span: a "|" does not end a table cell in it, and a "*" is no Markdown
 LITERAL = re.compile(FORMULA.pattern + r"|(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)")

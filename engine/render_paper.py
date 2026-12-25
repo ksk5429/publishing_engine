@@ -24,8 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import RED, DocxBuilder, find_picture
-from qmd_parser import (ATTRIBUTES, FORMULA, KEY, LITERAL, Block, as_cell, as_list, as_text, authors_from_meta, formulas_in_line,
-                        highlights_from_meta, is_hidden, parse_qmd, title_from_meta)
+from qmd_parser import (ATTRIBUTES, CODE, FORMULA, KEY, LITERAL, Block, as_cell, as_list, as_text, authors_from_meta,
+                        formulas_in_line, highlights_from_meta, is_hidden, parse_qmd, title_from_meta)
 from bib_formatter import IS_KEY, OTHER_KIND, BibFormatter
 
 PAPERS_DIR = Path(__file__).parent.parent
@@ -81,6 +81,8 @@ def _clean_markdown(text: str, bib: BibFormatter | None = None,
             literals.append(m["code"].strip().replace("$", r"\$"))
         elif m["sign"]:
             literals.append({"$": r"\$", " ": "\u00a0", ",": "\u00a0"}.get(m["sign"], m["sign"]))
+        elif m[0].startswith("$") and re.search(CODE, m[0]):  # no formula as long as nobody has run the code
+            literals.append(re.sub(f"({CODE})|.", lambda c: c[1][1:-1] if c[1] else c[0], m[0][1:-1]).replace("$", r"\$"))
         elif m["entity"] or m["env"] or m[0].startswith("<"):
             literals.append((html.unescape(m[0]) if m["entity"] else m[0]).replace("$", r"\$"))
         else:
@@ -537,8 +539,8 @@ _AS_TYPED = {
 
 def warn_of_code(texts: list[str]) -> None:
     """Name what is printed as typed: whoever sends the paper has to find it before."""
-    found = {"pieces of inline code": [m[0] for text in texts for m in LITERAL.finditer(text)
-                                       if re.match(r"(r|python|julia|\{(r|python|julia)\})\s", m["code"] or "")]}
+    found = {"pieces of inline code": [piece for text in texts for m in LITERAL.finditer(text)
+                                       for piece in re.findall(CODE, m[0])]}
     for name, pattern in _AS_TYPED.items():
         found[name] = [m[0] for text in texts for m in re.finditer(pattern, LITERAL.sub(" ", text))]
     for name, pieces in found.items():
