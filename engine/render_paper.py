@@ -267,7 +267,8 @@ def render_one(paper_name: str, include_figures: bool = True,
         log.warning("the section that declares the use of generative AI is left out; "
                     "add it to the document if the journal asks for it")
     inline = inline_formatter(meta, own, blocks, bib)
-    abstract = inline(meta.get("abstract") or " ".join(own["abstract"]))
+    abstract_source = meta.get("abstract") or " ".join(own["abstract"])
+    abstract = inline(abstract_source)
     highlights = [inline(h) for h in highlights_from_meta(meta) or own["highlights"]]
 
     keywords = meta.get("keywords")
@@ -301,10 +302,11 @@ def render_one(paper_name: str, include_figures: bool = True,
              for cid, phrases in (revision_marks or {}).items()}
     marked: set[str] = set()  # the IDs in revision_marks whose phrases are in the text
 
-    def revised(text: str) -> bool:
-        """Whether a phrase of revision_marks is in this text."""
-        text = plain(text)
-        found = {cid for cid, phrases in marks.items() if any(p.strip() and p in text for p in phrases)}
+    def revised(text: str, source: str) -> bool:
+        """Whether a phrase of revision_marks is in this text or, with its @label, in its source."""
+        text, source = plain(text), plain(str(source))
+        found = {cid for cid, phrases in marks.items()
+                 if any(p.strip() and (p in text or "@" in p and p in source) for p in phrases)}
         marked.update(found)
         return bool(found)
 
@@ -316,7 +318,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         abstract=abstract,
         keywords=keywords,
         highlights=highlights,
-        abstract_revised_by=authors[0]["name"] if revised(abstract) else "",
+        abstract_revised_by=authors[0]["name"] if revised(abstract, abstract_source) else "",
     )
 
     # Nomenclature table (after ToC, before body)
@@ -357,7 +359,7 @@ def render_one(paper_name: str, include_figures: bool = True,
             # FIX 4: resolve citations + cross-references
             text = inline(text)
             if text:
-                is_revised = revised(text)
+                is_revised = revised(text, block.text)
                 color = RED if is_revised else None
                 if block.type == "list_item":
                     p = b.list_item(text, marker=block.label, color=color)

@@ -588,12 +588,13 @@ def test_phrases_can_be_copied_from_the_source():
     """With their dollar signs, stars, backslashes and backticks, and with the spaces around them."""
     from unittest import TestCase
     marks = {"R1": ["$\\pi_6$ stays"], "R2": ["a **bold** step of 5\\%"], "R3": ["see `__init__.py`"],
-             "R4": ("$5",), "R5": ["", " "], "R6": [" ste "], "R7": [" step\nof "]}
+             "R4": ("$5",), "R5": ["", " "], "R6": [" ste "], "R7": [" step\nof "],
+             "R8": ["shown in @fig-setup, the"], "R9": ["Shown in Fig. 1, the pile"], "R10": ["setup"]}
     with TestCase().assertLogs("render_paper", "WARNING") as logs:
-        _render("Here $\\pi_6$ stays.\n\nIt is a **bold** step of 5\\%.\n\nNow see `__init__.py`.\n\nIt costs \\$5.",
-                revision_marks=marks)
-    not_found = [line.split("no phrase of ")[1] for line in logs.output if "phrase" in line]
-    assert not_found == ["R5 is in the text", "R6 is in the text"], not_found
+        _render("Here $\\pi_6$ stays.\n\nIt is a **bold** step of 5\\%.\n\nNow see `__init__.py`.\n\nIt costs \\$5.\n\n"
+                "As shown in @fig-setup,\nthe pile moves.\n\n![Pile.](a.png){#fig-setup}", revision_marks=marks)
+    not_found = [line.split("no phrase of ")[1].split()[0] for line in logs.output if "phrase" in line]
+    assert not_found == ["R5", "R6", "R10"], not_found
 
 
 def test_numbers_and_cross_references():
