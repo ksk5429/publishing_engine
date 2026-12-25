@@ -427,7 +427,7 @@ def test_signs_drawn_by_word_look_like_the_text():
     seen = set()
     for transform in (math_renderer._load_ms_xslt(), False):
         math_renderer._MS_XSLT_TRANSFORM = transform
-        omml = inline_equation(r"\bar{x} = \sum\limits_{i=1}^{n} \frac{1}{n} \sqrt{x}"
+        omml = inline_equation(r"\bar{x} = \hat{x} + \sum\limits_{i=1}^{n} \frac{1}{n} \sqrt{x}"
                                r"\begin{pmatrix} a \\ b \end{pmatrix}", Pt(10), RED)
         for name in ("acc", "bar", "d", "f", "nary", "rad"):
             for part in omml.iter(qn(f"m:{name}")):
@@ -437,7 +437,63 @@ def test_signs_drawn_by_word_look_like_the_text():
                 assert part[0].tag == qn(f"m:{name}Pr") and last.tag == qn("m:ctrlPr"), name
                 assert (look[qn("w:color")], look[qn("w:sz")]) == (str(RED), "20"), (name, look)
     math_renderer._MS_XSLT_TRANSFORM = None
-    assert seen >= {"acc", "d", "f", "nary", "rad"}, seen
+    assert seen == {"acc", "bar", "d", "f", "nary", "rad"}, seen
+
+
+def test_spaces_and_upright_letters_in_formulas():
+    """With and without Microsoft's stylesheet: "210 GPa" keeps its space, and only variables are italic."""
+    import math_renderer
+    from docx.oxml.ns import qn
+    for transform in (math_renderer._load_ms_xslt(), False):
+        math_renderer._MS_XSLT_TRANSFORM = transform
+        for latex, shown, upright in [
+            (r"E = 210\,\mathrm{GPa}", "E=210\u2009GPa", "GPa"),
+            (r"a \quad b", "a\u2003b", ""),
+            (r"a\!b", "ab", ""),
+            (r"\lim x", "limx", "lim"),
+            (r"\operatorname*{argmax} x", "argmaxx", "argmax"),
+            (r"\int f\,\mathrm{d}x", "\u222bf\u2009dx", "d"),
+            (r"x_{\text{obs}}", "xobs", "obs"),
+            ("x \\text{for\n   all }", "xfor all ", "forall"),
+        ]:
+            omml = math_renderer.latex_to_omml(latex)
+            assert "".join(omml.itertext()).replace("\u00a0", " ") == shown, latex
+            letters = ""
+            for run in omml.iter(qn("m:r")):
+                style = run.find(f"{qn('m:rPr')}/{qn('m:sty')}")
+                if run.find(f"{qn('m:rPr')}/{qn('m:nor')}") is not None or style is not None and style.get(qn("m:val")) == "p":
+                    letters += "".join(c for c in run.findtext(qn("m:t")) if c.isalpha())
+            assert letters == upright, latex
+    math_renderer._MS_XSLT_TRANSFORM = None
+
+
+def test_brackets_and_signs_above_and_below():
+    """Brackets grow with their content, and accents and lines belong to the letters."""
+    import math_renderer
+    from docx.oxml.ns import qn
+    default = {"begChr": "(", "endChr": ")", "chr": "\u0302", "pos": "bot"}  # what a missing element means
+    for transform in (math_renderer._load_ms_xslt(), False):
+        math_renderer._MS_XSLT_TRANSFORM = transform
+        for latex, element, look in [
+            (r"\left( \frac{a}{b} \right)^2", "d", {"begChr": "(", "endChr": ")"}),
+            (r"\left. \frac{a}{b} \right|_{x=0}", "d", {"begChr": "", "endChr": "|"}),
+            (r"\begin{bmatrix} a \\ b \end{bmatrix}", "d", {"begChr": "[", "endChr": "]"}),
+            (r"\begin{cases} a \\ b \end{cases}", "d", {"begChr": "{", "endChr": ""}),
+            (r"\binom{n}{k}", "d", {"begChr": "(", "endChr": ")"}),
+            (r"\hat{x}", "acc", {"chr": "\u0302"}),
+            (r"\dot{x}", "acc", {"chr": "\u0307"}),
+            (r"\vec{v}", "acc", {"chr": "\u20d7"}),
+            (r"\overline{ab}", "bar", {"pos": "top"}),
+            (r"\underline{ab}", "bar", {"pos": "bot"}),
+        ]:
+            part, = math_renderer.latex_to_omml(latex).iter(qn(f"m:{element}"))
+            props = {el.tag: el.get(qn("m:val")) for el in part[0]}
+            assert {name: props.get(qn(f"m:{name}"), default[name]) for name in look} == look, (latex, props)
+        omml = math_renderer.latex_to_omml(r"\begin{bmatrix} a \\ b \end{bmatrix}^T")
+        assert [part.tag for part in omml] == [qn("m:sSup")] and "".join(omml.itertext()) == "abT"
+        omml = math_renderer.latex_to_omml(r"\overset{!}{=}")
+        assert [part.tag for part in omml] == [qn("m:limUpp")] and "".join(omml.itertext()) == "=!"
+    math_renderer._MS_XSLT_TRANSFORM = None
 
 
 def test_no_formula_inside_a_formula():
@@ -1033,6 +1089,8 @@ def run_all():
         test_formulas_inside_text,
         test_formulas_have_no_empty_parts,
         test_signs_drawn_by_word_look_like_the_text,
+        test_spaces_and_upright_letters_in_formulas,
+        test_brackets_and_signs_above_and_below,
         test_no_formula_inside_a_formula,
         test_unknown_commands_in_formulas_are_named,
         test_display_equations_are_printed_once,

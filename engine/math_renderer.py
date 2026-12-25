@@ -1,5 +1,7 @@
 # This file comes from markdocx 10.0.2 (https://pypi.org/project/markdocx/), markdocx/math_renderer.py.
-# Changed here: the shortcuts \R, \N, \Z, \Q and \C in _clean_latex.
+# Changed here: the shortcuts \R, \N, \Z, \Q, \C and \operatorname* in _clean_latex; _prepare and _put_in_brackets
+# are new; in the built-in converter, groups are no longer nested, letters are upright, bold or italic as in the
+# source, and accents, lines and texts above a sign have elements of their own.
 #
 # MIT License
 #
@@ -49,8 +51,60 @@ def _clean_latex(latex_str):
     """
     s = latex_str.strip()
 
+    s = s.replace(r"\operatorname*", r"\operatorname")
+
     # Normalize common shortcuts, but not the first letter of a command such as \Rightarrow
     return re.sub(r"\\([RNZQC])(?![A-Za-z])", r"\\mathbb{\1}", s)
+
+
+_SPACES = {"0.167em": "\u2009", "0.222em": "\u2005", "0.278em": "\u2005", "0.333em": "\u2004", "0.5em": "\u2002",
+           "1em": "\u2003", "2em": "\u2003\u2003"}
+# Signs above a letter, and the signs that Word sets as an accent
+_ACCENTS = {"^": "\u0302", "~": "\u0303", "\u02d9": "\u0307", "\u00a8": "\u0308", "\u2192": "\u20d7",
+            "\u02c7": "\u030c", "\u02d8": "\u0306", "\u00b4": "\u0301", "`": "\u0300", "\u02da": "\u030a"}
+_BRACKETS = {("(", ")"), ("[", "]"), ("{", "}"), ("|", "|"), ("\u2016", "\u2016")}
+
+
+def _put_in_brackets(opening, closing):
+    """Put what stands between two signs into brackets that grow with it. Without a closing sign, up to the end."""
+    row = opening.getparent()
+    first, last = row.index(opening), len(row) if closing is None else row.index(closing)
+    fenced = etree.Element(f"{{{_MATHML_NS}}}mfenced", open=opening.text or "", separators="",
+                           close="" if closing is None else closing.text or "")
+    etree.SubElement(fenced, f"{{{_MATHML_NS}}}mrow").extend(row[first + 1:last])
+    row.remove(opening)
+    if closing is not None:
+        row.remove(closing)
+    row.insert(first, fenced)
+
+
+def _prepare(mathml):
+    """Write in another way what the step from MathML to OMML would lose or draw wrongly."""
+    # latex2mathml writes the upright d of \\mathrm{d} as a number
+    mathml = re.sub(r"<mi>(&#x000[4-7][0-9A-F];)</mi>", r'<mi mathvariant="normal">\1</mi>', mathml)
+    root = etree.fromstring(mathml)
+    for el in list(root.iter()):
+        tag, text, before, after = _local(el.tag), el.text or "", el.getprevious(), el.getnext()
+        if tag == "mspace" and el.get("width") in _SPACES:
+            el.text = _SPACES[el.attrib.pop("width")]
+            el.tag = f"{{{_MATHML_NS}}}mtext"
+        elif tag == "mtext":  # several spaces, or the end of a line, are one space as in LaTeX
+            el.text = re.sub(r"\s+", "\u00a0", text)
+        elif tag == "mo" and len(text) > 1 and text.replace("\u2006", "").isalpha():  # a name such as lim or max
+            el.tag = f"{{{_MATHML_NS}}}mi"
+            el.attrib.clear()
+        elif tag == "mover" and _local(el[1].tag) == "mo" and el[1].text in _ACCENTS:
+            el.set("accent", "true")
+            el[1].text = _ACCENTS[el[1].text]
+        elif tag == "mo" and text == "\u2015":  # the line of \overline and \underline
+            el.text = "\u00af" if _local(el.getparent().tag) == "mover" else "\u0332"
+        elif tag == "mo" and el.get("fence") == "true" and el.get("form") == "prefix":  # \left
+            last = el.getparent()[-1]
+            _put_in_brackets(el, last if last.get("form") == "postfix" else None)
+        elif (tag == "mtable" or tag == "mfrac" and el.get("linethickness") == "0") \
+                and before is not None and after is not None and (before.text, after.text) in _BRACKETS:
+            _put_in_brackets(before, after)
+    return etree.tostring(root, encoding="unicode")
 
 
 def latex_to_mathml(latex_str):
@@ -69,8 +123,7 @@ def latex_to_mathml(latex_str):
     cleaned = _clean_latex(latex_str)
 
     try:
-        mathml = latex2mathml.converter.convert(cleaned)
-        return mathml
+        return _prepare(latex2mathml.converter.convert(cleaned))
     except Exception as e:
         logger.warning(f"latex2mathml failed for: {latex_str!r} → {e}")
         return None
@@ -299,15 +352,19 @@ def _convert_mathml_element(elem):
         return group
 
     elif tag in ("mi", "mn", "mo", "mtext"):
-        text = (elem.text or "").strip()
+        text = (elem.text or "").strip(" \t\r\n")  # other spaces belong to the formula
         if not text:
             return None
         r = etree.Element(f"{{{_OMML_NS}}}r")
-        # Mark identifier styling
-        if tag == "mi" and len(text) == 1:
-            rPr = etree.SubElement(r, f"{{{_OMML_NS}}}rPr")
+        # Word shows letters without a mark in italic type
+        variant = elem.get("mathvariant")
+        rPr = etree.SubElement(r, f"{{{_OMML_NS}}}rPr")
+        if tag == "mtext":
+            etree.SubElement(rPr, f"{{{_OMML_NS}}}nor")
+        else:
             sty = etree.SubElement(rPr, f"{{{_OMML_NS}}}sty")
-            sty.set(f"{{{_OMML_NS}}}val", "p" if text.isdigit() else "i")
+            upright = tag != "mi" or len(text) > 1 or text.isdigit() or variant == "normal"
+            sty.set(f"{{{_OMML_NS}}}val", {"bold": "b", "bold-italic": "bi"}.get(variant, "p" if upright else "i"))
         t = etree.SubElement(r, f"{{{_OMML_NS}}}t")
         t.text = text
         return r
@@ -416,24 +473,42 @@ def _convert_mathml_element(elem):
         children = list(elem)
         if len(children) < 2:
             return None
-        # Check if the "over" is an accent (hat, bar, vec, etc.)
-        acc = etree.Element(f"{{{_OMML_NS}}}acc")
-        accPr = etree.SubElement(acc, f"{{{_OMML_NS}}}accPr")
-        # Get the accent character
+        # An accent (hat, vec, etc.), a line over the whole base, or something else above it
         over_text = _get_text(children[1])
-        if over_text:
-            chr_el = etree.SubElement(accPr, f"{{{_OMML_NS}}}chr")
-            chr_el.set(f"{{{_OMML_NS}}}val", over_text)
-        e_elem = etree.SubElement(acc, f"{{{_OMML_NS}}}e")
+        if over_text in _ACCENTS.values():
+            over = etree.Element(f"{{{_OMML_NS}}}acc")
+            accPr = etree.SubElement(over, f"{{{_OMML_NS}}}accPr")
+            etree.SubElement(accPr, f"{{{_OMML_NS}}}chr").set(f"{{{_OMML_NS}}}val", over_text)
+        elif over_text == "\u00af":
+            over = etree.Element(f"{{{_OMML_NS}}}bar")
+            barPr = etree.SubElement(over, f"{{{_OMML_NS}}}barPr")
+            etree.SubElement(barPr, f"{{{_OMML_NS}}}pos").set(f"{{{_OMML_NS}}}val", "top")
+        else:
+            over = etree.Element(f"{{{_OMML_NS}}}limUpp")
+        e_elem = etree.SubElement(over, f"{{{_OMML_NS}}}e")
         base = _convert_mathml_element(children[0])
         if base is not None:
             e_elem.append(base)
-        return acc
+        if _local(over.tag) == "limUpp":
+            lim = etree.SubElement(over, f"{{{_OMML_NS}}}lim")
+            above = _convert_mathml_element(children[1])
+            if above is not None:
+                lim.append(above)
+        return over
 
     elif tag == "munder":
         children = list(elem)
         if len(children) < 2:
             return None
+        if _get_text(children[1]) == "\u0332":  # \underline
+            bar = etree.Element(f"{{{_OMML_NS}}}bar")
+            barPr = etree.SubElement(bar, f"{{{_OMML_NS}}}barPr")
+            etree.SubElement(barPr, f"{{{_OMML_NS}}}pos").set(f"{{{_OMML_NS}}}val", "bot")
+            e_elem = etree.SubElement(bar, f"{{{_OMML_NS}}}e")
+            base = _convert_mathml_element(children[0])
+            if base is not None:
+                e_elem.append(base)
+            return bar
         # Use limLow for underscript
         limLow = etree.Element(f"{{{_OMML_NS}}}limLow")
         e_elem = etree.SubElement(limLow, f"{{{_OMML_NS}}}e")
@@ -497,15 +572,11 @@ def _convert_mathml_element(elem):
 
         d = etree.Element(f"{{{_OMML_NS}}}d")
         dPr = etree.SubElement(d, f"{{{_OMML_NS}}}dPr")
-        if open_delim:
-            begChr = etree.SubElement(dPr, f"{{{_OMML_NS}}}begChr")
-            begChr.set(f"{{{_OMML_NS}}}val", open_delim)
-        if close_delim:
-            endChr = etree.SubElement(dPr, f"{{{_OMML_NS}}}endChr")
-            endChr.set(f"{{{_OMML_NS}}}val", close_delim)
-        if separators:
-            sepChr = etree.SubElement(dPr, f"{{{_OMML_NS}}}sepChr")
-            sepChr.set(f"{{{_OMML_NS}}}val", separators.strip()[0] if separators.strip() else "")
+        # Without a sign Word draws a round bracket, so an empty one is written, too
+        etree.SubElement(dPr, f"{{{_OMML_NS}}}begChr").set(f"{{{_OMML_NS}}}val", open_delim)
+        if separators.strip():
+            etree.SubElement(dPr, f"{{{_OMML_NS}}}sepChr").set(f"{{{_OMML_NS}}}val", separators.strip()[0])
+        etree.SubElement(dPr, f"{{{_OMML_NS}}}endChr").set(f"{{{_OMML_NS}}}val", close_delim)
 
         for child in elem:
             e_elem = etree.SubElement(d, f"{{{_OMML_NS}}}e")
@@ -553,7 +624,8 @@ def _convert_mathml_element(elem):
         return m
 
     elif tag == "mspace":
-        return _omml_run("\u2003")  # em space
+        # An em space, but no gap for a line break, a depth or a negative width
+        return _omml_run("\u2003") if re.match(r"[\d.]", elem.get("width", "")) else None
 
     elif tag == "mpadded":
         # Just process children
