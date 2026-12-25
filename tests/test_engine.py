@@ -389,6 +389,9 @@ def test_header_entries_in_all_forms():
         text = _render("Text.", header=header, revision_marks={"R1": "not there"})
     for line in ("Mini: A small test", "Keywords: piles; dense sand", "\u2022  One point", "Text."):
         assert text.count(line) == 1, (line, text)
+    text_ = _render("Text.", header="title: |\n  | Two\n  | lines\nsubtitle: |\n  And\\\n  more\u00a0?\n"
+                    "highlights: |\n  - One point\n    goes on.\n  - Two")
+    assert text_[0] == "Two lines: And more\u00a0?" and "\u2022  One point goes on." in text_ and "\u2022  Two" in text_, text_
     start = text.index("Symbol") + 3
     assert text[start:start + 6] == ["D", "", "Foundation diameter", "L", "", "Length, outer"], text
     assert ["only one" in line for line in logs.output if "nomenclature" in line] == [True]
@@ -1267,9 +1270,9 @@ affiliations:
   - {institution: Example University, id: "2"}""")
     assert text[2:6] == ["Ann One a,b, Bo Two b, Cy Three c", "a Example Lab", "b Example University",
                          "c Lab 1, Example City"], text[:7]
-    # Quarto reads "authors:", too. An entry without a name is named in the log
+    # Quarto reads "authors:", too. An entry without a name is named in the log and not printed
     with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
-        assert "Ann One a, " in _render("Text.", header="title: Mini\nauthors:\n  - name: Ann One\n"
+        assert "Ann One a" in _render("Text.", header="title: Mini\nauthors:\n  - name: Ann One\n"
                                         "    affiliation: Example Lab\n  - role: editor\n    url: example.org")
     assert ["editor" in line for line in logs.output] == [True], logs.output
 
@@ -1307,8 +1310,41 @@ def test_affiliations_by_number_or_short_form():
     with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
         _render("Text.", header="title: Mini\nauthor: [Ann One, Bo Two]\naffiliations: [Lab A, Lab B]")
     assert "Lab A" in logs.output[0]
+    # By their place, by an id with a space, and a text in which a word is an id
+    for names, places, lines in (
+            ("[{name: Ann, affiliation: 2}, {name: Bo, affiliation: 1}]", "[Lab A, Lab B]", ["Ann a, Bo b", "a Lab B", "b Lab A"]),
+            ("[{name: Ann, affiliation: a}]", "[{code: a, address: 'Lab A, Rome'}]", ["Ann a", "a Lab A, Rome"]),
+            ("[{name: Ann, affiliation: Uni A}]", "[{id: Uni A, name: University of A}]", ["Ann a", "a University of A"]),
+            ("[{name: Ann, affiliation: 'MIT, Cambridge'}]", "[{id: MIT, name: Institute}]", ["Ann a", "a MIT, Cambridge"])):
+        text = _render("Text.", header=f"title: Mini\nauthor: {names}\naffiliations: {places}")
+        assert text[2:2 + len(lines)] == lines, text[:6]
     names = ", ".join(f"{{name: N{i}, affiliation: Lab {i}}}" for i in range(28))
     assert _render("Text.", header=f"title: Mini\nauthor: [{names}]")[2].endswith("N25 z, N26 aa, N27 bb")
+
+
+def test_every_part_of_an_affiliation_is_printed_or_named():
+    """A department beside a shared id, a colon in the text, other names of a part, and what is no affiliation."""
+    from unittest import TestCase
+    start = "title: Mini\nauthor:\n"
+    shared = "\naffiliations:\n  - {id: uni, name: Example University}"
+    for header, lines in (
+            ("  - {name: Ann, affiliations: [{ref: uni, department: Physics}]}\n  - {name: Bo, affiliations: [{ref: uni}]}" + shared,
+             ["Ann a, Bo b", "a Physics, Example University", "b Example University"]),
+            ("  - {name: Ann, affiliations: [{id: uni, department: Physics}]}\n  - {name: Bo, affiliation: uni}" + shared,
+             ["Ann a, Bo b", "a Physics, Example University", "b Example University"]),
+            ("  - Ann One: Lab A\n  - Bo Two: Lab B", ["Ann One a, Bo Two b", "a Lab A", "b Lab B"]),
+            ("  - name: Ann\n    affiliations:\n      - School of Law: Lab A", ["Ann a", "a School of Law: Lab A"]),
+            ("  - {name: Ann, affiliation: {organization: Lab A, adress: Street 1, zip: '00185', city: [Rome, Paris]}}",
+             ["Ann a", "a Lab A, Street 1, Rome, Paris, 00185"]),
+            ("  - {name: Ann, department: Soils, city: Rome}", ["Ann a", "a Soils, Rome"]),
+            ("  - {name: Ann, affiliated: true}\ninstitution_logo: logo.png", ["Ann", ""])):
+        text = _render("Text.", header=start + header)
+        assert text[2:2 + len(lines)] == lines, (header, text[:6])
+    with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
+        _render("Text.", header=start + "  - {name: Ann, city: Rome, affiliation: {name: Lab A, school: Law}}")
+    assert len(logs.output) == 1 and "school: Law; city: Rome" in logs.output[0], logs.output
+    text = _render("Text.", header=start + "  - {name: Ann, email: [ann@example.org, a@example.org]}")
+    assert "* Corresponding author: ann@example.org, a@example.org" in text, text[:5]
 
 
 def test_only_the_corresponding_author_has_a_star():
@@ -1323,6 +1359,12 @@ def test_only_the_corresponding_author_has_a_star():
         assert names in text and f"* Corresponding {emails}" in text, text[:5]
     text = _render("Text.", header="title: Mini\nauthor: {name: Ann One, corresponding: true}")
     assert "Ann One *" in text and "* Corresponding author" in text, text[:5]
+    for mark in ("corresponding: 1", "corresponding-author: true", "correspondingauthor: 'yes'", "correspondence: bo@example.org",
+                 "attributes: [corresponding]", "attributes: {corresponding: true}", "note: Corresponding author."):
+        assert "Ann One, Bo Two *" in _render("Text.", header=header % ("", f", {mark}")), mark
+    assert "Ann One, Bo Two *" in _render("Text.", header=header % (", corresponding: 'no'", ""))
+    text = _render("Text.", header="title: Mini\nauthor: {name: Ann One, corresponding: ann@example.org}")
+    assert "* Corresponding author: ann@example.org" in text, text[:5]
 
 
 def test_companion_documents_use_the_files_of_the_paper():

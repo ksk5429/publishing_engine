@@ -77,14 +77,26 @@ def as_text(value) -> str:
 
 def title_from_meta(meta: dict, default: str) -> str:
     """The title of the paper, with its subtitle behind a colon."""
-    return ": ".join(as_text(meta[key]) for key in ("title", "subtitle") if meta.get(key)) or default
+    # In one line, without the signs of a line break: "\" at the end of a line or "| " in front of it
+    title = ": ".join(re.sub(r"(^|\\?[ \t]*\n)[ \t]*(\|[ \t]+)?|[ \t]+", " ", as_text(meta[key])).strip()
+                      for key in ("title", "subtitle") if meta.get(key))
+    if not title:
+        log.warning('no "title:" in the header of the manuscript, "%s" stands for it', default)
+    return title or default
 
 
 def highlights_from_meta(meta: dict) -> list[str]:
-    """The points of the YAML `highlights:` entry. In a text, each line is a point."""
+    """The points of the YAML `highlights:` entry. In a text, each line is a point, or each line with a marker."""
     given = meta.get("highlights")
     if isinstance(given, str):
-        given = [re.sub(r"^\s*(?:[-*+\u2022]|\d+[.)])\s+", "", line).strip() for line in given.splitlines()]
+        lines = [line.strip() for line in given.splitlines() if line.strip()]
+        marker = re.compile(r"^(?:[-*+\u2022]|\d+[.)])\s+")
+        given = []
+        for line in lines:
+            if given and not marker.match(line) and any(map(marker.match, lines)):
+                given[-1] += f" {line}"  # it goes on with the point above
+            else:
+                given.append(marker.sub("", line))
     return [as_text(point) for point in as_list(given) if point]
 
 
@@ -92,89 +104,166 @@ def highlights_from_meta(meta: dict) -> list[str]:
 _NAME = ("given", "dropping-particle", "non-dropping-particle", "family")
 _AFFILIATION = ("department", "group", "name", "institution", "address", "city", "region", "state",
                 "postal-code", "country")
+# Other names for them, written without a hyphen, the names of an id, and entries that are not to be printed
+_OTHER_NAMES = {**dict.fromkeys(("zip", "zipcode", "postcode", "postalcode"), "postal-code"),
+                **dict.fromkeys(("adress", "street"), "address"),
+                **dict.fromkeys(("organization", "organisation", "university"), "institution")}
+_IDS = ("id", "index", "number", "code")
+_BESIDE_PLACE = (*_IDS, "ref", "url", "affiliation-url", "ror", "isni", "grid", "ringgold", "attributes")
 # Entries that name an affiliation: "affiliation", "affiliations", "affil-id", "institute" and misspelt ones
-_PLACES = re.compile(r"affil[a-z]*(-ids?)?|institut\w*")
+_PLACES = re.compile(r"affil(?!iated)[a-z]*(-ids?)?|institut(e|ion)s?")
+_CREDIT_ROLE = re.compile(r"conceptuali|curation|analys|acquisition|investigat|methodolog|administrat|resources"
+                          r"|software|supervis|validat|visuali|writing|draft|edit(ing)?\b|review", re.IGNORECASE)
 
 
-def _short_form(entry, others: tuple[str, ...]):
-    """{Jane Doe: {email: ...}} is {name: Jane Doe, email: ...}, and {lab: Example Lab} has the id "lab"."""
-    if isinstance(entry, dict) and len(entry) == 1:
+def _line(value) -> str:
+    """A value in one line, with commas between its lines or entries."""
+    return ", ".join(line.strip(" \t,") for line in as_text(value).splitlines() if line.strip(" \t,"))
+
+
+def _part(key) -> str:
+    """The name of an entry as Quarto writes it, "postal-code" for "Postal Code" or "zip"."""
+    name = re.sub(r"[\W_]+", "-", str(key)).lower()
+    return _OTHER_NAMES.get(name.replace("-", ""), name)
+
+
+def _author(entry) -> dict:
+    """An author as a mapping. "Jane Doe: {email: ...}" and "Jane Doe: Lab A" have the name in front."""
+    if not isinstance(entry, dict):
+        return {"name": entry}
+    if len(entry) == 1:
         (key, value), = entry.items()
-        if key not in others and not _PLACES.fullmatch(str(key)):
-            return key, value if isinstance(value, dict) else {} if value is None else {"name": value}
-    return None, entry
+        if key not in ("name", *_NAME, "email", "orcid", "url", "role", "roles") and not _PLACES.fullmatch(str(key)):
+            if not isinstance(value, dict):
+                value = {"email" if "@" in as_text(value) else "affiliation": value}
+            return {"name": key, **value}
+    return entry
+
+
+def _place(entry) -> dict | str:
+    """An affiliation with the names of _AFFILIATION. A text stays a text, because it can be an id."""
+    if not isinstance(entry, dict):
+        return _line(entry)
+    if len(entry) == 1:
+        (key, value), = entry.items()
+        if _part(key) not in (*_AFFILIATION, *_BESIDE_PLACE):
+            if isinstance(value, dict):
+                entry = {"id": key, **value}
+            elif re.fullmatch(r"[\w.-]+", str(key)):  # {lab: Example Lab} has the id "lab"
+                entry = {"id": key, "name": value}
+            else:  # "School of Law: Lab A"
+                entry = {"name": as_text(entry)}
+    place: dict = {}
+    for key, value in entry.items():
+        place.setdefault(_part(key), value)
+    return place
 
 
 def _places(entry: dict) -> list:
     """The affiliations that an author or the header names."""
-    places = []
-    for place in (place for key in entry if _PLACES.fullmatch(str(key)) for place in as_list(entry[key])):
-        key, place = _short_form(place, (*_AFFILIATION, "id", "ref", "index"))
-        places.append(place if key is None else {"id": key, **place})
-    return places
+    return [_place(place) for key in entry if _PLACES.fullmatch(str(key)) for place in as_list(entry[key])]
 
 
 def _one_line(place) -> str:
-    if not isinstance(place, dict):
-        return str(place)
-    return ", ".join(str(place[key]) for key in _AFFILIATION if place.get(key))
+    return ", ".join(line for key in _AFFILIATION if (line := _line(place.get(key))))
 
 
-def _yes(value) -> bool | None:
-    """true or false, also written as "yes" or "no". None stands for no entry."""
-    return value if value is None else str(value).lower() in ("true", "yes", "on")
+def _has_name(place: dict) -> bool:
+    return bool(place.get("name") or place.get("institution"))
+
+
+def _corresponding(author: dict) -> tuple[bool | None, str]:
+    """Whether an author is the corresponding one, None if the header does not say it, and the address behind it."""
+    attributes = author.get("attributes")
+    marks = attributes if isinstance(attributes, dict) else dict.fromkeys(map(str, as_list(attributes)), "true")
+    for name, value in (*author.items(), *marks.items()):
+        name, value = re.sub(r"[\W_]", "", str(name)).lower(), _line(value)
+        if value and re.fullmatch(r"(is)?correspond(ing|ence)(author)?", name):
+            return value.lower() not in ("false", "no", "off", "0"), value if "@" in value else ""
+    noted = re.match(r"\W*corresponding author\b", as_text(author.get("note")), re.IGNORECASE)
+    return (True if noted else None), ""
+
+
+def _roles(author: dict) -> str:
+    """The CRediT roles of an author, such as "software, writing (lead)"."""
+    roles = []
+    for role in as_list(author.get("roles") or author.get("role")):
+        for name, degree in role.items() if isinstance(role, dict) else [(role, "")]:
+            roles.append(f"{_line(name)} ({_line(degree)})" if degree else _line(name))
+    roles = ", ".join(role for role in roles if role)
+    return roles if _CREDIT_ROLE.search(roles) else ""
 
 
 def authors_from_meta(meta: dict) -> list[dict]:
     """Author dicts for DocxBuilder from the YAML `author:` or `authors:` entry, a list or one author.
 
     An affiliation is a text or, as in Quarto, a mapping such as {name: ..., city: ...} or {ref: id}.
-    A text such as "1, 2" can name entries of `affiliations:` by their id or index.
+    A text such as "1, 2" can name entries of `affiliations:` by their id, their index or their place.
     """
-    listed = []
-    for a in as_list(meta.get("author") or meta.get("authors")):
-        name, a = _short_form(a if isinstance(a, dict) else {"name": a}, ("name", *_NAME, "email", "orcid"))
-        listed.append(a if name is None else {"name": name, **a})
+    listed = [_author(entry) for entry in as_list(meta.get("author") or meta.get("authors"))]
     given, shared = [_places(a) for a in listed], _places(meta)
+    beside = [{part: value for key, value in a.items() if value and (part := _part(key)) in (
+        "department", "city", "region", "state", "postal-code", "country")} for a in listed]
+    given = [places or ([place] if place else []) for places, place in zip(given, beside)]
     if shared and not any(given):
         if len(shared) == 1 or len(listed) == 1:
             given = [shared] * len(listed)
         else:
-            log.warning("no author names one of the affiliations in the header: %s", _one_line(shared[0]))
+            log.warning("no author names one of the affiliations in the header: %s",
+                        _one_line(shared[0]) if isinstance(shared[0], dict) else shared[0])
     by_id: dict[str, list[dict]] = {}  # the affiliations with this id. A second author can have the id alone
-    for place in (place for places in (shared, *given) for place in places if isinstance(place, dict)):
-        for key in ("id", "index"):
-            if key in place and _one_line(place) not in ("", *map(_one_line, by_id.get(str(place[key]), []))):
-                by_id.setdefault(str(place[key]), []).append(place)
+    places = [place for places in (shared, *given) for place in places if isinstance(place, dict) and _one_line(place)]
+    for place in sorted(places, key=lambda place: not _has_name(place)):  # "ref: uni" with a department is no other one
+        for key in (str(place[name]) for name in _IDS if place.get(name)):
+            known = by_id.setdefault(key, [place])
+            if _has_name(place) and _one_line(place) not in map(_one_line, known):
+                known.append(place)
+    if not by_id:  # then "affiliation: 2" is the second one
+        by_id = {str(i): [place if isinstance(place, dict) else {"name": place}] for i, place in enumerate(shared, 1)}
 
-    def named(place) -> list:
-        """The affiliations that an entry names by their id, else the entry itself."""
+    def named(place) -> list[dict]:
+        """The affiliations that an entry names by their ids, else the entry itself."""
+        own = {}
         if isinstance(place, dict):
-            keys = [] if _one_line(place) else [str(place.get("ref", place.get("id")))]
+            key = place.get("ref") or place.get("id")
+            if _has_name(place) or not key:
+                return [place]
+            keys, own = [str(key)], {name: value for name, value in place.items() if value}
         else:  # "1,2" or "1,*", where the star means something else
-            keys = [key for key in re.split(r"[\s*]*,[\s*]*", str(place).strip(" *")) if key]
-            if not (any(key in by_id for key in keys) and all(re.fullmatch(r"[\w.-]+", key) for key in keys)):
-                keys = keys if by_id and re.fullmatch(r"[\d\s,*]+", str(place)) else []
+            whole = place.strip(" *")
+            keys = [whole] if whole in by_id else [key for key in re.split(r"[\s*]*,[\s*]*", whole) if key]
+            if not (all(key in by_id or len(key) < 3 for key in keys) and any(key in by_id for key in keys)
+                    or all(key.isdigit() for key in keys)):
+                return [{"name": place}]
         for key in keys:
             if len(by_id.get(key, [])) > 1:
                 log.warning('several affiliations have the id "%s", the first one is printed: %s', key,
                             "; ".join(map(_one_line, by_id[key])))
-        return [by_id[key][0] if key in by_id else {"ref": key} for key in keys] or [place]
+        return [{**(by_id[key][0] if key in by_id else {"ref": key}), **own} for key in keys]
 
     authors = []
-    for a, places in zip(listed, given):
+    unknown = {}  # entries of an affiliation that are not printed
+    for a, places, place in zip(listed, given, beside):
         name = a.get("name") or (a if a.get("family") else "")
         if isinstance(name, dict):  # {given: Jane, family: Doe}
-            name = name.get("literal") or " ".join(str(name[key]) for key in _NAME if name.get(key))
-        if not name:
-            log.warning('an author without "name:" in the header: %s', a)
+            name = name.get("literal") or " ".join(_line(name[key]) for key in _NAME if name.get(key))
+        if not (name := _line(name)):
+            log.warning('an author without "name:" in the header is not printed: %s', a)
+            continue
         entries = [entry for place in places for entry in named(place)]
-        if missing := [entry for entry in entries if not _one_line(entry)]:
-            log.warning("an affiliation of %s is not in the header: %s", name, missing)
-        attributes = a.get("attributes") if isinstance(a.get("attributes"), dict) else {}
-        corresponding = a.get("corresponding", a.get("correspondence", attributes.get("corresponding")))
-        authors.append({"name": str(name), "affiliation": [line for line in map(_one_line, entries) if line],
-                        "email": str(a.get("email") or ""), "corresponding": _yes(corresponding)})
+        if missing := [str(entry.get("ref") or entry.get("id") or entry) for entry in entries
+                       if not (_has_name(entry) or _one_line(entry) and str(entry.get("ref", "")) in ("", *by_id))]:
+            log.warning("an affiliation of %s is not in the header: %s", name, ", ".join(missing))
+        for entry in entries:
+            unknown.update({key: value for key, value in entry.items() if value and key not in (*_AFFILIATION, *_BESIDE_PLACE)})
+        if place not in (*places, {}):
+            unknown.update(place)
+        corresponding, address = _corresponding(a)
+        authors.append({"name": name, "affiliation": [line for line in map(_one_line, entries) if line],
+                        "email": _line(a.get("email")) or address, "corresponding": corresponding, "roles": _roles(a)})
+    if unknown:
+        log.warning("entries at an author or an affiliation that are not printed: %s",
+                    "; ".join(f"{key}: {_line(value)}" for key, value in unknown.items()))
     # If the header names no corresponding author, it is the first one with an address
     if not any(a["corresponding"] for a in authors):
         for a in authors:
