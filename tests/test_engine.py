@@ -2978,7 +2978,8 @@ def test_who_signs_a_cover_letter():
     import tempfile
     from unittest import TestCase
     from render_coverletter import render_coverletter
-    for letter, message in (("One.", "the letter has no signature, Pat Tester signs it"), ("One.\n\nPat Tester", "a signature of its own: Pat Tester")):
+    for letter, message in (("One.", "the letter has no signature, Pat Tester signs it"), ("One.\n\nPat Tester", "a signature of its own: Pat Tester"),
+                            ("One.\n\nPat Tester\nLab\npat.tester@x.org", "a signature of its own: Pat Tester Lab pat.tester@x.org")):
         with tempfile.TemporaryDirectory() as tmp, TestCase().assertLogs("coverletter", "INFO") as logs:
             paper = _mini_paper(tmp, "---\ntitle: Mini\nauthor: Pat Tester\n---\n\nText.\n")
             (paper / "cover_letter.md").write_text(letter, encoding="utf-8")

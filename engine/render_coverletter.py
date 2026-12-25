@@ -89,14 +89,14 @@ def _is_name(line: str, authors: list[dict]) -> bool:
 
     "Dr. Jane Roe", "Thank you, Jane Roe" and "Jane Roe, PhD student (jane@...)" are, "Authors: Jane Roe" and "- Jane Roe" not.
     """
-    line = re.sub(r"!\[[^\[\]]*\]\([^()]*\)\s*", "", line)  # a picture of the signature
+    line = re.sub(r"!\[[^\[\]]*\]\([^()]*\)|[\w.+-]+@[\w.-]+", "", line).strip()  # a picture of the signature, and "jane.roe@..."
     line = line[1:-1] if re.fullmatch(r"\([^()]*\)", line) else line
     for name in (a["name"] for a in authors):
         if line.strip(" ,.").lower() == name.split()[0].lower():
             return True
         for m in (m for way in ways_to_name(name) for m in re.finditer(way, line, re.IGNORECASE)):
             greeting, _, titles = re.sub(r"[()]", "", line[:m.start()]).rpartition(", ")
-            behind = _CO_AUTHORS.sub("", re.sub(r"\([^()]*\)|\S*@\S*", "", line[m.end():])).lstrip()
+            behind = _CO_AUTHORS.sub("", re.sub(r"\([^()]*\)", "", line[m.end():])).lstrip()
             beside = _small_words(re.split(r"[,;|\u2013\u2014]|- ", behind)[0])  # "Jane Roe has written it", but "Jane Roe PhD student"
             if (not behind.startswith(":") and beside < 2 - _ends_sentence(line) and not _MARKER.match(line)
                     and _TITLES.fullmatch(titles.strip()) and re.fullmatch(r"(?:[^\W\d_a-z][^:]*)?", greeting)):
