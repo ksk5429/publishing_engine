@@ -775,9 +775,9 @@ def test_one_source_has_one_number():
     from unittest import TestCase
     entries = [f"@misc{{{key}, author = {{Zeta, A.}}, title = {{{key}}}, year = {{2006}}}}" for key in ("alpha", "beta")]
     with tempfile.TemporaryDirectory() as tmp:
-        bib = _bib(tmp, *entries, style="numbered")
-        assert bib.resolve_citations("[@alpha; @Alpha; @beta]") == "[1]; [1]; [2]"
-        assert len(bib.get_cited_references()) == 2
+        bib = _bib(tmp, *entries, "@misc{Beta, title = {Another one}}", style="numbered")
+        assert bib.resolve_citations("[@alpha; @Alpha; @beta; @Beta]") == "[1]; [1]; [2]; [3]"
+        assert [ref.split(". ")[-1] for ref in bib.get_cited_references()] == ["alpha.", "beta.", "Another one."]
         with TestCase().assertLogs("bib_formatter", "WARNING") as logs:
             bib = _bib(tmp, *entries)
             assert bib.resolve_citations("[@alpha; @beta; @beta]") == "; ".join(["(Zeta, 2006)"] * 3)

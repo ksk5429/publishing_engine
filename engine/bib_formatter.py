@@ -16,7 +16,8 @@ import unicodedata
 from pathlib import Path
 
 import latexcodec  # noqa: F401  (comes with pybtex and brings the decoder "ulatex")
-from pybtex.database import Person, parse_file as parse_bib_file
+from pybtex.database import Person
+from pybtex.database.input.bibtex import Parser
 
 from qmd_parser import FORMULA, read_text
 
@@ -163,7 +164,9 @@ def _link(doi: str) -> str:
 def _load(path: Path):
     """Read a .bib file."""
     read_text(path)  # the message of pybtex on a file that is not UTF-8 does not name it
-    return parse_bib_file(str(path))
+    parser = Parser()
+    parser.data.entries = {}  # as in Quarto, "doe" and "Doe" are two sources. The dictionary of pybtex takes one
+    return parser.parse_file(str(path))
 
 
 # The fields that a paper has from the proceedings or the book that its `crossref` names
@@ -194,11 +197,15 @@ class BibFormatter:
             if key not in self.db.entries:
                 self.db.entries[key] = entry
 
+    def _find(self, key: str):
+        """The entry with this key, else one whose key differs only in capital letters, else None."""
+        entries = self.db.entries
+        return entries.get(key) or next((entries[k] for k in entries if k.lower() == key.lower()), None)
+
     def _entry(self, key: str):
         """The entry with this key, else None. What it does not say itself comes from the entry in its `crossref`."""
-        entry = self.db.entries.get(key)
-        parent = entry and self.db.entries.get(entry.fields.get("crossref", ""))
-        if parent:
+        entry = self._find(key)
+        if entry and (parent := self._find(entry.fields.get("crossref", ""))):
             for name in _INHERITED:
                 if name in parent.fields and name not in entry.fields:
                     entry.fields[name] = parent.fields[name]
@@ -215,7 +222,7 @@ class BibFormatter:
     def format_citation(self, key: str) -> str:
         entry = self._entry(key)
         if entry:
-            key = entry.key  # as in the .bib file: capital and small letters make no other source
+            key = entry.key  # as in the .bib file
         if key not in self._cited_set:
             self._cited_set.add(key)
             self._cited.append(key)
