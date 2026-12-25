@@ -145,7 +145,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("paper")
     args = parser.parse_args()
-    render_coverletter(args.paper)
+    try:
+        render_coverletter(args.paper)
+    except (FileNotFoundError, ValueError) as e:
+        sys.exit(str(e))
 
 if __name__ == "__main__":
     main()

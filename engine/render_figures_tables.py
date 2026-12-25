@@ -94,7 +94,10 @@ def main():
         if failed:
             sys.exit(1)
     elif args.paper:
-        render_figures_tables(args.paper)
+        try:
+            render_figures_tables(args.paper)
+        except (FileNotFoundError, ValueError) as e:
+            sys.exit(str(e))
     else:
         parser.print_help()
 

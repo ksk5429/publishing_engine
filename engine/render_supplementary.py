@@ -12,10 +12,9 @@ Usage:
 from __future__ import annotations
 import argparse, logging, sys
 from pathlib import Path
-import yaml
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import DocxBuilder
-from qmd_parser import authors_from_meta, parse_qmd, title_from_meta
+from qmd_parser import as_list, authors_from_meta, parse_qmd, read_yaml, title_from_meta
 from render_paper import inline_formatter, load_bib, take_sections
 
 PAPERS_DIR = Path(__file__).parent.parent
@@ -24,6 +23,19 @@ log = logging.getLogger("supplementary")
 
 # Used where a paper has no content of its own
 PLACEHOLDER = {"methods": ["[Supplementary methods and tables: write them in supplementary.yaml.]"]}
+
+
+def _check(supp, source) -> None:
+    """Stop with a message if the content does not have the form that is described above."""
+    if not isinstance(supp, dict):
+        raise ValueError(f'{source}: write "methods:" and a list of paragraphs, "tables:" and a list of tables')
+    for table in as_list(supp.get("tables")):
+        parts = [table.get(name) if isinstance(table, dict) else None for name in ("headers", "rows")]
+        if not all(isinstance(part, list) for part in parts):
+            raise ValueError(f'{source}: a table needs a list behind "headers:" and one behind "rows:", not {table}')
+        for row in parts[1]:
+            if not isinstance(row, list) or len(row) > len(parts[0]):
+                raise ValueError(f"{source}: the row {row} does not fit the columns {parts[0]}")
 
 
 def render_supplementary(paper_name: str) -> Path:
@@ -35,12 +47,14 @@ def render_supplementary(paper_name: str) -> Path:
     in_manuscript = len(bib.get_cited_references()) if bib else 0
     title = title_from_meta(meta, paper_dir.name)
 
-    supp = meta.get("supplementary")
+    supp, source = meta.get("supplementary"), paper_dir / "manuscript.qmd"
     if not supp and (paper_dir / "supplementary.yaml").exists():
-        supp = yaml.safe_load((paper_dir / "supplementary.yaml").read_text(encoding="utf-8"))
+        source = paper_dir / "supplementary.yaml"
+        supp = read_yaml(source.read_text(encoding="utf-8-sig"), source)
     if not supp:
         log.warning("no supplementary.yaml in %s: the document holds a placeholder", paper_dir)
         supp = PLACEHOLDER
+    _check(supp, source)
 
     b = DocxBuilder(
         title=f"Supplementary Material\n{title[:80]}",
@@ -51,16 +65,14 @@ def render_supplementary(paper_name: str) -> Path:
     )
 
     # Extended methods
-    methods = supp.get("methods") or []
-    methods = [methods] if isinstance(methods, str) else methods
+    methods = as_list(supp.get("methods"))
     if methods:
         b.heading("Supplementary Methods", level=1)
         for m in methods:
             b.paragraph(inline(m))
 
     # Extended tables
-    tables = supp.get("tables") or []
-    for i, tbl_data in enumerate(tables):
+    for i, tbl_data in enumerate(as_list(supp.get("tables"))):
         if i or methods:
             b.page_break()
         b.table([inline(h) for h in tbl_data["headers"]],
@@ -83,7 +95,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("paper")
     args = parser.parse_args()
-    render_supplementary(args.paper)
+    try:
+        render_supplementary(args.paper)
+    except (FileNotFoundError, ValueError) as e:
+        sys.exit(str(e))
 
 if __name__ == "__main__":
     main()

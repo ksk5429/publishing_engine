@@ -976,6 +976,59 @@ def test_message_on_an_unreadable_responses_file():
             sys.argv = argv
 
 
+def test_messages_on_unreadable_files_of_a_paper():
+    """Supplement, cover letter and figures end with what to do, not with a traceback."""
+    import tempfile
+    import render_coverletter
+    import render_figures_tables
+    import render_supplementary
+    argv = sys.argv
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp)
+        try:
+            for module, name, content, message in (
+                    (render_supplementary, "supplementary.yaml", "- a list\n", '"methods:"'),
+                    (render_supplementary, "supplementary.yaml", "methods: a: b\n", "line 1"),
+                    (render_supplementary, "supplementary.yaml", "tables: [{caption: A}]\n", '"headers:"'),
+                    (render_supplementary, "supplementary.yaml", "tables: [{headers: [A], rows: [[1, 2]]}]\n", "[1, 2]"),
+                    (render_supplementary, "supplementary.yaml", "tables: {headers: [A, B], rows: [[~, 5]]}\n", None),
+                    (render_coverletter, "cover_letter.md", "---\nto: a: b\n---\n\nText.\n", "line 2"),
+                    (render_figures_tables, "manuscript.qmd", "$$a = b", 'no closing "$$"')):
+                (paper / name).write_text(content, encoding="utf-8")
+                sys.argv = [module.__name__, str(paper)]
+                try:
+                    module.main()
+                except SystemExit as e:
+                    assert message and message in e.code, (message, e.code)
+                else:
+                    assert message is None, f"no message for {content}"
+        finally:
+            sys.argv = argv
+        text = _read(paper / "_output" / "supplementary_material.docx")
+    assert [line for line in text if line in ("A", "B", "None", "5") or line.startswith("Table 1")] == [
+        "Table 1.", "A", "B", "5"], text
+
+
+def test_comments_without_an_id():
+    """They are not added to the comment above them, and the log says so. A byte order mark is no text."""
+    import tempfile
+    from unittest import TestCase
+    from render_response import parse_comments
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "Reviewers_Comments.txt"
+        path.write_text("Reviewer 1\nR1.1: Too\nshort.\nReviewer 2\nA good paper.\nR2.1: Too long.\n",
+                        encoding="utf-8-sig")
+        with TestCase().assertLogs("response", "WARNING") as logs:
+            items = parse_comments(path)
+        assert [tuple(item.values()) for item in items] == [
+            ("Reviewer #1", "R1.1", "Too short."), ("Reviewer #2", "R2.1", "Too long.")], items
+        assert ["A good paper." in line for line in logs.output] == [True], logs.output
+        path.write_text("Reviewer 1\n1. Why?\n", encoding="utf-8")
+        with TestCase().assertLogs("response", "WARNING") as logs:
+            assert parse_comments(path) == []
+        assert "1. Why?" in logs.output[0] and '"R1.1:"' in logs.output[0]
+
+
 def test_figures_and_tables_match_the_manuscript():
     """The companion document has the numbers and the formatted captions of the manuscript."""
     import tempfile
@@ -1221,6 +1274,8 @@ def run_all():
         test_companion_documents_use_the_files_of_the_paper,
         test_companion_documents_hold_nothing_of_the_sample,
         test_message_on_an_unreadable_responses_file,
+        test_messages_on_unreadable_files_of_a_paper,
+        test_comments_without_an_id,
         test_figures_and_tables_match_the_manuscript,
         test_companion_documents_have_no_empty_page,
         test_all_documents_show_the_numbers_of_the_reference_list,

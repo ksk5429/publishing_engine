@@ -207,7 +207,8 @@ def inline_formatter(meta: dict, own: dict[str, list[str]], blocks: list[Block],
                 texts += [block.text, block.caption, *block.headers, *(c for row in block.rows for c in row)]
         for text in texts:
             _clean_markdown(str(text), bib)
-    return lambda text: _clean_markdown(str(text), bib, maps)
+    # An empty entry of a YAML file is None
+    return lambda text: _clean_markdown("" if text is None else str(text), bib, maps)
 
 
 def load_bib(paper_dir: Path, meta: dict) -> BibFormatter | None:

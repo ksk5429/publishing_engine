@@ -20,8 +20,6 @@ import re
 import sys
 from pathlib import Path
 
-import yaml
-
 sys.path.insert(0, str(Path(__file__).parent))
 
 from docx import Document
@@ -32,6 +30,7 @@ from docx.oxml import OxmlElement
 from docx.shared import Pt, Inches, RGBColor
 
 from docx_engine import _shade
+from qmd_parser import read_yaml
 
 PAPERS_DIR = Path(__file__).parent.parent
 BODY_FONT = "Times New Roman"
@@ -75,30 +74,39 @@ def _add_left_border(cell, color="1565C0", sz="18"):
 
 def parse_comments(txt_path: Path) -> list[dict]:
     """Parse reviewer comments from a text file into structured items."""
-    text = txt_path.read_text(encoding="utf-8")
+    text = txt_path.read_text(encoding="utf-8-sig")
     items = []
     current_reviewer = ""
+    comment = None  # the one that the next line goes on with
+    left_out = []
 
     for line in text.split("\n"):
         line = line.strip()
-        if not line:
+        if not line or line.startswith("="):
             continue
         # Detect reviewer header
         m = re.match(r"Reviewer\s*#?(\d+)", line, re.IGNORECASE)
         if m:
             current_reviewer = f"Reviewer #{m.group(1)}"
+            comment = None
             continue
         # Detect comment ID
         m = re.match(r"(R\d+\.\d+)[:\s]+(.*)", line)
         if m:
-            items.append({
+            comment = {
                 "reviewer": current_reviewer,
                 "id": m.group(1),
                 "comment": m.group(2).strip(),
-            })
-        elif items and not line.startswith("="):
-            items[-1]["comment"] += " " + line
+            }
+            items.append(comment)
+        elif comment:
+            comment["comment"] += " " + line
+        elif current_reviewer:
+            left_out.append(line)
 
+    if left_out or not items:
+        log.warning('%s: text without the ID of a comment, such as "R1.1:", is left out: %s',
+                    txt_path.name, (left_out or ["all of it"])[0])
     return items
 
 
@@ -106,10 +114,7 @@ def load_responses(path: Path) -> dict:
     """Read responses.yaml: one entry for each comment ID. Without the file there are no answers."""
     if not path.exists():
         return {}
-    try:
-        responses = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError as e:
-        raise ValueError(f"{path} is not valid: {e}") from e
+    responses = read_yaml(path.read_text(encoding="utf-8-sig"), path)
     if not isinstance(responses, dict) or not all(isinstance(cid, str) for cid in responses):
         raise ValueError(f'{path}: write the ID of the comment before each answer, such as "R1.1:"')
     return responses

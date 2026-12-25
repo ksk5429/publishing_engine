@@ -130,17 +130,22 @@ def _equation_start(line: str) -> int:
     return next((m.start() for m in _DISPLAY.finditer(line) if m["display"]), -1)
 
 
+def read_yaml(text: str, source: str):
+    """Read YAML. An error names the source and the line."""
+    try:
+        return yaml.safe_load(text) or {}
+    except (yaml.YAMLError, ValueError) as e:  # a ValueError is a date such as 2023-02-29
+        raise ValueError(f"{source} is not valid: {e}") from e
+
+
 def split_frontmatter(path: Path) -> tuple[dict, str]:
     """Read a file and split it into its YAML header and the text below."""
     text = path.read_text(encoding="utf-8-sig")
     header = _FRONTMATTER.match(text)
     if not header:
         return {}, text
-    try:
-        # "\n" stands for the first line, so that an error message names the line of the file
-        return yaml.safe_load("\n" + header.group(1)) or {}, text[header.end():]
-    except (yaml.YAMLError, ValueError) as e:  # a ValueError is a date such as 2023-02-29
-        raise ValueError(f"The YAML header of {path} is not valid: {e}") from e
+    # "\n" stands for the first line, so that an error message names the line of the file
+    return read_yaml("\n" + header.group(1), f"The YAML header of {path}"), text[header.end():]
 
 
 def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
