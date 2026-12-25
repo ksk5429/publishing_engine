@@ -1,0 +1,49 @@
+# Answers to the comments in Reviewers_Comments.txt, one entry for each comment ID.
+R1.1:
+  response: We have shortened the abstract to under 150 words. It now states what the pipeline does
+    and that every number in the sample is synthetic.
+  action: Abstract revised (Page 1)
+  status: Revised
+  section: Abstract
+R1.2:
+  response: We now state that a and b are illustrative coefficients chosen for this sample (a = 0.15,
+    b = 1.5 for series S1) and that they apply for 0 <= S/D <= 0.6.
+  action: Sentence added after Eq. (1) in Section 2
+  status: Revised
+  section: §2
+R1.3:
+  response: 'The results table now has a Samples column: each synthetic mean rests on 200 samples
+    drawn by make_figures.py.'
+  action: Results table updated
+  status: Revised
+  section: §3
+R1.4:
+  response: 'We have added a sentence to the Conclusions: synthetic data cannot show how a real structure
+    behaves; the sample tests the rendering, not the physics.'
+  action: Sentence added to Section 5
+  status: Revised
+  section: §5
+R2.1:
+  response: We compare the synthetic drops with a constant-frequency baseline, which predicts no drop.
+    All four series drop between 3.2% and 8.3% at S/D = 0.5.
+  action: Sentence added after the results table
+  status: Revised
+  section: §3
+R2.2:
+  response: The step change was inserted by the script at month 15 (5% of the signal); the three-month
+    means around month 15 differ by -4.9%. It has no physical cause.
+  action: Sentence added after Figure 3 in Section 4
+  status: Revised
+  section: §4
+R2.3:
+  response: Each statement in Section 1 now cites its source (Prendergast et al., 2015; Cross et al.,
+    2011; Jalbi and Bhattacharya, 2018).
+  action: Citations checked in Section 1
+  status: Revised
+  section: §1
+R2.4:
+  response: 'A Data and Code Availability statement has been added: sample/make_figures.py regenerates
+    all synthetic data and figures with seed 7.'
+  action: New Data and Code Availability section added before References
+  status: Revised
+  section: Data Availability

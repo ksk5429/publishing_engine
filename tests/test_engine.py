@@ -45,16 +45,203 @@ def test_bib_formatter_author_parsing():
     assert bf is not None
 
 
+def test_citations():
+    """Keys with hyphens, several keys, a page, "see" and an unknown key."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        bib_path.write_text("""@article{doe-2020, author = {Doe, Jane}, title = {A}, year = {2020}}
+@article{roe2021, author = {Roe, Richard and Doe, Jane}, title = {B}, year = {2021}}
+""", encoding="utf-8")
+        for style, cases in {
+            "authoryear": {
+                "[@doe-2020]": "(Doe, 2020)",
+                "[@doe-2020; @roe2021]": "(Doe, 2020); (Roe and Doe, 2021)",
+                "[see @doe-2020, p. 3].": "(see Doe, 2020, p. 3).",
+                "Doe [-@doe-2020]": "Doe (2020)",
+                "write to jane@example.org": "write to jane@example.org",
+                "[@unknown]": "[unknown]",
+            },
+            "numbered": {"[@roe2021] and [@doe-2020, p. 3]": "[1] and [2, p. 3]"},
+        }.items():
+            bib = BibFormatter(bib_path, style=style)
+            for text, expected in cases.items():
+                assert bib.resolve_citations(text) == expected, text
+        assert len(bib.get_cited_references()) == 2
+
+
+def test_numbers_follow_the_order_of_the_text():
+    """A key without brackets counts where it stands, not behind the groups of its paragraph."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        bib_path.write_text("".join(f"@misc{{{key}, author = {{Doe, J.}}, title = {{{key}}}, year = {{2020}}}}\n"
+                                    for key in "abc"), encoding="utf-8")
+        bib = BibFormatter(bib_path, style="numbered")
+        assert bib.resolve_citations("As @b and [@a; @b] say, see @c.") == "As [1] and [2]; [1] say, see [3]."
+        assert "@" not in bib.resolve_citations("See [@c, @a].")  # two keys without a ";"
+        assert [ref[-2:-1] for ref in bib.get_cited_references()] == ["b", "a", "c"]
+
+
+def test_latex_in_bib_files():
+    """Braces and commands of LaTeX are not printed, and a "%" does not cut a title."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        bib_path.write_text(r"""@misc{dnv, author = {{DNV}}, title = {{DNV-RP-C212}: Offshore soil mechanics}, year = {2021}}
+@article{m, author = {M{\"u}ller, {\'E}mile and O{\textquoteright}Brien, Pat}, year = {2019},
+  title = {Effect of 5% fines \& \textit{E. coli} in {CO$_2$} at $x_{max}$}, journal = {G{\'e}otechnique},
+  volume = {1}, pages = {1--9}, doi = {10.1000/a\_b--c}}
+""", encoding="utf-8")
+        bib = BibFormatter(bib_path)
+        assert bib.resolve_citations("[@dnv] and [@m]") == "(DNV, 2021) and (Müller and O\u2019Brien, 2019)"
+        assert bib.get_cited_references() == [
+            "DNV (2021). DNV-RP-C212: Offshore soil mechanics.",
+            "Müller, É., O\u2019Brien, P. (2019). Effect of 5% fines & E. coli in CO$_2$ at $x_{max}$. "
+            "Géotechnique, 1, 1\u20139. https://doi.org/10.1000/a_b--c"]
+
+
+def test_accents_and_signs_in_bib_files():
+    """An accent on {\\i}, two accents on a letter, and signs. An unknown command gives one warning."""
+    from unittest import TestCase
+    from bib_formatter import _plain
+    for latex, text in {
+        r"Garc{\'{\i}}a": "Garc\u00eda", r"Mart\'{\i}nez": "Mart\u00ednez", r"Ji{\v{r}}{\'{\i}}": "Ji\u0159\u00ed",
+        r"L{\v{\i}}": "L\u01d0", r"Nguy{\~{\^{e}}}n": "Nguy\u1ec5n",
+        r"Ph{\d{a}}m V{\u a}n": "Ph\u1ea1m V\u0103n", r"Vi{\d{\^e}}t": "Vi\u1ec7t", r"Jos{\\'e}": "Jos\u00e9", r"O{\'}Brien": "O'Brien",
+        r"K{\i}l{\i}{\c{c}}": "K\u0131l\u0131\u00e7", r"Erd{\H{o}}s": "Erd\u0151s", r"{\'E}mile \'Ann": "\u00c9mile \u00c1nn",
+        r"A \textbar{} B {\textless}5 \dots": "A | B <5 \u2026", r"{\textbraceleft}H{\uu}la\textbraceright": "{H\u016fla}",
+        r"\emph{a} \c": r"a \c", r"\$5 \& \{x\}": r"\$5 & {x}",
+    }.items():
+        assert _plain(latex) == text, (latex, _plain(latex))
+    with TestCase().assertLogs("bib_formatter", "WARNING") as logs:
+        assert [_plain(r"In \LaTeX{} form"), _plain(r"In \LaTeX{} form")] == [r"In \LaTeX form"] * 2
+    assert len(logs.output) == 1 and r"\LaTeX" in logs.output[0]
+
+
+def test_names_in_citations_and_references():
+    """A particle, all initials, "Jr." and "and others" belong to the names."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    cases = {"Cross, Elizabeth J. and Worden, K.E.": ("Cross and Worden", "Cross, E. J., Worden, K. E."),
+             "van der Berg, Jean-Pierre": ("van der Berg", "van der Berg, J.-P."),
+             "Berg, Jan K. van den": ("Berg", "Berg, J. K. van den"),
+             "King, Jr., Martin Luther": ("King", "King, M. L., Jr."),
+             "Doe, Jane and others": ("Doe et al.", "Doe, J. et al."),
+             "family=Vries, given=Jan, prefix=de, useprefix=true and Doe, Jane":
+                 ("de Vries and Doe", "de Vries, J., Doe, J."),
+             "family=Vries, given=Jan Piet, given-i=JP, prefix=van der, useprefix=false":
+                 ("Vries", "Vries, J. P. van der"),
+             "given=Jane, family={Doe Roe}": ("Doe Roe", "Doe Roe, J."),
+             "One, A. and Two, B. and Three, C.": ("One et al.", "One, A., Two, B., Three, C.")}
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        bib_path.write_text("\n".join(f"@misc{{k{i}, author = {{{names}}}, title = {{T}}, year = {{2020}}}}"
+                                      for i, names in enumerate(cases)), encoding="utf-8")
+        bib = BibFormatter(bib_path)
+        for i, (names, (short, full)) in enumerate(cases.items()):
+            assert bib.resolve_citations(f"[@k{i}]") == f"({short}, 2020)", names
+            assert bib.format_reference(f"k{i}") == f"{full} (2020). T.", names
+
+
+def test_references_name_the_publisher():
+    """Of a book, a report, a thesis and a paper in proceedings. A DOI may be a link in the .bib file."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    entries = {
+        "@book{k, author = {Doe, Jane}, title = {Is it soil?}, publisher = {Example Press, Inc.}, year = {{2020}}}":
+            "Doe, J. (2020). Is it soil? Example Press, Inc.",
+        "@techreport{k, author = {{ISO}}, title = {A rule}, institution = {{ISO}}, year = {2020}}":
+            "ISO (2020). A rule.",
+        "@phdthesis{k, author = {Doe, Jane}, title = {A thesis}, school = {Example University}, year = {2020}}":
+            "Doe, J. (2020). A thesis. Example University.",
+        "@inproceedings{k, author = {Doe, Jane}, title = {A talk}, booktitle = {Proc. Soils}, pages = {1--9}, "
+        "organization = {Example Society}, year = {2020}}":
+            "Doe, J. (2020). A talk. Proc. Soils, 1\u20139. Example Society.",
+        "@article{k, author = {Doe, Jane}, title = {A paper}, journal = {Soils}, publisher = {Example Press}, "
+        "year = {2020}, doi = {https://doi.org/10.1000/1}}":
+            "Doe, J. (2020). A paper. Soils. https://doi.org/10.1000/1",
+        "@misc{k, title = {No author}}": "(?). No author."}
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        for entry, reference in entries.items():
+            bib_path.write_text(entry, encoding="utf-8")
+            assert BibFormatter(bib_path).format_reference("k") == reference
+
+
+def test_sources_without_an_author():
+    """The editors stand for the author, else the institution. A "?" says that there is nothing."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    entries = {
+        "@book{k, editor = {Doe, Jane and Roe, Max}, title = {A book}, publisher = {Example Press}, year = {2020}}":
+            ("(Doe and Roe, 2020)", "Doe, J., Roe, M. (Eds.) (2020). A book. Example Press."),
+        "@book{k, editor = {Doe, Jane}, title = {A book}, year = {2020}}":
+            ("(Doe, 2020)", "Doe, J. (Ed.) (2020). A book."),
+        "@techreport{k, title = {A rule}, institution = {Office of Soils, Rocks \\& {Sand}}, year = {2020}}":
+            ("(Office of Soils, Rocks & Sand, 2020)", "Office of Soils, Rocks & Sand (2020). A rule."),
+        "@misc{k, title = {No author}}": ("(?, ?)", "(?). No author.")}
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        for entry, (citation, reference) in entries.items():
+            bib_path.write_text(entry, encoding="utf-8")
+            bib = BibFormatter(bib_path)
+            assert (bib.format_citation("k"), bib.format_reference("k")) == (citation, reference), entry
+
+
+def test_sources_of_a_biblatex_file():
+    """Zotero and others write "date" and "journaltitle" for biblatex, which Quarto reads as well."""
+    import tempfile
+    from bib_formatter import BibFormatter
+    with tempfile.TemporaryDirectory() as tmp:
+        bib_path = Path(tmp) / "refs.bib"
+        for date, year in {"2020-05-01": "2020", "{2020}": "2020", "2019/2020": "2019", "": "?"}.items():
+            bib_path.write_text("@article{k, author = {Doe, Jane}, title = {A paper}, journaltitle = {Soils}, "
+                                f"publisher = {{Example Press}}, volume = {{1}}, date = {{{date}}}}}", encoding="utf-8")
+            bib = BibFormatter(bib_path)
+            assert bib.format_citation("k") == f"(Doe, {year})", date
+            assert bib.format_reference("k") == f"Doe, J. ({year}). A paper. Soils, 1.", date
+
+
 def test_docx_engine_import():
     """DocxBuilder should import without errors."""
     from docx_engine import DocxBuilder
     assert DocxBuilder is not None
 
 
+def test_cell_properties_are_in_order():
+    """Word's file format fixes the order of the borders, shading and alignment of a cell."""
+    from docx.oxml.ns import qn
+    from docx_engine import DocxBuilder
+    b = DocxBuilder("Title", [], "Header")
+    b.table(["A", "B"], [["1", "2"], ["3", "4"]])
+    table = b.doc.tables[0]._tbl
+    names = [child.tag for child in table.tblPr]
+    assert names.index(qn("w:tblBorders")) < names.index(qn("w:tblLook"))
+    order = [qn(f"w:{name}") for name in ("tcW", "tcBorders", "shd", "vAlign")]
+    for cell in table.iter(qn("w:tcPr")):
+        names = [child.tag for child in cell]
+        assert names == [name for name in order if name in names]
+
+
 def test_math_renderer_import():
     """math_renderer should import without errors."""
     from math_renderer import latex_to_omml
     assert latex_to_omml is not None
+
+
+def test_formula_converters():
+    """Both converters keep commands whose first letter is also a shortcut for a set."""
+    import math_renderer
+    for transform in (math_renderer._load_ms_xslt(), False):
+        math_renderer._MS_XSLT_TRANSFORM = transform
+        for latex, shown in ((r"a \Rightarrow b", "a⇒b"), (r"x \in \R", "x∈ℝ"),
+                             (r"\Delta f_1", "Δf1")):
+            assert "".join(math_renderer.latex_to_omml(latex).itertext()) == shown, latex
+    math_renderer._MS_XSLT_TRANSFORM = None
 
 
 def test_clean_markdown():
@@ -153,6 +340,418 @@ def _mini_paper(tmp, qmd=_MINI_QMD):
     return paper
 
 
+def _read(path):
+    """The text of every paragraph and table cell, with its formulas in their place."""
+    from docx import Document
+    from docx.oxml.ns import qn
+    return ["".join(" " if el.tag == qn("w:tab") else el.text or ""
+                    for el in p.iter(qn("w:t"), qn("m:t"), qn("w:tab")))
+            for p in Document(str(path)).element.body.iter(qn("w:p"))]
+
+
+def _render(body, header="title: Mini", **options):
+    """Render an invented manuscript and return its text."""
+    import tempfile
+    from render_paper import render_one
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, f"---\n{header}\n---\n\n{body}\n")
+        return _read(render_one(str(paper), **options))
+
+
+def test_yaml_header():
+    """A "---" inside the title does not end the header, and a broken header is an error."""
+    text = _render("Text.", header='title: "Frames --- a short test"\nauthor: \tJane Doe\t\nparams: {n: !expr nrow(x)}')
+    assert text[0] == "Frames --- a short test" and text[2] == "Jane Doe", text[:3]
+    for header, reason in (("title: a: b", "line 2"), ("date: 2023-02-29", "is not valid: day")):
+        try:
+            _render("Text.", header=header)
+        except ValueError as e:
+            assert "YAML header" in str(e) and reason in str(e), str(e)
+        else:
+            raise AssertionError(f"no error for the header {header}")
+
+
+def test_header_entries_in_all_forms():
+    """A text instead of a list, a nomenclature row without a unit, a phrase without a list, a subtitle."""
+    import tempfile
+    from unittest import TestCase
+    from render_coverletter import render_coverletter
+    header = ("title: Mini\nsubtitle: A small test\nkeywords: piles, dense sand\nhighlights: One point\n"
+              "nomenclature:\n  - [D, Foundation diameter]\n  - [L, ~, Length, outer]\n  - only one")
+    with TestCase().assertLogs("render_paper", "WARNING") as logs:
+        text = _render("Text.", header=header, revision_marks={"R1": "not there"})
+    for line in ("Mini: A small test", "Keywords: piles; dense sand", "\u2022  One point", "Text."):
+        assert text.count(line) == 1, (line, text)
+    start = text.index("Symbol") + 3
+    assert text[start:start + 6] == ["D", "", "Foundation diameter", "L", "", "Length, outer"], text
+    assert ["only one" in line for line in logs.output if "nomenclature" in line] == [True]
+    assert any("no phrase of R1" in line for line in logs.output), "the letters of the phrase were looked for"
+    with tempfile.TemporaryDirectory() as tmp:
+        text = _read(render_coverletter(str(_mini_paper(tmp, f"---\n{header}\n---\n\nText.\n"))))
+    assert "Re: Mini: A small test" in text
+    text = _render("Text.", header='title: Mini\nsubtitle: ""\nkeywords: ""\nhighlights: " "\nnomenclature: ""')
+    assert "Mini" in text and not any(line.startswith(("Keywords", "Highlights", "Nomencl")) for line in text)
+
+
+def test_style_checker_gives_the_lines_of_the_file():
+    """The YAML header counts, so that the number leads to the right line in an editor."""
+    import tempfile
+    from style_checker import check_style
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, "---\ntitle: Mini\n---\n\nMoreover, this is a test.\n")
+        assert [issue["line"] for issue in check_style(str(paper))] == [5]
+
+
+def test_formulas_inside_text():
+    """A formula in $...$ is shown completely, an amount of money stays text."""
+    text = _render("With $\\Delta f_1$ and $\\alpha_2 = 5$ it costs between $5 and $10.\n\n"
+                   "It is $\\pm$2 mm, $<$3 % or $5-$10.\n\n| $\\beta$ |\n|---|\n| $\\frac{a}{b}$ |")
+    assert "With Δf1 and α2=5 it costs between $5 and $10." in text, text
+    assert "It is ±2 mm, <3 % or $5-$10." in text, text
+    assert "β" in text and "ab" in text
+    text = _render("Now $\\Delta f_1$ is new.", revision_marks={"R1": ["is new"]})
+    assert "Now Δf1 is new." in text
+
+
+def test_formulas_have_no_empty_parts():
+    """Word shows a dotted box for a sum without an operand, or for the missing base in "m$^2$"."""
+    import math_renderer
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+    from equation_handler import _try_markdocx, inline_equation
+    from lxml import etree
+    assert "It is 5 kN/m\u200b2." in _render("It is 5 kN/m$^2$.")
+    for transform in (math_renderer._load_ms_xslt(), False):
+        math_renderer._MS_XSLT_TRANSFORM = transform
+        for latex in ("^2", r"\sum_{i=1}^{n}", r"\int_0^u F + \sum_{i=1}^{n} \sum_{j=1}^{m} x_i"):
+            for omml in (inline_equation(latex, Pt(10)), _try_markdocx(latex)):
+                assert all("".join(part.itertext()) for part in omml.iter(qn("m:e"))), latex
+    math_renderer._MS_XSLT_TRANSFORM = None
+    # A double sum as Microsoft's stylesheet writes it: what follows a sum becomes its operand
+    m = {"m": "http://schemas.openxmlformats.org/officeDocument/2006/math"}
+    convert = math_renderer.latex_to_omml
+    math_renderer.latex_to_omml = lambda latex: etree.fromstring(
+        f'<m:oMath xmlns:m="{m["m"]}"><m:nary><m:e/></m:nary><m:nary><m:e/></m:nary>'
+        "<m:r><m:t>x</m:t></m:r></m:oMath>")
+    try:
+        omml = inline_equation("", Pt(10))
+    finally:
+        math_renderer.latex_to_omml = convert
+    assert omml.xpath("string(m:nary/m:e/m:nary/m:e/m:r/m:t)", namespaces=m) == "x", etree.tostring(omml)
+
+
+def test_signs_drawn_by_word_look_like_the_text():
+    """A bar, a root or a bracket is no text: without its own color it stays black in a red formula."""
+    import math_renderer
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+    from docx_engine import RED
+    from equation_handler import inline_equation
+    seen = set()
+    for transform in (math_renderer._load_ms_xslt(), False):
+        math_renderer._MS_XSLT_TRANSFORM = transform
+        omml = inline_equation(r"\bar{x} = \hat{x} + \sum\limits_{i=1}^{n} \frac{1}{n} \sqrt{x}"
+                               r"\begin{pmatrix} a \\ b \end{pmatrix}", Pt(10), RED)
+        for name in ("acc", "bar", "d", "f", "nary", "rad"):
+            for part in omml.iter(qn(f"m:{name}")):
+                seen.add(name)
+                last = part[0][-1]
+                look = {el.tag: el.get(qn("w:val")) for el in last.iter()}
+                assert part[0].tag == qn(f"m:{name}Pr") and last.tag == qn("m:ctrlPr"), name
+                assert (look[qn("w:color")], look[qn("w:sz")]) == (str(RED), "20"), (name, look)
+    math_renderer._MS_XSLT_TRANSFORM = None
+    assert seen == {"acc", "bar", "d", "f", "nary", "rad"}, seen
+
+
+def test_a_caption_stays_with_its_picture_or_table():
+    from docx_engine import DocxBuilder
+    builder = DocxBuilder("Mini", [], "Mini")
+    before = len(builder.doc.paragraphs)
+    builder.figure(Path(__file__).parent.parent / "sample/figures/fig1_feature_ranking.png", "A picture.")
+    builder.table(["A"], [["1"]], "A table.")
+    after = builder.doc.paragraphs[before:]
+    assert [(p.text, p.paragraph_format.keep_with_next) for p in after] == [
+        ("", True), ("Fig. 1. A picture.", None), ("Table 1. A table.", True), ("", None)]
+
+
+def test_an_equation_stays_with_its_number():
+    from docx import Document
+    from equation_handler import add_equation
+    doc = Document()
+    add_equation(doc, "a = b", 1)
+    assert [p.paragraph_format.keep_with_next for p in doc.paragraphs] == [True, None]
+
+
+def test_spaces_and_upright_letters_in_formulas():
+    """With and without Microsoft's stylesheet: "210 GPa" keeps its space, and only variables are italic."""
+    import math_renderer
+    from docx.oxml.ns import qn
+    for transform in (math_renderer._load_ms_xslt(), False):
+        math_renderer._MS_XSLT_TRANSFORM = transform
+        for latex, shown, upright in [
+            (r"E = 210\,\mathrm{GPa}", "E=210\u2009GPa", "GPa"),
+            (r"a \quad b", "a\u2003b", ""),
+            (r"a\!b", "ab", ""),
+            (r"\lim x", "limx", "lim"),
+            (r"\operatorname*{argmax} x", "argmaxx", "argmax"),
+            (r"\int f\,\mathrm{d}x", "\u222bf\u2009dx", "d"),
+            (r"x_{\text{obs}}", "xobs", "obs"),
+            ("x \\text{for\n   all }", "xfor all ", "forall"),
+        ]:
+            omml = math_renderer.latex_to_omml(latex)
+            assert "".join(omml.itertext()).replace("\u00a0", " ") == shown, latex
+            letters = ""
+            for run in omml.iter(qn("m:r")):
+                style = run.find(f"{qn('m:rPr')}/{qn('m:sty')}")
+                if run.find(f"{qn('m:rPr')}/{qn('m:nor')}") is not None or style is not None and style.get(qn("m:val")) == "p":
+                    letters += "".join(c for c in run.findtext(qn("m:t")) if c.isalpha())
+            assert letters == upright, latex
+    math_renderer._MS_XSLT_TRANSFORM = None
+
+
+def test_brackets_and_signs_above_and_below():
+    """Brackets grow with their content, and accents and lines belong to the letters."""
+    import math_renderer
+    from docx.oxml.ns import qn
+    default = {"begChr": "(", "endChr": ")", "chr": "\u0302", "pos": "bot"}  # what a missing element means
+    for transform in (math_renderer._load_ms_xslt(), False):
+        math_renderer._MS_XSLT_TRANSFORM = transform
+        for latex, element, look in [
+            (r"\left( \frac{a}{b} \right)^2", "d", {"begChr": "(", "endChr": ")"}),
+            (r"\left. \frac{a}{b} \right|_{x=0}", "d", {"begChr": "", "endChr": "|"}),
+            (r"\begin{bmatrix} a \\ b \end{bmatrix}", "d", {"begChr": "[", "endChr": "]"}),
+            (r"\begin{cases} a \\ b \end{cases}", "d", {"begChr": "{", "endChr": ""}),
+            (r"\binom{n}{k}", "d", {"begChr": "(", "endChr": ")"}),
+            (r"\hat{x}", "acc", {"chr": "\u0302"}),
+            (r"\dot{x}", "acc", {"chr": "\u0307"}),
+            (r"\vec{v}", "acc", {"chr": "\u20d7"}),
+            (r"\overline{ab}", "bar", {"pos": "top"}),
+            (r"\underline{ab}", "bar", {"pos": "bot"}),
+        ]:
+            part, = math_renderer.latex_to_omml(latex).iter(qn(f"m:{element}"))
+            props = {el.tag: el.get(qn("m:val")) for el in part[0]}
+            assert {name: props.get(qn(f"m:{name}"), default[name]) for name in look} == look, (latex, props)
+        omml = math_renderer.latex_to_omml(r"\begin{bmatrix} a \\ b \end{bmatrix}^T")
+        assert [part.tag for part in omml] == [qn("m:sSup")] and "".join(omml.itertext()) == "abT"
+        omml = math_renderer.latex_to_omml(r"\overset{!}{=}")
+        assert [part.tag for part in omml] == [qn("m:limUpp")] and "".join(omml.itertext()) == "=!"
+    math_renderer._MS_XSLT_TRANSFORM = None
+
+
+def test_no_formula_inside_a_formula():
+    """Word calls such a file corrupted. The built-in converter made them on every computer without Word."""
+    import math_renderer
+    from docx.oxml.ns import qn
+    math_renderer._MS_XSLT_TRANSFORM = False
+    for latex in (r"\frac{a+1}{b}", r"\sqrt{a+b}", r"\sqrt[n+1]{a}", r"x^{2+n}", r"x_{i+1}", r"x_{i+1}^{n+1}", r"\hat{x}",
+                  r"\overline{ab}", r"\underline{ab}", r"\overset{a+b}{=}", r"\sum\limits_{i=1}^{n} x_i",
+                  r"\lim\limits_{x\to 0} x", r"\left( \frac{a+b}{c} \right)", r"\begin{pmatrix} a+b \\ c \end{pmatrix}"):
+        inner = [el.getparent().tag for el in math_renderer.latex_to_omml(latex).iter(qn("m:oMath")) if el.getparent() is not None]
+        assert not inner, (latex, inner)
+    math_renderer._MS_XSLT_TRANSFORM = None
+
+
+def test_unknown_commands_in_formulas_are_named():
+    """They are printed as typed. A warning names them, for a formula in the text and for an equation."""
+    from unittest import TestCase
+    with TestCase().assertLogs("equation_handler", "WARNING") as logs:
+        text = _render("It is $\\SI{5}{kN}$ for $A \\backslash B$.\n\n$$a = \\text{5\\%} \\qty{5}{kN}$$")
+    assert "It is \\SI5kN for A\\B." in text, text
+    assert [line.split("typed: ")[1] for line in logs.output] == [
+        "\\SI in the formula \\SI{5}{kN}", "\\% \\qty in the formula a = \\text{5\\%} \\qty{5}{kN}"]
+
+
+def test_display_equations_are_printed_once():
+    """Also one that cannot be converted, here with two exponents: it stands there as typed."""
+    text = _render(r"$$\begin{aligned} a &= b \\ c &= d \end{aligned}$$" "\n\n$$x^a^b$$")
+    assert [line for line in text if "(1)" in line or "(2)" in line] == ["(1)", "  x^a^b    (2)"]
+    assert "a=bc=d" in text, text
+
+
+def test_equations_that_begin_inside_a_line():
+    """As in Pandoc: the "$$" may stand at the end of a line or in the middle of it."""
+    text = _render("The energy is $$\nE = m\n$$ {#eq-a} where $m$ is the mass.\n\nSo $$a = b$$ and $$c =\nd$$ hold.\n\n"
+                   "1. Item $$e = f$$\n2. $$g = h$$\n\nIn `$$x` and $k$$l$ and \\$$m$ is none, see @eq-a.")
+    start = text.index("The energy is")
+    assert text[start:start + 17] == [
+        "The energy is", "E=m", "(1)", "where m is the mass.", "So", "a=b", "(2)", "and", "c=d", "(3)", "hold.",
+        "1. Item", "e=f", "(4)", "g=h", "(5)", "In $$x and kl and $m is none, see Eq. (1)."], text
+
+
+def test_revised_text_is_marked():
+    """A phrase marks its paragraph or the abstract. One that is not in the text gives a warning."""
+    import tempfile
+    from unittest import TestCase
+    from docx import Document
+    from docx.oxml.ns import qn
+    from render_paper import render_one
+    qmd = "---\ntitle: Mini\nabstract: A short summary.\n---\n\nNow $\\Delta f_1$ is new.\n\nThis is old.\n"
+    marks = {"R1": ["Short summary"], "R2": ["\\Delta f_1 is"], "R3": ["Δf₁"]}
+    with tempfile.TemporaryDirectory() as tmp, TestCase().assertLogs("render_paper", "WARNING") as logs:
+        path = render_one(str(_mini_paper(tmp, qmd)), revision_marks=marks)
+        inserted = [t.text for ins in Document(str(path)).element.body.iter(qn("w:ins"))
+                    for t in ins.iter(qn("w:t"))]
+    assert inserted == ["A short summary.", "Now ", " is new."]
+    assert [line for line in logs.output if "R1" in line or "R2" in line or "R3" in line] == [
+        "WARNING:render_paper:revision_marks.py: no phrase of R3 is in the text"]
+
+
+def test_phrases_can_be_copied_from_the_source():
+    """With their dollar signs, stars, backslashes and backticks, and with the spaces around them."""
+    from unittest import TestCase
+    marks = {"R1": ["$\\pi_6$ stays"], "R2": ["a **bold** step of 5\\%"], "R3": ["see `__init__.py`"],
+             "R4": ("$5",), "R5": ["", " "], "R6": [" ste "], "R7": [" step\nof "],
+             "R8": ["shown in @fig-setup, the"], "R9": ["Shown in Fig. 1, the pile"], "R10": ["setup"]}
+    with TestCase().assertLogs("render_paper", "WARNING") as logs:
+        _render("Here $\\pi_6$ stays.\n\nIt is a **bold** step of 5\\%.\n\nNow see `__init__.py`.\n\nIt costs \\$5.\n\n"
+                "As shown in @fig-setup,\nthe pile moves.\n\n![Pile.](a.png){#fig-setup}", revision_marks=marks)
+    not_found = [line.split("no phrase of ")[1].split()[0] for line in logs.output if "phrase" in line]
+    assert not_found == ["R5", "R6", "R10"], not_found
+
+
+def test_numbers_and_cross_references():
+    """Labels are read, not printed, and a reference has the number of the caption or heading."""
+    text = _render(r"""# Introduction {#sec-intro}
+
+See @fig-setup and [@fig-main-result], @tbl-params, @eq-energy and @eq-long-name in @sec-methods.
+
+![The setup.](a.png){#fig-setup width=80%}
+
+![The result.](b.png){#fig-main-result}
+
+# Methods for $x_{1}$ {#sec-methods}
+
+## Part
+
+### First
+
+#### Detail {#sec-detail}
+
+### Second {#sec-second}
+
+See @sec-second and @sec-detail.
+
+$$E = m c^2$$ {#eq-energy}
+
+$$
+a = b
+$$ {#eq-long-name}
+
+| A |
+|---|
+| 1 |
+
+: Parameters used. {#tbl-params}
+""", header='title: Mini\nnomenclature:\n  - ["$E$", "J", "Energy"]')
+    assert "See Fig. 1 and Fig. 2, Table 1, Eq. (1) and Eq. (2) in Section 2." in text
+    for part in ("2. Methods for x1", "Detail", "2.1.2. Second", "See Section 2.1.2 and Section 2.1.1.",
+                 "E=mc2", "a=b", "Table 1. Parameters used."):
+        assert text.count(part) == 1, part
+    assert text[text.index("a=b") + 1] == "(2)"
+    assert any(line.startswith("[Fig. 2. The result.") for line in text)
+
+
+def test_sections_that_begin_with_two_signs():
+    """Their numbers are 1, 2, 3, not 0.1, 0.2, 0.3."""
+    for start, end in (("", ""), ("# Abstract\n\nShort.\n\n", "\n\n# References {.unnumbered}")):
+        text = _render(f"{start}## One\n\nSee @sec-three.\n\n### Two\n\nText\n\n## Three {{#sec-three}}\n\nText{end}")
+        assert [line for line in text if line[-3:] in ("One", "Two", "ree")] == ["1. One", "1.1. Two", "2. Three"]
+        assert "See Section 2." in text
+
+
+def test_table_captions():
+    """As in Pandoc: a caption stands above or below its table and may go over several lines."""
+    import tempfile
+    from render_figures_tables import render_figures_tables
+    body = (": Soil layers. {#tbl-soil}\n\n| A |\n|---|\n| 1 |\n\n"
+            "Table: Loads in the\ntest. {#tbl-loads}\n| B |\n|---|\n| 2 |\n\n"
+            "| C |\n|---|\n| 3 |\n\n: Piles and\n  their lengths {#tbl-piles}\n\n"
+            "See @tbl-soil, @tbl-loads and @tbl-piles.")
+    captions = ["Table 1. Soil layers.", "Table 2. Loads in the test.", "Table 3. Piles and their lengths"]
+    text = _render(body)
+    assert [line for line in text if line in captions or line in ("A", "B", "C")] == [
+        captions[0], "A", captions[1], "B", captions[2], "C"], text
+    assert "See Table 1, Table 2 and Table 3." in text
+    with tempfile.TemporaryDirectory() as tmp:
+        text = _read(render_figures_tables(str(_mini_paper(tmp, f"---\ntitle: Mini\n---\n\n{body}\n"))))
+    assert [line for line in text if line in captions] == captions, text
+    # Behind a code block or ":::" a caption belongs to the table that follows, if there is one
+    for between in ("```r\nx\n```", ":::"):
+        first = f"| A |\n|---|\n| 1 |\n\n{between}\n\n: Layers. {{#tbl-a}}"
+        text = _render(f"{first}\n\n| B |\n|---|\n| 2 |\n\nSee @tbl-a.")
+        assert [line for line in text if line in ("A", "B") or line.startswith(("Table ", "See"))][1:] == [
+            "Table 1.", "A", "Table 2. Layers.", "B", "See Table 2."], text
+        assert "Table 1. Layers." in _render(first), between
+
+
+def test_figures_stand_alone():
+    """A figure caption may go over several lines. A picture inside other text is text, with a warning."""
+    from unittest import TestCase
+    with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
+        text = _render("![The setup (plan view)\nof the test.](a.png){#fig-setup}\n![A result.](b (1).png)\n"
+                       "See @fig-setup.\n\n![logo](c.png) is the\nlogo (small)\n\n![1](d.png) ![2](e.png)\n\n"
+                       "Our ![f logo](f.png).\n\n| ![g](g.png) |\n|---|\n| 1 |\n\nThe code `![h](h.png)` shows it.\n\n"
+                       f"- ![](j.png;base64,{'iVBO' * 5000})\n\n![Stored.](data:image/png;base64,{'iVBO' * 5000})")
+    for line in ("[Fig. 1. The setup (plan view) of the test. — see companion figures document]",
+                 "[Fig. 2. A result. — see companion figures document]", "See Fig. 1.",
+                 "![logo](c.png) is the logo (small)", "![1](d.png) ![2](e.png)", "\u2022 ![](j.png;base64,\u2026)",
+                 "[Fig. 3. Stored. \u2014 see companion figures document]"):
+        assert text.count(line) == 1, (line, text)
+    assert [line.split("](")[1][0] for line in logs.output] == ["c", "d", "f", "g", "j"], logs.output
+
+
+def test_text_beside_other_blocks():
+    """List items stay apart, comments are not printed, and no text gets lost."""
+    text = _render("<!-- a note\nfor the author -->\n1. First\n   point\n2. Second point\n- Third point\n\n"
+                   "$$a = b$$ {#eq-a} where $a$ is\nnew.\n\n| A |\n|---|\n| 1 |\nBelow.\n\n: no caption\n\n"
+                   "[A note [2] in brackets]\n\n[1] is _the_ __first__ snake_case_name in [2]\n\n"
+                   "| B | C |\n|---|---|\n| $|x|$ | y \\| z |")
+    for line in ("1. First point", "2. Second point", "\u2022 Third point", "a=b", "where a is new.",
+                 "Below.", ": no caption", "[1] is the first snake_case_name in [2]", "|x|", "y | z"):
+        assert text.count(line) == 1, line
+    assert "note" not in "".join(text)
+
+
+def test_literal_text_stays_as_typed():
+    """Code spans, a sign behind a backslash, and stars that mark nothing. As in Pandoc."""
+    text = _render("Use `__init__.py`, `@cite`, `@fig-a` and `a*b*c for $5`.\n\n"
+                   "A 5\\% slope, A \\& B, snake\\_case, mail\\@home, 5\\,kN and \\*no* star.\n\n"
+                   "5 * 3 * 2, but ***both*** and **bold *nested***; * p < 0.05; ** p < 0.01.\n\n"
+                   "| A |\n|---|\n| 0.51*** |\n| `a|b` |\n\n"
+                   f"![It costs \\$5 and {'a' * 60} $x_1 = 5$.](a.png)")
+    for line in ("Use __init__.py, @cite, @fig-a and a*b*c for $5.",
+                 "A 5% slope, A & B, snake_case, mail@home, 5\u00a0kN and *no* star.",
+                 "5 * 3 * 2, but both and bold nested; * p < 0.05; ** p < 0.01.", "0.51***", "a|b",
+                 f"[Fig. 1. It costs $5 and {'a' * 60}  \u2014 see companion figures document]"):
+        assert line in text, (line, text)
+
+
+def test_errors_name_the_place():
+    """An equation or a code block without its end, and a table row with too many cells."""
+    for body, place in (("$$a = b\n\nMore text.", "$$a = b"),
+                        ("```python\na = b\n\nMore text.", "```python"),
+                        ("| A |\n|---|\n| 1 | 2 |", "| 1 | 2 |"),
+                        # the two dollar signs make a formula and one column of two
+                        ("| A | Cost ($) | More ($) |\n|---|---|---|\n| 1 | 2 | 3 |", "Write \\$")):
+        try:
+            _render(body)
+        except ValueError as e:
+            assert place in str(e), str(e)
+        else:
+            raise AssertionError(f"no error for {place}")
+    text = _render("```python\na = b\n```\n\n| A | Cost (\\$) | More (\\$) |\n|---|---|---|\n| 1 | 2 | 3 | |")
+    assert text.count("Cost ($)") == 1 and "3" in text and "a = b" not in text
+
+
+def test_message_on_a_heading_without_a_number():
+    """The label is there, so "no label" alone sends the author to the wrong place."""
+    from unittest import TestCase
+    with TestCase().assertLogs("render_paper", "WARNING") as logs:
+        _render("# Notation {#sec-app .unnumbered}\n\nText.\n\n# Main\n\nSee @sec-app and @fig-app.")
+    assert [line.split("@")[1] for line in logs.output if "@" in line] == [
+        "sec-app, or its heading has no number", "fig-app"]
+
+
 def test_render_sections_once():
     """Abstract once (title page), manuscript acknowledgement once, AI section not orphaned."""
     import tempfile
@@ -163,6 +762,91 @@ def test_render_sections_once():
     assert text.count("Unique acknowledgement sentence") == 1
     assert SHARED_BLOCKS["acknowledgements"] not in text, "default text added next to the manuscript's own"
     assert "Unique AI declaration sentence" not in text, "paragraph of a dropped section leaked into another"
+
+
+def test_own_statements_replace_the_defaults():
+    """The manuscript's own CRediT and conflict of interest texts stand alone."""
+    from render_paper import SHARED_BLOCKS
+    text = _render("# CRediT author statement\n\nPat Tester: all of it.\n\n"
+                   "# Declaration of competing interest\n\nPat Tester owns shares.\n\n"
+                   "# Acknowledgments\n\nWe thank Lee.\n")
+    for part in ("CRediT author statement", "Pat Tester: all of it.", "Acknowledgments",
+                 "Declaration of competing interest", "Pat Tester owns shares.", "We thank Lee."):
+        assert text.count(part) == 1, part
+    assert not set(SHARED_BLOCKS.values()) & set(text)
+
+
+def test_usual_headings_of_the_statements_are_known():
+    """A paper that declares an interest must not end with the sentence that there is none."""
+    from render_paper import SHARED_BLOCKS
+    for kind, headings in {
+        "credit": ("CRediT", "CRediT contribution statement", "Author contributions", "Authors' contributions",
+                   "Author\u2019s contribution", "Contributions of the authors", "Contributorship statement"),
+        "coi": ("Competing interests", "Conflict-of-interest statement", "Declaration of interest",
+                "Declaration of financial interests", "Disclosure statement", "Disclosures",
+                "Disclosure of interest", "Disclosure of interests", "COI statement", "Interest statement"),
+    }.items():
+        for heading in headings:
+            text = _render(f"# {heading}\n\nOwn text.")
+            assert heading in text and SHARED_BLOCKS[kind] not in text, heading
+        # The name of the statement in bold, in a heading or in front of the text
+        for start in ("# **{}**\n\n", "**{}:** ", "**{}**: ", "***{}.*** "):
+            text = _render(start.format(heading) + "Own text.")
+            assert "".join(text).count("Own text.") == 1 and SHARED_BLOCKS[kind] not in text, (start, text)
+    for heading in ("Region of interest", "Contribution to knowledge", "Disclosure of defects", "Interest"):
+        assert f"1. {heading}" in _render(f"# {heading}\n\nText."), heading
+    text = _render("**References:** see below.\n\n**Competing interests** are common.")
+    assert SHARED_BLOCKS["credit"] in text and SHARED_BLOCKS["coi"] in text, text
+
+
+def test_only_special_sections_are_special():
+    """Highlights in the text go to the title page. Similar words do not make a section special."""
+    from unittest import TestCase
+    headings = ("The use of generative AI in design", "Competing failure modes", "Credit risk")
+    text = _render("# Highlights\n\nOne point.\n\n" + "\n\n".join(f"# {h}\n\nText." for h in headings))
+    assert text.count("\u2022  One point.") == 1
+    assert text.count("Text.") == 3
+    for number, heading in enumerate(headings, 1):
+        assert f"{number}. {heading}" in text
+    with TestCase().assertLogs("render_paper", "WARNING") as logs:
+        assert "1. Methods" in _render("# Abstract\n\n## Methods\n\nText.")
+    assert ['heading "abstract"' in line for line in logs.output].count(True) == 1, logs.output
+    for heading in ("Declaration of generative AI and AI-assisted technologies in the writing process",
+                    "Generative AI statement", "Use of generative AI and AI-assisted technologies"):
+        assert "Text." not in _render(f"# {heading}\n\nText."), heading
+
+
+def test_bibliography_file_of_the_header():
+    """The header names the .bib file, else it is references.bib. The list needs no heading."""
+    import tempfile
+    from render_paper import render_one
+    qmd = "---\ntitle: Mini\nbibliography: library.bib\n---\n\nAs shown by @doe2020.\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, qmd)
+        for name in ("library.bib", "references.bib"):
+            (paper / name).write_text(
+                "@article{doe2020, author = {Doe, Jane}, title = {Things}, year = {2020}}", encoding="utf-8")
+            text = _read(render_one(str(paper)))
+            assert "As shown by (Doe, 2020)." in text, name
+            assert text.count("References") == text.count("Doe, J. (2020). Things.") == 1
+            (paper / name).unlink()
+
+
+def test_several_bibliography_files():
+    """All files of the header are read, and a key that stands in two of them has one entry."""
+    import tempfile
+    from render_paper import render_one
+    qmd = "---\ntitle: Mini\nbibliography: [a.bib, missing.bib, b.bib]\n---\n\nSee @doe2020 and @roe2021.\n"
+    entry = "@misc{%s, author = {%s, Jane}, title = {%s}, year = {%s}}\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, qmd)
+        (paper / "a.bib").write_text(entry % ("doe2020", "Doe", "Things", 2020), encoding="utf-8")
+        (paper / "b.bib").write_text(entry % ("doe2020", "Doe", "Other", 2020)
+                                     + entry % ("roe2021", "Roe", "More", 2021), encoding="utf-8")
+        text = _read(render_one(str(paper)))
+    assert "See (Doe, 2020) and (Roe, 2021)." in text, text
+    assert [line for line in text if "Jane" in line or ", J. (" in line] == [
+        "Doe, J. (2020). Things.", "Roe, J. (2021). More."]
 
 
 def test_empty_acknowledgements_uses_neutral_default():
@@ -201,6 +885,265 @@ def test_companion_documents_use_manuscript_authors():
             assert "Pat Tester" in text, render.__name__
 
 
+def test_authors_and_affiliations_as_in_quarto():
+    """A name in parts, and an affiliation as a list, a mapping or a reference. None gets lost unseen."""
+    from unittest import TestCase
+    header = """title: Mini
+author:
+  - name: {given: Jane, family: Doe}
+    affiliations:
+      - ref: lab
+      - {name: Example University, department: Soils, city: Example City}
+  - name: Lee Second
+    affiliation: Example Lab
+  - name: Kim Third
+    affiliations: [{ref: nowhere}]
+affiliations:
+  - {id: lab, name: Example Lab}"""
+    with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
+        text = _render("Text.", header=header)
+    assert text[2:5] == ["Jane Doe a,b, Lee Second a, Kim Third", "a Example Lab",
+                         "b Soils, Example University, Example City"], text[:6]
+    assert ["Kim Third" in line for line in logs.output] == [True], logs.output
+    # A number for each affiliation, as in the papers of JOSS
+    text = _render("Text.", header="""title: Mini
+authors:
+  - {name: Ann One, affiliation: "1, 2"}
+  - {name: Bo Two, affiliation: [{id: 2}]}
+  - {name: Cy Three, affiliation: "Lab 1, Example City"}
+affiliations:
+  - {name: Example Lab, index: 1}
+  - {institution: Example University, id: "2"}""")
+    assert text[2:6] == ["Ann One a,b, Bo Two b, Cy Three c", "a Example Lab", "b Example University",
+                         "c Lab 1, Example City"], text[:7]
+    # Quarto reads "authors:", too. An entry without a name is named in the log
+    with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
+        assert "Ann One a, " in _render("Text.", header="title: Mini\nauthors:\n  - name: Ann One\n"
+                                        "    affiliation: Example Lab\n  - Bo Two:\n      email: bo@example.org")
+    assert ["Bo Two" in line for line in logs.output] == [True], logs.output
+
+
+def test_only_the_corresponding_author_has_a_star():
+    """The authors that the header names, else the first one with an address. Every star is explained."""
+    header = ("title: Mini\nauthor:\n  - {name: Ann One, email: ann@example.org%s}\n"
+              "  - {name: Bo Two, email: bo@example.org%s}")
+    named = ", corresponding: true"
+    for marks, names, emails in ((("", ""), "Ann One *, Bo Two", "author: ann@example.org"),
+                                 (("", named), "Ann One, Bo Two *", "author: bo@example.org"),
+                                 ((named, named), "Ann One *, Bo Two *", "authors: ann@example.org, bo@example.org")):
+        text = _render("Text.", header=header % marks)
+        assert names in text and f"* Corresponding {emails}" in text, text[:5]
+    text = _render("Text.", header="title: Mini\nauthor: {name: Ann One, corresponding: true}")
+    assert "Ann One *" in text and "* Corresponding author" in text, text[:5]
+
+
+def test_companion_documents_use_the_files_of_the_paper():
+    """Answers to the reviewers, supplement and cover letter come from the paper's folder."""
+    import tempfile
+    from render_coverletter import render_coverletter
+    from render_response import build_response
+    from render_supplementary import render_supplementary
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp)
+        for name, text in {
+            "Reviewers_Comments.txt": "Reviewer #1\nR1.1: Too short.\nR1.2: Too long.\nR1.3: Too dark.\n"
+                                      "R1.4: Too old.\n",
+            "responses.yaml": "R1.1:\n  response: We added text.\n  status: Revised\n  section: 5.3\n"
+                              "R1.2:\nR1.3:\n  response:\nR1.4: Now new.\n",
+            "supplementary.yaml": "methods: We used **care**.\ntables:\n",
+            "cover_letter.md": '---\nto: The Editor\nwish: an answer\n---\n\n"{title}" needs {wish}.\n',
+        }.items():
+            (paper / name).write_text(text, encoding="utf-8")
+        text = _read(build_response(paper))
+        assert "Author Response: We added text." in text and "Author Response: Now new." in text
+        assert text.count("Author Response: [Author response to be added]") == 2
+        assert [line for line in text if line in ("Revised", "Open", "Addressed", "5.3")] == [
+            "Revised", "5.3", "Open", "Open", "Addressed"]
+        assert "We used care." in _read(render_supplementary(str(paper)))
+        text = _read(render_coverletter(str(paper)))
+        assert "The Editor" in text and '"Mini" needs an answer.' in text
+
+
+def test_companion_documents_hold_nothing_of_the_sample():
+    """A paper without these files gets placeholders, not the answers and tables of the sample."""
+    import tempfile
+    from render_coverletter import render_coverletter
+    from render_response import build_response
+    from render_supplementary import render_supplementary
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp)
+        (paper / "Reviewers_Comments.txt").write_text("R1.1: Too short.\n", encoding="utf-8")
+        text = "\n".join(_read(build_response(paper)) + _read(render_supplementary(str(paper)))
+                         + _read(render_coverletter(str(paper))))
+    for word in ("[Author response to be added]", "supplementary.yaml", "[journal]"):
+        assert word in text, word
+    for word in ("synthetic", "make_figures", "Example Studies", "Claude"):
+        assert word not in text, word
+
+
+def test_message_on_an_unreadable_responses_file():
+    """A list, numbers instead of the IDs, or broken YAML: the program ends with what to do."""
+    import tempfile
+    import render_response
+    argv = sys.argv
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp)
+        sys.argv = ["render_response.py", str(paper)]
+        try:
+            for name, content, message in (
+                    ("notes.txt", "", "No Reviewers_Comments.txt"),
+                    ("Reviewers_Comments.txt", "R1.1: Too short.\n", None),
+                    ("responses.yaml", "- id: R1.1\n  response: Done.\n", 'such as "R1.1:"'),
+                    ("responses.yaml", "1.1: Done.\n", 'such as "R1.1:"'),
+                    ("responses.yaml", "R1.1: Done: now\n", "line 1")):
+                (paper / name).write_text(content, encoding="utf-8")
+                try:
+                    render_response.main()
+                except SystemExit as e:
+                    assert message and message in e.code, (message, e.code)
+                else:
+                    assert message is None, f"no message for {content}"
+        finally:
+            sys.argv = argv
+
+
+def test_messages_on_unreadable_files_of_a_paper():
+    """Supplement, cover letter and figures end with what to do, not with a traceback."""
+    import tempfile
+    import render_coverletter
+    import render_figures_tables
+    import render_supplementary
+    argv = sys.argv
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp)
+        try:
+            for module, name, content, message in (
+                    (render_supplementary, "supplementary.yaml", "- a list\n", '"methods:"'),
+                    (render_supplementary, "supplementary.yaml", "methods: a: b\n", "line 1"),
+                    (render_supplementary, "supplementary.yaml", "tables: [{caption: A}]\n", '"headers:"'),
+                    (render_supplementary, "supplementary.yaml", "tables: [{headers: [A], rows: [[1, 2]]}]\n", "[1, 2]"),
+                    (render_supplementary, "supplementary.yaml", "tables: {headers: [A, B], rows: [[~, 5]]}\n", None),
+                    (render_coverletter, "cover_letter.md", "---\nto: a: b\n---\n\nText.\n", "line 2"),
+                    (render_figures_tables, "manuscript.qmd", "$$a = b", 'no closing "$$"')):
+                (paper / name).write_text(content, encoding="utf-8")
+                sys.argv = [module.__name__, str(paper)]
+                try:
+                    module.main()
+                except SystemExit as e:
+                    assert message and message in e.code, (message, e.code)
+                else:
+                    assert message is None, f"no message for {content}"
+        finally:
+            sys.argv = argv
+        text = _read(paper / "_output" / "supplementary_material.docx")
+    assert [line for line in text if line in ("A", "B", "None", "5") or line.startswith("Table 1")] == [
+        "Table 1.", "A", "B", "5"], text
+
+
+def test_comments_without_an_id():
+    """They are not added to the comment above them, and the log says so. A byte order mark is no text."""
+    import tempfile
+    from unittest import TestCase
+    from render_response import parse_comments
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "Reviewers_Comments.txt"
+        path.write_text("Reviewer 1\nR1.1: Too\nshort.\nReviewer 2\nA good paper.\nR2.1: Too long.\n",
+                        encoding="utf-8-sig")
+        with TestCase().assertLogs("response", "WARNING") as logs:
+            items = parse_comments(path)
+        assert [tuple(item.values()) for item in items] == [
+            ("Reviewer #1", "R1.1", "Too short."), ("Reviewer #2", "R2.1", "Too long.")], items
+        assert ["A good paper." in line for line in logs.output] == [True], logs.output
+        path.write_text("Reviewer 1\n1. Why?\n", encoding="utf-8")
+        with TestCase().assertLogs("response", "WARNING") as logs:
+            assert parse_comments(path) == []
+        assert "1. Why?" in logs.output[0] and '"R1.1:"' in logs.output[0]
+
+
+def test_figures_and_tables_match_the_manuscript():
+    """The companion document has the numbers and the formatted captions of the manuscript."""
+    import tempfile
+    from render_figures_tables import render_figures_tables
+    qmd = ('---\ntitle: Mini\nnomenclature:\n  - ["E", "J", "Energy"]\n---\n\n'
+           "![**Setup** for @tbl-a.](a.png)\n\n| A |\n|---|\n| `x` |\n\n: Values. {#tbl-a}\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        text = _read(render_figures_tables(str(_mini_paper(tmp, qmd))))
+    for line in ("Figures and Tables — Mini", "Fig. 1. Setup for Table 1.", "Table 1. Values.", "x"):
+        assert line in text, line
+
+
+def test_companion_documents_have_no_empty_page():
+    """No two page breaks follow each other."""
+    import tempfile
+    from docx import Document
+    from docx.oxml.ns import qn
+    from render_figures_tables import render_figures_tables
+    from render_supplementary import render_supplementary
+    table = {"headers": ["A"], "rows": [["1"]]}
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, "---\ntitle: Mini\n---\n\n| A |\n|---|\n| 1 |\n\n![B.](b.png)\n")
+        (paper / "supplementary.yaml").write_text(f"tables: [{table}, {table}]\n", encoding="utf-8")
+        for render in (render_figures_tables, render_supplementary):
+            breaks = ["page" in [b.get(qn("w:type")) for b in p.iter(qn("w:br"))]
+                      for p in Document(str(render(str(paper)))).element.body]
+            assert sum(breaks) == 3 and [True, True] not in [breaks[i:i + 2] for i in range(len(breaks))]
+
+
+def test_all_documents_show_the_numbers_of_the_reference_list():
+    """With numbered citations [2] is the same source everywhere. The list knows the appendix, too."""
+    import tempfile
+    from render_figures_tables import render_figures_tables
+    from render_paper import render_one
+    from render_supplementary import render_supplementary
+    qmd = ("---\ntitle: Mini\ncitation_style: numbered\n---\n\n# Highlights\n\n- After [@lee].\n\n# Text\n\n"
+           "[A note that cites [@cho]]\n\nBy [@kim].\n\n![Setup of [@kim].](a.png)\n\n# References\n\n"
+           "# Appendix\n\nBy [@cho].\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, qmd)
+        (paper / "references.bib").write_text("".join(
+            f"@article{{{name.lower()}, author = {{{name}, A.}}, title = {{T}}, year = {{2020}}}}\n"
+            for name in ("Cho", "Kim", "Lee")), encoding="utf-8")
+        (paper / "supplementary.yaml").write_text("methods: As [@kim] and [@cho] did.\n", encoding="utf-8")
+        text = _read(render_one(str(paper)))
+        assert [line for line in text if "(2020)" in line] == [
+            "[1] Lee, A. (2020). T.", "[2] Kim, A. (2020). T.", "[3] Cho, A. (2020). T."], text
+        assert "By [2]." in text and "By [3]." in text
+        assert "Fig. 1. Setup of [2]." in _read(render_figures_tables(str(paper)))
+        assert "As [2] and [3] did." in _read(render_supplementary(str(paper)))
+
+
+def test_citations_in_a_table_count_behind_its_caption():
+    """The caption is printed above the cells, also if it stands below them in the source."""
+    import tempfile
+    from render_paper import render_one
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, "---\ntitle: Mini\ncitation_style: numbered\n---\n\nBy [@a].\n\n"
+                                 "| By [@b] |\n|---|\n| By [@c] |\n\n: By [@d].\n\nBy [@e].\n")
+        (paper / "references.bib").write_text("".join(
+            f"@misc{{{key}, author = {{Doe, J.}}, title = {{T}}, year = {{2020}}}}\n" for key in "abcde"),
+            encoding="utf-8")
+        text = _read(render_one(str(paper)))
+    assert [line for line in text if "By [" in line] == [
+        "By [1].", "Table 1. By [2].", "By [3]", "By [4]", "By [5]."], text
+
+
+def test_supplement_lists_the_sources_that_only_it_cites():
+    """The reference list of the manuscript does not name them. Without such a source there is no list."""
+    import tempfile
+    from render_supplementary import render_supplementary
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, "---\ntitle: Mini\ncitation_style: numbered\n---\n\nBy [@kim].\n")
+        (paper / "references.bib").write_text("".join(
+            f"@article{{{name.lower()}, author = {{{name}, A.}}, title = {{T}}, year = {{2020}}}}\n"
+            for name in ("Cho", "Kim")), encoding="utf-8")
+        for methods, sources in (("As [@kim] and [@cho] did.", ["References", "[2] Cho, A. (2020). T."]),
+                                 ("As [@kim] did.", [])):
+            (paper / "supplementary.yaml").write_text(f"methods: {methods}\n", encoding="utf-8")
+            text = _read(render_supplementary(str(paper)))
+            assert methods.replace("@kim", "1").replace("@cho", "2") in text
+            assert [line for line in text if line == "References" or "(2020)" in line] == sources
+
+
 def test_credit_bolds_the_manuscript_authors():
     """CRediT names in bold are the manuscript's authors, not fixed names."""
     from docx_engine import DocxBuilder
@@ -224,6 +1167,32 @@ def test_all_discovers_paper_folders():
     """--all renders every folder with a manuscript.qmd (the sample at least)."""
     from render_paper import _paper_names
     assert "sample" in _paper_names()
+
+
+def test_exit_code_after_a_failure():
+    """--all goes on with the next paper, and the exit code says that one failed."""
+    import tempfile
+    import render_figures_tables
+    import render_paper
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, body in (("a_bad", "$$a = b"), ("b_good", "New text.")):
+            (Path(tmp) / name).mkdir()
+            (Path(tmp) / name / "manuscript.qmd").write_text(f"---\ntitle: Mini\n---\n\n{body}\n",
+                                                             encoding="utf-8")
+        good = Path(tmp) / "b_good"
+        (good / "revision_marks.py").write_text('REVISION_MARKS = {"R1": ["new text"]}\n', encoding="utf-8")
+        for module, documents in ((render_paper, 3), (render_figures_tables, 4)):
+            folder, argv = module.PAPERS_DIR, sys.argv
+            module.PAPERS_DIR, sys.argv = Path(tmp), [module.__name__, "--all"]
+            try:
+                module.main()
+                code = 0
+            except SystemExit as e:
+                code = e.code
+            finally:
+                module.PAPERS_DIR, sys.argv = folder, argv
+            assert code == 1, module.__name__
+            assert len(list((good / "_output").glob("*.docx"))) == documents
 
 
 def test_pandoc_found_on_path():
@@ -277,30 +1246,7 @@ def test_sample_authors_are_invented():
 # ── Runner ────────────────────────────────────────────────────────────
 
 def run_all():
-    tests = [
-        test_qmd_parser_import,
-        test_block_dataclass,
-        test_bib_formatter_import,
-        test_bib_formatter_author_parsing,
-        test_docx_engine_import,
-        test_math_renderer_import,
-        test_clean_markdown,
-        test_clean_markdown_code_spans,
-        test_clean_markdown_crossrefs,
-        test_sample_exists,
-        test_sample_parse,
-        test_render_sections_once,
-        test_empty_acknowledgements_uses_neutral_default,
-        test_revision_author_is_first_author,
-        test_companion_documents_use_manuscript_authors,
-        test_credit_bolds_the_manuscript_authors,
-        test_builder_leaves_no_temp_folder,
-        test_all_discovers_paper_folders,
-        test_pandoc_found_on_path,
-        test_manuscript_without_authors_gets_a_placeholder,
-        test_no_fixed_person_in_the_engine,
-        test_sample_authors_are_invented,
-    ]
+    tests = [function for name, function in globals().items() if name.startswith("test_")]
 
     passed = 0
     failed = 0

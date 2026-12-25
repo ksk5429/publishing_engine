@@ -5,15 +5,33 @@ Returns a list of blocks that the DocxBuilder can consume directly.
 The .qmd file remains the single source of truth for content;
 this parser extracts structure without depending on Quarto.
 
-Block types: 'yaml', 'heading', 'paragraph', 'table', 'equation',
-             'figure', 'list_item', 'blank'
+Block types: 'heading', 'paragraph', 'list_item', 'table', 'equation', 'figure'
 """
 from __future__ import annotations
 
+import logging
 import re
 import yaml
 from dataclasses import dataclass, field
 from pathlib import Path
+
+log = logging.getLogger("qmd_parser")
+
+# YAML header: from a "---" on the first line to the next line that is only "---" or "..."
+_FRONTMATTER = re.compile(r"---[ \t]*\n((?:.*\n)*?)(?:---|\.\.\.)[ \t]*(?:\n|$)")
+_LIST_ITEM = re.compile(r"([-*+]|\d+[.)])\s+(.+)")
+_TABLE_CAPTION = re.compile(r"(?:[Tt]able)?:(?!:)\s*")
+# A figure stands alone: behind its path there is nothing but its label. The path may hold "(1)"
+_FIGURE = re.compile(r"!\[((?:(?!!\[).)*)\]\(((?:[^()]|\([^()]*\))+)\)(?:\{.*\})?")
+
+# Inline formula, with the rules of Pandoc: no space inside the dollar signs and no digit after
+# them, so that "between $5 and $10" stays text. Only a single command or sign, as in "$\pm$5",
+# may stand before a digit. A dollar sign can also be written as \$.
+FORMULA = re.compile(r"(?<!\\)\$(?=\S)((?:\\[A-Za-z]+|[<>=~])(?=\$\d)|(?:\\.|[^$\\])+?(?<=\S)(?=\$(?!\d)))\$")
+# A formula or a code span: a "|" does not end a table cell in it, and a "*" is no Markdown
+LITERAL = re.compile(FORMULA.pattern + r"|(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)")
+# The same, or the "$$" of a display equation where it is no part of them
+_DISPLAY = re.compile(LITERAL.pattern + r"|\\.|(?P<display>\$\$)")
 
 
 @dataclass
@@ -30,180 +48,296 @@ class Block:
     numbered: bool = True
 
 
+def as_list(value) -> list:
+    """An entry of a YAML header as a list. A single value may stand there without a list."""
+    if value is None or value == "":
+        return []
+    return list(value) if isinstance(value, (list, tuple, set)) else [value]
+
+
+def title_from_meta(meta: dict, default: str) -> str:
+    """The title of the paper, with its subtitle behind a colon."""
+    return ": ".join(str(meta[key]) for key in ("title", "subtitle") if meta.get(key)) or default
+
+
+def highlights_from_meta(meta: dict) -> list[str]:
+    """The points of the YAML `highlights:` entry. In a text, each line is a point."""
+    given = meta.get("highlights")
+    if isinstance(given, str):
+        given = [re.sub(r"^\s*(?:[-*+\u2022]|\d+[.)])\s+", "", line).strip() for line in given.splitlines()]
+    return [str(point) for point in as_list(given) if point]
+
+
+# The parts of a name and of an affiliation in Quarto, in the order in which they are printed
+_NAME = ("given", "dropping-particle", "non-dropping-particle", "family")
+_AFFILIATION = ("department", "group", "name", "institution", "address", "city", "region", "state",
+                "postal-code", "country")
+
+
 def authors_from_meta(meta: dict) -> list[dict]:
-    """Author dicts for DocxBuilder from the YAML `author:` list."""
+    """Author dicts for DocxBuilder from the YAML `author:` or `authors:` entry, a list or one author.
+
+    An affiliation is a text or, as in Quarto, a mapping such as {name: ..., city: ...} or {ref: id}.
+    A text such as "1, 2" can name entries of `affiliations:` by their id or index.
+    """
+    listed = [a if isinstance(a, dict) else {"name": a}
+              for a in as_list(meta.get("author") or meta.get("authors"))]
+    given = [as_list(a.get("affiliation")) + as_list(a.get("affiliations")) for a in listed]
+    known = [place for places in (as_list(meta.get("affiliations")), as_list(meta.get("affiliation")), *given)
+             for place in places if isinstance(place, dict)]
+    # A second author can have the id alone: the longest entry with this id has the name
+    by_id = {str(place[key]): place for place in sorted(known, key=len) for key in ("id", "index") if key in place}
+
+    def named(place) -> list:
+        """The affiliations that an entry names, else the entry itself."""
+        keys = ([str(place.get("ref", place.get("id")))] if isinstance(place, dict)
+                else re.split(r"\s*,\s*", str(place)))
+        return [by_id[key] for key in keys] if all(key in by_id for key in keys) else [place]
+
+    def one_line(place) -> str:
+        if not isinstance(place, dict):
+            return str(place)
+        return ", ".join(str(place[key]) for key in _AFFILIATION if place.get(key))
+
     authors = []
-    for a in meta.get("author") or []:
-        if isinstance(a, dict):
-            email = a.get("email", "")
-            authors.append({"name": a.get("name", ""), "affiliation": a.get("affiliation", ""),
-                            "email": email, "corresponding": bool(email)})
-        elif isinstance(a, str):
-            authors.append({"name": a, "affiliation": ""})
+    for a, places in zip(listed, given):
+        name = a.get("name") or ""
+        if isinstance(name, dict):  # {given: Jane, family: Doe}
+            name = name.get("literal") or " ".join(str(name[key]) for key in _NAME if name.get(key))
+        if not name:
+            log.warning('an author without "name:" in the header: %s', a)
+        lines = [one_line(entry) for place in places for entry in named(place)]
+        if not all(lines):
+            log.warning("an affiliation of %s is not printed: %s", name, places)
+        attributes = a.get("attributes") if isinstance(a.get("attributes"), dict) else {}
+        authors.append({"name": str(name), "affiliation": [line for line in lines if line],
+                        "email": str(a.get("email") or ""),
+                        "corresponding": a.get("corresponding", attributes.get("corresponding"))})
+    # If the header names no corresponding author, it is the first one with an address
+    if not any(a["corresponding"] for a in authors):
+        for a in authors:
+            if a["email"] and a["corresponding"] is None:
+                a["corresponding"] = True
+                break
     return authors
 
 
-def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
-    text = qmd_path.read_text(encoding="utf-8")
+def _label(text: str, prefix: str) -> str:
+    """Return the name of a Quarto label: "energy" for "{#eq-energy}"."""
+    match = re.search(r"\{#" + prefix + r"-([\w-]+)", text)
+    return match.group(1) if match else ""
 
-    # Split YAML frontmatter
-    if text.startswith("---"):
-        end = text.find("---", 3)
-        yaml_text = text[3:end]
-        body = text[end + 3:]
-        try:
-            meta = yaml.safe_load(yaml_text) or {}
-        except yaml.YAMLError:
-            meta = {}
-    else:
-        meta = {}
-        body = text
+
+def _goes_on(line: str) -> bool:
+    """Whether a line goes on with the paragraph above it: it is not blank and starts no other block."""
+    line = line.strip()
+    return line != "" and not line.startswith(("#", "|", "$$", "![", ":::", "```"))
+
+
+def _equation_start(line: str) -> int:
+    """Where a display equation begins inside a line of text, else -1."""
+    return next((m.start() for m in _DISPLAY.finditer(line) if m["display"]), -1)
+
+
+class _Loader(yaml.SafeLoader):
+    """Reads "!expr ...", the R code that Quarto takes in a header, as a text."""
+
+
+_Loader.add_constructor("!expr", lambda loader, node: str(node.value))
+
+
+def read_yaml(text: str, source: str):
+    """Read YAML. An error names the source and the line."""
+    # YAML allows a tab between and behind the entries of a line, but PyYAML does not
+    text = re.sub(r"(?<=\S)[ \t]*\t[ \t]*", " ", text)
+    try:
+        return yaml.load(text, Loader=_Loader) or {}
+    except (yaml.YAMLError, ValueError) as e:  # a ValueError is a date such as 2023-02-29
+        raise ValueError(f"{source} is not valid: {e}") from e
+
+
+def split_frontmatter(path: Path) -> tuple[dict, str]:
+    """Read a file and split it into its YAML header and the text below."""
+    text = path.read_text(encoding="utf-8-sig")
+    header = _FRONTMATTER.match(text)
+    if not header:
+        return {}, text
+    # "\n" stands for the first line, so that an error message names the line of the file
+    return read_yaml("\n" + header.group(1), f"The YAML header of {path}"), text[header.end():]
+
+
+def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
+    meta, body = split_frontmatter(qmd_path)
+
+    # Comments are notes for the author, not part of the paper
+    body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+    # The data of a picture that is stored in the text. Word hangs at such a long word
+    body = re.sub(r"(?<=;base64,)[A-Za-z0-9+/=]{99,}", "\u2026", body)
 
     blocks: list[Block] = []
     lines = body.split("\n")
     i = 0
-    in_table = False
     table_lines: list[str] = []
+    above = ("", "")  # the caption and label in front of the next table
+    parted = -1  # the number of blocks in front of the last code block or ":::"
 
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
 
+        # Any other line ends a table
+        if table_lines and not stripped.startswith("|"):
+            blocks.append(_parse_table(table_lines, above))
+            table_lines, above = [], ("", "")
+
+        if stripped.startswith(("```", ":::")):
+            parted = len(blocks)
+
         # Blank line
         if not stripped:
-            if in_table and table_lines:
-                blocks.append(_parse_table(table_lines))
-                table_lines = []
-                in_table = False
             i += 1
             continue
 
         # Heading
-        m = re.match(r'^(#{1,3})\s+(.+?)(?:\s*\{.*\})?\s*$', line)
+        m = re.match(r'^(#{1,6})\s+(.+?)(?:\s*\{[^{}]*\})?\s*$', line)
         if m:
-            if in_table and table_lines:
-                blocks.append(_parse_table(table_lines))
-                table_lines = []
-                in_table = False
             level = len(m.group(1))
             text_h = m.group(2).strip()
-            numbered = "{.unnumbered}" not in line
-            blocks.append(Block(type="heading", text=text_h, level=level, numbered=numbered))
+            numbered = not re.search(r"\{[^{}]*\.unnumbered\b|\{-\}", line)
+            blocks.append(Block(type="heading", text=text_h, level=level, numbered=numbered,
+                                label=_label(line, "sec")))
             i += 1
             continue
 
         # Skip code blocks (```...```)
         if stripped.startswith("```"):
             i += 1
-            while i < len(lines):
-                if lines[i].strip().startswith("```"):
-                    break
+            while i < len(lines) and not lines[i].strip().startswith("```"):
                 i += 1
+            if i == len(lines):
+                raise ValueError(f'{qmd_path}: no closing "```" for the code block "{stripped}"')
             i += 1
             continue
 
-        # Display equation ($$...$$)
+        # Display equation: $$...$$ on one line or over several, then optionally {#eq-label}
         if stripped.startswith("$$"):
-            # Check for single-line equation: $$equation$$ or $$equation$$ {#eq-label}
-            rest = stripped[2:]
-            close_idx = rest.find("$$")
-            if close_idx >= 0:
-                # Single-line: $$content$$ optionally followed by {#eq-label}
-                latex = rest[:close_idx].strip()
-                after = rest[close_idx + 2:].strip()
-                label_match = re.search(r'\{#eq-(\w+)\}', after)
-                label = label_match.group(1) if label_match else ""
-                blocks.append(Block(type="equation", latex=latex, label=label))
+            first = stripped
+            latex, closing, after = stripped[2:].partition("$$")
+            while not closing:
                 i += 1
-                continue
-            # Multi-line: opening $$ on its own line
-            eq_lines = [rest] if rest.strip() else []
-            i += 1
-            while i < len(lines):
-                line_s = lines[i].strip()
-                if line_s.startswith("$$") or line_s.endswith("$$"):
-                    # Found closing $$
-                    before_close = line_s.replace("$$", "").strip()
-                    if before_close:
-                        eq_lines.append(before_close)
-                    label_match = re.search(r'\{#eq-(\w+)\}', lines[i])
-                    label = label_match.group(1) if label_match else ""
-                    break
-                eq_lines.append(line_s)
-                i += 1
-            latex = " ".join(eq_lines).strip()
-            # Safety: if latex is too long, it captured prose — truncate
-            if len(latex) > 500:
-                latex = latex[:200]
-            blocks.append(Block(type="equation", latex=latex, label=label))
+                if i == len(lines):
+                    raise ValueError(f'{qmd_path}: no closing "$$" for the equation "{first}"')
+                more, closing, after = lines[i].strip().partition("$$")
+                latex += " " + more
+            blocks.append(Block(type="equation", latex=latex.strip(), label=_label(after, "eq")))
+            # Words behind the closing "$$" start the next paragraph
+            after = re.sub(r"\{[^}]*\}", "", after)
+            if re.search(r"\w", after):
+                lines.insert(i + 1, after)
             i += 1
             continue
 
-        # Figure: ![caption](path){#fig-label}
-        m = re.match(r'^!\[(.+?)\]\((.+?)\)(?:\{.*\})?\s*$', stripped)
-        if m:
-            blocks.append(Block(
-                type="figure",
-                caption=m.group(1),
-                path=m.group(2),
-            ))
-            i += 1
-            continue
+        # Figure: ![caption](path){#fig-label}. A long caption may go over several lines
+        if stripped.startswith("!["):
+            text, end = stripped, i + 1
+            while not (m := _FIGURE.fullmatch(text)) and end < len(lines) and _goes_on(lines[end]):
+                text += " " + lines[end].strip()
+                end += 1
+            if m:
+                blocks.append(Block(
+                    type="figure",
+                    caption=m.group(1),
+                    path=m.group(2),
+                    label=_label(text, "fig"),
+                ))
+                i = end
+                continue
 
         # Table row
         if stripped.startswith("|"):
-            in_table = True
             table_lines.append(stripped)
             i += 1
             continue
 
-        # Table caption (: text {#tbl-label})
-        if stripped.startswith(":") and not stripped.startswith(":::"):
-            if in_table and table_lines:
-                tbl_block = _parse_table(table_lines)
-                tbl_block.caption = stripped.lstrip(": ").split("{")[0].strip()
-                blocks.append(tbl_block)
-                table_lines = []
-                in_table = False
-            i += 1
-            continue
+        # Table caption (: text {#tbl-label}), up to its label or a blank line. As in Pandoc, it
+        # belongs to the table in front of it. If that one has a caption, or if a code block or
+        # ":::" stands between them, it belongs to the table that follows
+        if _TABLE_CAPTION.match(stripped):
+            text, end = stripped, i + 1
+            while (not _label(text, "tbl") and end < len(lines) and _goes_on(lines[end])
+                   and not _TABLE_CAPTION.match(lines[end].strip())):
+                text += " " + lines[end].strip()
+                end += 1
+            caption = (re.sub(r"\s*\{[^{}]*\}$", "", _TABLE_CAPTION.sub("", text, count=1)),
+                       _label(text, "tbl"))
+            last = blocks[-1] if blocks else Block(type="")
+            table_next = next((s.strip() for s in lines[end:] if s.strip()), "").startswith("|")
+            if (last.type == "table" and not (last.caption or last.label)
+                    and not (table_next and parted == len(blocks))):
+                last.caption, last.label = caption
+                i = end
+                continue
+            if table_next:
+                above = caption
+                i = end
+                continue
 
         # ::: refs block (skip)
         if stripped.startswith(":::"):
             i += 1
             continue
 
-        # Regular paragraph (accumulate consecutive non-blank lines)
-        if in_table and table_lines:
-            blocks.append(_parse_table(table_lines))
-            table_lines = []
-            in_table = False
-
-        para_lines = [stripped]
+        # Paragraph or list item (accumulate consecutive non-blank lines)
+        item = _LIST_ITEM.match(stripped)
+        para_lines = [item.group(2) if item else stripped]
         i += 1
-        while i < len(lines):
+        while (start := _equation_start(para_lines[-1])) < 0 and i < len(lines) and _goes_on(lines[i]):
             s = lines[i].strip()
-            if not s or s.startswith("#") or s.startswith("|") or s.startswith("$$") or s.startswith("!["):
+            if item and _LIST_ITEM.match(s):
                 break
             para_lines.append(s)
             i += 1
-        blocks.append(Block(type="paragraph", text=" ".join(para_lines)))
+        if start >= 0:  # the equation follows as a block of its own
+            lines.insert(i, para_lines[-1][start:])
+            para_lines[-1] = para_lines[-1][:start].rstrip()
+        if item:
+            marker = item.group(1) if item.group(1)[0].isdigit() else "\u2022"
+            blocks.append(Block(type="list_item", text=" ".join(para_lines), label=marker))
+        else:
+            blocks.append(Block(type="paragraph", text=" ".join(para_lines)))
 
-    if in_table and table_lines:
-        blocks.append(_parse_table(table_lines))
+    if table_lines:
+        blocks.append(_parse_table(table_lines, above))
+
+    for block in blocks:
+        for text in (block.text, *block.headers, *(cell for row in block.rows for cell in row)):
+            if picture := re.search(r"!\[.*?\]\(.{0,60}", LITERAL.sub("", text)):
+                log.warning("a picture that does not stand alone is printed as text: %s", picture[0])
 
     return meta, blocks
 
 
-def _parse_table(lines: list[str]) -> Block:
+def _cells(row: str) -> list[str]:
+    """Split a table row. A "|" in a formula, in a code span or behind a backslash does not end the cell."""
+    row = LITERAL.sub(lambda m: m.group().replace("|", "\x00"), row.strip("|"))
+    return [c.strip().replace("\x00", "|") for c in row.replace("\\|", "\x00").split("|")]
+
+
+def _parse_table(lines: list[str], above: tuple[str, str]) -> Block:
     data_rows = []
     headers = []
     for line in lines:
-        cells = [c.strip() for c in line.strip("|").split("|")]
+        cells = _cells(line)
         if all(set(c) <= {"-", ":", " "} for c in cells):
             continue
+        while headers and len(cells) > len(headers) and not cells[-1]:
+            cells.pop()  # an empty cell too many, which Pandoc leaves out as well
         if not headers:
             headers = cells
+        elif len(cells) > len(headers):
+            hint = r". Write \$ for a dollar sign that is no formula" if "$" in lines[0] + line else ""
+            raise ValueError(f'more cells than columns in the table row "{line}", '
+                             f'the columns are {headers}{hint}')
         else:
             data_rows.append(cells)
-    return Block(type="table", headers=headers, rows=data_rows)
+    return Block(type="table", headers=headers, rows=data_rows, caption=above[0], label=above[1])

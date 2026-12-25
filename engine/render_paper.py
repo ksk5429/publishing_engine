@@ -5,7 +5,7 @@ Fixes from v1:
   1. Abstract: reads YAML string directly (no markdown parsing artifacts)
   2. References: parses .bib with pybtex, renders formatted bibliography
   3. Equations: native OMML via latex2mathml (fallback: italic text)
-  4. Citations: @citekey ��� (Author, Year) using bib data
+  4. Citations: @citekey → (Author, Year) using bib data
   5. Figures/tables: referenced by number only in main text
      (companion figures_and_tables.docx generated separately)
 
@@ -22,8 +22,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from docx_engine import DocxBuilder
-from qmd_parser import parse_qmd, authors_from_meta, Block
+from docx_engine import RED, DocxBuilder
+from qmd_parser import (FORMULA, LITERAL, Block, as_list, authors_from_meta, highlights_from_meta,
+                        parse_qmd, title_from_meta)
 from bib_formatter import BibFormatter
 
 PAPERS_DIR = Path(__file__).parent.parent
@@ -55,127 +56,197 @@ logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", date
 log = logging.getLogger("render_paper")
 
 
-def _clean_markdown(text: str, bib: BibFormatter | None = None) -> str:
-    # Bold/italic markdown
-    text = re.sub(r'\*\*(.+?)\*\*', r'\1', text)
-    text = re.sub(r'\*(.+?)\*', r'\1', text)
-    # Code spans
-    text = re.sub(r'`(.+?)`', r'\1', text)
-    # Inline math: $...$ → keep the content but make it readable
-    # Common substitutions for readability in plain text
-    def _math_to_text(m):
-        s = m.group(1)
-        s = s.replace(r'\pi_6', '\u03C0\u2086')
-        s = s.replace(r'\pi', '\u03C0')
-        s = s.replace(r'\Pi_1', '\u03A0\u2081')
-        s = s.replace(r'\Pi_2', '\u03A0\u2082')
-        s = s.replace(r'\Pi_3', '\u03A0\u2083')
-        s = s.replace(r'\Pi_4', '\u03A0\u2084')
-        s = s.replace(r'\Pi_5', '\u03A0\u2085')
-        s = s.replace(r'\Pi_6', '\u03A0\u2086')
-        s = s.replace(r'\Pi_7', '\u03A0\u2087')
-        s = s.replace(r'\Pi_8', '\u03A0\u2088')
-        s = s.replace(r'\Pi_9', '\u03A0\u2089')
-        s = s.replace(r'\varphi_1', '\u03C6\u2081')
-        s = s.replace(r'\varphi_2', '\u03C6\u2082')
-        s = s.replace(r'\varphi_3', '\u03C6\u2083')
-        s = s.replace(r'\varphi_4', '\u03C6\u2084')
-        s = s.replace(r'\varphi_5', '\u03C6\u2085')
-        s = s.replace(r'\sigma', '\u03C3')
-        s = s.replace(r'\gamma', '\u03B3')
-        s = s.replace(r'\varepsilon', '\u03B5')
-        s = s.replace(r'\leq', '\u2264')
-        s = s.replace(r'\geq', '\u2265')
-        s = s.replace(r'\approx', '\u2248')
-        s = s.replace(r'\times', '\u00D7')
-        s = s.replace(r'\pm', '\u00B1')
-        s = s.replace(r'\infty', '\u221E')
-        s = s.replace(r'\alpha', '\u03B1')
-        s = s.replace(r'\beta', '\u03B2')
-        s = s.replace(r'\delta', '\u03B4')
-        s = s.replace(r'\eta', '\u03B7')
-        s = s.replace(r'\theta', '\u03B8')
-        s = s.replace(r'\lambda', '\u03BB')
-        s = s.replace(r'\mu', '\u03BC')
-        s = s.replace(r'\rho', '\u03C1')
-        s = s.replace(r'\xi', '\u03BE')
-        s = s.replace(r'\phi', '\u03C6')
-        s = s.replace(r'\psi', '\u03C8')
-        s = s.replace(r'\omega', '\u03C9')
-        s = s.replace(r'\nu', '\u03BD')
-        s = s.replace(r'\kappa', '\u03BA')
-        # Fix em-dash rendering (-- → en-dash)
-        s = s.replace('--', '\u2013')
-        # Clean remaining LaTeX commands
-        s = re.sub(r'\\(?:mathrm|text|mathit|mathbf|textit|textbf)\{([^}]*)\}', r'\1', s)
-        s = re.sub(r'\\operatorname\{([^}]*)\}', r'\1', s)
-        s = re.sub(r'\\(?:left|right|Big|big|bigg)[()|\[\]{}.]?', '', s)
-        s = re.sub(r'\\(?:quad|qquad|,|;|!)', ' ', s)
-        s = re.sub(r'\\frac\{([^}]*)\}\{([^}]*)\}', r'(\1/\2)', s)
-        s = re.sub(r'\\sqrt\{([^}]*)\}', r'sqrt(\1)', s)
-        s = re.sub(r'\\bar\{([^}]*)\}', r'\1', s)
-        s = re.sub(r'\\hat\{([^}]*)\}', r'\1', s)
-        s = re.sub(r'\\tilde\{([^}]*)\}', r'\1', s)
-        s = re.sub(r'\\overline\{([^}]*)\}', r'\1', s)
-        # Subscript: _{text} → _text (simplified)
-        s = re.sub(r'_\{([^}]*)\}', r'_\1', s)
-        # Superscript: ^{text} → ^text
-        s = re.sub(r'\^\{([^}]*)\}', r'^\1', s)
-        # Remove remaining backslash commands
-        s = re.sub(r'\\[a-zA-Z]+', '', s)
-        # Remove remaining braces
-        s = re.sub(r'[{}]', '', s)
-        s = s.replace(r'\mathrm{', '').replace('}', '')
-        s = re.sub(r'\\(?:text|mathit|mathbf)\{([^}]*)\}', r'\1', s)
-        s = s.replace(r'\,', ' ')
-        s = s.replace(r'\\', '')
-        s = re.sub(r'_\{([^}]*)\}', lambda m2: ''.join(
-            chr(0x2080 + int(c)) if c.isdigit() else c for c in m2.group(1)
-        ) if m2.group(1).isdigit() else '_' + m2.group(1), s)
-        s = re.sub(r'_(\d)', lambda m2: chr(0x2080 + int(m2.group(1))), s)
-        s = re.sub(r'\^(\d)', lambda m2: chr(0x2070 + int(m2.group(1))) if int(m2.group(1)) not in (1,) else '\u00B9', s)
-        s = s.replace('^2', '\u00B2').replace('^3', '\u00B3')
-        s = re.sub(r'\\[a-zA-Z]+', '', s)
-        s = re.sub(r'[{}]', '', s)
-        return s.strip()
-    text = re.sub(r'\$(.+?)\$', _math_to_text, text)
+# Text in which nothing is Markdown: a formula, a code span, a sign or a space behind a backslash.
+# "\," is the thin space of LaTeX, as in "5\,kN"
+_LITERAL = re.compile(LITERAL.pattern + r"|\\(?P<sign>[^\w\s]|[_ ])")
+
+
+def _clean_markdown(text: str, bib: BibFormatter | None = None,
+                    maps: dict[str, dict[str, str]] | None = None) -> str:
+    """Remove inline Markdown, resolve citations and, with maps, cross-references.
+
+    For DocxBuilder a formula stays as $...$, and any other dollar sign in a literal is \\$.
+    """
+    literals: list[str] = []
+
+    def _take_out(m):
+        if m["code"]:
+            literals.append(m["code"].strip().replace("$", r"\$"))
+        elif m["sign"]:
+            literals.append({"$": r"\$", " ": "\u00a0", ",": "\u00a0"}.get(m["sign"], m["sign"]))
+        else:
+            literals.append(m.group())
+        return f"\x00{len(literals) - 1}\x00"
+
+    text = _LITERAL.sub(_take_out, text)
+    # Bold/italic markdown. A star beside a space marks nothing: "5 * 3", "* p < 0.05"
+    text = re.sub(r"\*\*(?![\s*])(.+?)(?<![\s*])\*\*", r"\1", text)
+    text = re.sub(r"(?<!\*)\*(?![\s*])(.+?)(?<![\s*])\*(?!\*)", r"\1", text)
+    text = re.sub(r'(?<!\w)(__?)(?=\S)(.+?)(?<=\S)\1(?!\w)', r'\2', text)
     # Quarto cross-ref and attribute tags
     text = re.sub(r'\{#[\w-]+\}', '', text)
     text = re.sub(r'\{[^}]*width=[^}]*\}', '', text)
     # Citations
     if bib:
         text = bib.resolve_citations(text)
-    else:
-        text = re.sub(r'\[@[\w;,\s@]+\]', '', text)
-        text = re.sub(r'@(\w+)', r'[\1]', text)
+    if maps:
+        text = _resolve_crossrefs(text, maps)
     # Cleanup
     text = re.sub(r'\s+', ' ', text).strip()
-    return text
+    return re.sub(r"\x00(\d+)\x00", lambda m: literals[int(m.group(1))], text)
 
 
-def _resolve_crossrefs(text: str, fig_map: dict, tbl_map: dict, eq_map: dict) -> str:
-    """Replace @fig-label, @tbl-label, @eq-label with auto-numbered references."""
-    def _fig_repl(m):
-        label = m.group(1)
-        num = fig_map.get(label, "?")
-        return f"Fig. {num}"
-    def _tbl_repl(m):
-        label = m.group(1)
-        num = tbl_map.get(label, "?")
-        return f"Table {num}"
-    def _eq_repl(m):
-        label = m.group(1)
-        num = eq_map.get(label, "?")
-        return f"Eq. ({num})"
-    text = re.sub(r'@fig-([\w-]+)', _fig_repl, text)
-    text = re.sub(r'@tbl-([\w-]+)', _tbl_repl, text)
-    text = re.sub(r'@eq-([\w-]+)', _eq_repl, text)
-    # Clean section references: §\ref{sec-*}, [sec]-*, §sec-*
+def _is_note(text: str) -> bool:
+    """A paragraph in square brackets as a whole, such as "[TODO: add a figure]", is a note."""
+    depth = 0
+    for i, char in enumerate(text):
+        depth += (char == "[") - (char == "]")
+        if depth <= 0:
+            return i > 0 and i == len(text) - 1
+    return False
+
+
+def _resolve_crossrefs(text: str, maps: dict[str, dict[str, str]]) -> str:
+    """Replace @fig-label, @tbl-label, @eq-label and @sec-label with "Fig. 1", "Table 1", ..."""
+    forms = {"fig": "Fig. {}", "tbl": "Table {}", "eq": "Eq. ({})", "sec": "Section {}"}
+    reference = r"(?<!\w)@(fig|tbl|eq|sec)-(\w(?:[\w-]*\w)?)"
+
+    def _number(m):
+        kind, label = m.groups()
+        if label not in maps[kind]:
+            log.warning("no label for the cross-reference @%s-%s%s", kind, label,
+                        ", or its heading has no number" if kind == "sec" else "")
+        return forms[kind].format(maps[kind].get(label, "?"))
+
+    # Brackets as in [@fig-a; @fig-b] are part of the reference, not of the text
+    text = re.sub(r"\[([^\[\]]*" + reference + r"[^\[\]]*)\]", r"\1", text)
+    text = re.sub(reference, _number, text)
+    # Clean section references: §\ref{sec-*}, §sec-*
     text = re.sub(r'§?\\ref\{sec-([\w-]+)\}', r'§\1', text)
-    text = re.sub(r'\[sec\]-([\w-]+)', r'§\1', text)
     text = re.sub(r'§sec-([\w-]+)', r'§\1', text)
     text = re.sub(r'#sec-([\w-]+)', '', text)
     return text
+
+
+# Sections that have no number: those of the title page and those at the end of a paper. The
+# patterns are whole phrases: "Competing failure modes" is an ordinary section.
+_SPECIAL_SECTIONS = {
+    "abstract": r"^abstract$",
+    "highlights": r"^highlights$",
+    "acknowledgements": r"\backnowledge?ment",
+    "ai_disclosure": r"(declaration|statement|disclosure) .*(generative ai|ai-assisted)"
+                     r"|(generative ai|ai-assisted) .*(declaration|statement|disclosure)"
+                     r"|^use of (generative ai|ai-assisted)( and ai-assisted)?( technolog\w+| tools)?$",
+    "credit": r"^credit( contributions?)?( statements?| roles?| taxonomy)?$|\bcredit author"
+              r"|\bauthor(ship|s?\W?s?) contribution|\bcontributions? (of|by) (the |all )?authors"
+              r"|^contributorship",
+    "coi": r"\b(competing|conflicts?|conflicting)[ -].*interest"
+           r"|\b(declarations?|statements?|disclosures?) of (\w+ )?interest"
+           r"|^(author |financial )?disclosures?( statements?)?$"
+           r"|^coi( statements?)?$|^interests? statements?$",
+    "references": r"^references$",
+}
+
+
+def _special_section(heading: str) -> str:
+    """Return the kind of a section without a number, such as "credit", else ""."""
+    return next((kind for kind, pattern in _SPECIAL_SECTIONS.items()
+                 if re.search(pattern, heading.strip(" *_.:"), re.IGNORECASE)), "")
+
+
+def _has_number(block: Block) -> bool:
+    return block.type == "heading" and block.numbered and not _special_section(block.text)
+
+
+def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
+    """Take the sections out that the body does not show, and return their paragraphs.
+
+    If all sections with a number begin with "##", they move to the first level: 1, not 0.1.
+    """
+    taken: dict[str, list[str]] = {"abstract": [], "highlights": [], "ai_disclosure": []}
+    kept, kind = [], ""
+    for block in blocks:
+        if block.type == "heading":
+            if kind in ("abstract", "highlights") and not taken[kind]:
+                log.warning('no text directly below the heading "%s", what follows stays in the paper', kind)
+            kind = _special_section(block.text)
+        if kind not in taken:
+            kept.append(block)
+        elif block.text and block.type != "heading":
+            taken[kind].append(block.text)
+    top = min((block.level for block in kept if _has_number(block)), default=1)
+    for block in kept:
+        if block.type == "heading":
+            block.level = max(1, block.level - top + 1)
+    blocks[:] = kept
+    return taken
+
+
+def _number_blocks(blocks: list[Block]) -> dict[str, dict[str, str]]:
+    """Map the labels of figures, tables, equations and sections to the numbers in the document."""
+    maps: dict[str, dict[str, str]] = {"fig": {}, "tbl": {}, "eq": {}, "sec": {}}
+    counts = {"figure": 0, "table": 0, "equation": 0}
+    section = [0, 0, 0]
+    for block in blocks:
+        if _has_number(block):
+            if block.level <= 3:
+                section[block.level - 1] += 1
+                section[block.level:] = [0] * (3 - block.level)
+                number = section[:block.level]
+            else:  # it has no number: a reference names the section that it stands in
+                number = [n for n in section if n]
+            maps["sec"][block.label] = ".".join(str(n) for n in number)
+        elif block.type in counts and (block.type != "table" or block.headers):
+            counts[block.type] += 1
+            label = block.label
+            if block.type == "figure" and not label:
+                label = Path(block.path).stem.replace("fig_", "").replace("fig", "")
+            kind = {"figure": "fig", "table": "tbl", "equation": "eq"}[block.type]
+            maps[kind][label] = str(counts[block.type])
+    return maps
+
+
+def inline_formatter(meta: dict, own: dict[str, list[str]], blocks: list[Block],
+                     bib: BibFormatter | None):
+    """Return a function that prepares text for DocxBuilder: Markdown removed, references resolved."""
+    maps = _number_blocks(blocks)
+    if bib:
+        # Meet all citations now, in the order of the manuscript: the companion documents then
+        # show its numbers, and its reference list names the sources of an appendix behind it, too
+        texts = [meta.get("abstract") or " ".join(own["abstract"]),
+                 *(highlights_from_meta(meta) or own["highlights"])]
+        for block in blocks:
+            if not (block.type == "paragraph" and _is_note(block.text)):
+                texts += [block.text, block.caption, *block.headers, *(c for row in block.rows for c in row)]
+        for text in texts:
+            _clean_markdown(str(text), bib)
+    # An empty entry of a YAML file is None
+    return lambda text: _clean_markdown("" if text is None else str(text), bib, maps)
+
+
+def load_bib(paper_dir: Path, meta: dict) -> BibFormatter | None:
+    """Load the .bib file or files that the YAML header names, else references.bib."""
+    paths = [paper_dir / name for name in as_list(meta.get("bibliography")) or ["references.bib"]]
+    for path in paths:
+        if not path.exists():
+            log.warning("no bibliography file %s", path)
+    default = paper_dir / "references.bib"
+    paths = [path for path in paths if path.exists()] or [default]
+    if not paths[0].exists():
+        return None
+    bib = BibFormatter(paths[0], style=meta.get("citation_style", "authoryear"))
+    for path in paths[1:]:
+        bib.add_file(path)
+    log.info("  loaded %d bib entries from %s", len(bib.db.entries), ", ".join(p.name for p in paths))
+    return bib
+
+
+def _shorten(caption: str, length: int = 80) -> str:
+    """Cut a caption, but not inside a formula."""
+    for formula in FORMULA.finditer(caption):
+        if formula.start() < length < formula.end():
+            length = formula.start()
+    return caption[:length].rstrip("\\")
 
 
 def render_one(paper_name: str, include_figures: bool = True,
@@ -183,7 +254,7 @@ def render_one(paper_name: str, include_figures: bool = True,
     """Render a manuscript.
 
     revision_marks: if provided, maps comment IDs to lists of keyword phrases.
-    Any paragraph containing one of those phrases will be rendered in red,
+    The abstract and any paragraph containing one of those phrases will be rendered in red,
     producing a tracked-changes-style revised manuscript.
     """
     paper_dir = PAPERS_DIR / paper_name
@@ -194,47 +265,63 @@ def render_one(paper_name: str, include_figures: bool = True,
     meta, blocks = parse_qmd(qmd_path)
     log.info("parsed %s: %d blocks", paper_name, len(blocks))
 
-    # Load bibliography with citation style from YAML
-    bib_path = paper_dir / "references.bib"
-    citation_style = meta.get("citation_style", "authoryear")
-    bib = BibFormatter(bib_path, style=citation_style) if bib_path.exists() else None
-    if bib:
-        log.info("  loaded %d bib entries from %s", len(bib.db.entries), bib_path.name)
+    bib = load_bib(paper_dir, meta)
 
-    title = meta.get("title", paper_name)
+    title = title_from_meta(meta, paper_dir.name)
     authors = authors_from_meta(meta) or [{"name": "[Author names]", "affiliation": "[Affiliation]"}]
 
-    # FIX 1: abstract — try YAML first, then extract from body blocks
-    abstract = meta.get("abstract", "")
-    if isinstance(abstract, str):
-        # YAML multi-line strings have literal \n — join into one paragraph
-        abstract = " ".join(abstract.strip().split())
-    if not abstract:
-        # Extract from # Abstract section in body
-        in_abstract = False
-        abstract_parts = []
-        for block in blocks:
-            if block.type == "heading" and block.text.lower().strip() == "abstract":
-                in_abstract = True
-                continue
-            if in_abstract:
-                if block.type == "heading":
-                    break
-                if block.type == "paragraph":
-                    abstract_parts.append(block.text)
-        if abstract_parts:
-            abstract = " ".join(abstract_parts)
-            abstract = _clean_markdown(abstract, bib)
-            log.info("  extracted abstract from body (%d chars)", len(abstract))
+    # FIX 1: abstract and highlights — try YAML first, then the section in the body
+    own = take_sections(blocks)
+    for kind in ("abstract", "highlights"):
+        if own[kind] and meta.get(kind):
+            log.warning("%s: the YAML header is used, not the section in the text", kind)
+    if own["ai_disclosure"]:
+        # The author's choice: no AI disclosure section in the output
+        log.warning("the section that declares the use of generative AI is left out; "
+                    "add it to the document if the journal asks for it")
+    inline = inline_formatter(meta, own, blocks, bib)
+    abstract_source = meta.get("abstract") or " ".join(own["abstract"])
+    abstract = inline(abstract_source)
+    highlights = [inline(h) for h in highlights_from_meta(meta) or own["highlights"]]
 
-    keywords = meta.get("keywords", [])
-    highlights = meta.get("highlights", [])
+    keywords = meta.get("keywords")
+    if isinstance(keywords, str):
+        keywords = re.split(r"\s*[;\n]\s*" if ";" in keywords else r"\s*[,\n]\s*", keywords.strip(" ,;\n"))
+    keywords = [str(keyword) for keyword in as_list(keywords) if keyword]
 
-    nomenclature_raw = meta.get("nomenclature", [])
     nomenclature = []
-    for item in nomenclature_raw:
-        if isinstance(item, (list, tuple)) and len(item) >= 3:
-            nomenclature.append((str(item[0]), str(item[1]), str(item[2])))
+    for item in as_list(meta.get("nomenclature")):
+        if isinstance(item, list) and len(item) >= 2:
+            entries = ["" if entry is None else str(entry) for entry in item]
+            if len(entries) == 2:  # without a unit
+                entries.insert(1, "")
+            # A comma in the meaning, as in [D, m, Diameter, outer], makes more entries of it
+            nomenclature.append((*entries[:2], ", ".join(entries[2:])))
+        else:
+            log.warning("nomenclature: write [symbol, unit, meaning] or [symbol, meaning], not %s", item)
+
+    def plain(text: str) -> str:
+        return re.sub(r"\s+", " ", re.sub(r"\\?\$", "", text)).lower()
+
+    def forms(phrase: str) -> tuple[str, str]:
+        """A phrase as it is, and without its Markdown if it is copied from the source.
+
+        Spaces around it belong to it, so that " pi " does not find "piles".
+        """
+        words = phrase.strip()
+        return plain(phrase), plain(phrase.replace(words, _clean_markdown(words))) if words else ""
+
+    marks = {cid: [form for phrase in as_list(phrases) for form in forms(phrase)]
+             for cid, phrases in (revision_marks or {}).items()}
+    marked: set[str] = set()  # the IDs in revision_marks whose phrases are in the text
+
+    def revised(text: str, source: str) -> bool:
+        """Whether a phrase of revision_marks is in this text or, with its @label, in its source."""
+        text, source = plain(text), plain(str(source))
+        found = {cid for cid, phrases in marks.items()
+                 if any(p.strip() and (p in text or "@" in p and p in source) for p in phrases)}
+        marked.update(found)
+        return bool(found)
 
     short_title = title[:70] + "..." if len(title) > 70 else title
     b = DocxBuilder(
@@ -244,6 +331,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         abstract=abstract,
         keywords=keywords,
         highlights=highlights,
+        abstract_revised_by=authors[0]["name"] if revised(abstract, abstract_source) else "",
     )
 
     # Nomenclature table (after ToC, before body)
@@ -251,153 +339,81 @@ def render_one(paper_name: str, include_figures: bool = True,
         b.nomenclature(nomenclature)
         b.page_break()
 
-    # Pre-scan blocks to build cross-reference maps
-    fig_map: dict[str, int] = {}
-    tbl_map: dict[str, int] = {}
-    eq_map: dict[str, int] = {}
-    _fig_n = _tbl_n = _eq_n = 0
-    for block in blocks:
-        if block.type == "figure":
-            _fig_n += 1
-            label = re.search(r'\{#fig-([\w-]+)\}', block.caption + " " + block.label) if block.label else None
-            if not label and block.path:
-                label_guess = Path(block.path).stem.replace("fig_", "").replace("fig", "")
-                fig_map[label_guess] = _fig_n
-            if label:
-                fig_map[label.group(1)] = _fig_n
-        elif block.type == "table" and block.headers:
-            _tbl_n += 1
-        elif block.type == "equation":
-            _eq_n += 1
-            if block.label:
-                eq_map[block.label] = _eq_n
+    special: set[str] = set()  # the special sections that the manuscript has
 
-    skip_headings = {"abstract", "highlights"}  # rendered on the title page
-    skip_section = False  # True while inside a section whose body is not rendered here
-    eq_num = 0
+    def references() -> None:
+        # FIX 2: render bibliography from .bib
+        if bib:
+            b.references_list(bib.get_cited_references() or bib.get_all_references())
+        else:
+            b.heading("References", level=1, numbered=False)
 
     for idx, block in enumerate(blocks):
         if block.type == "heading":
-            skip_section = False
-            h_lower = block.text.lower().strip()
-            if h_lower in skip_headings:
-                skip_section = True
-                continue
-            if "acknowledge" in h_lower:
-                nxt = blocks[idx + 1] if idx + 1 < len(blocks) else None
-                if nxt is not None and nxt.type == "paragraph":
-                    b.heading("Acknowledgements", level=1, numbered=False)  # manuscript's own text follows
-                else:
-                    b.acknowledgements(SHARED_BLOCKS["acknowledgements"])
-                continue
-            if "generative ai" in h_lower or "ai-assisted" in h_lower:
-                skip_section = True
-                continue  # The author's choice: no AI disclosure section in the output
-            if "credit" in h_lower:
-                b.credit(SHARED_BLOCKS["credit"])
-                continue
-            if "competing" in h_lower or "conflict" in h_lower:
-                b.coi(SHARED_BLOCKS["coi"])
-                continue
-            if h_lower == "references":
-                # FIX 2: render bibliography from .bib
-                if bib:
-                    refs = bib.get_cited_references()
-                    if not refs:
-                        refs = bib.get_all_references()
-                    b.references_list(refs)
-                else:
-                    b.heading("References", level=1, numbered=False)
-                continue
-            b.heading(block.text, level=block.level, numbered=block.numbered)
+            kind = _special_section(block.text)
+            special.add(kind)
+            empty = idx + 1 == len(blocks) or blocks[idx + 1].type == "heading"
+            if kind == "references":
+                references()
+            elif kind and empty:
+                getattr(b, kind)(SHARED_BLOCKS[kind])
+            else:  # the manuscript's own text follows
+                b.heading(inline(block.text), level=block.level,
+                          numbered=block.numbered and not kind)
 
-        elif skip_section:
-            continue
-
-        elif block.type == "paragraph":
+        elif block.type in ("paragraph", "list_item"):
             text = block.text
-            if text.startswith("[") and text.endswith("]"):
+            if block.type == "paragraph" and _is_note(text):
                 continue
+            # A statement can also begin with its name in bold: "**Competing interests:** None."
+            name = re.match(r"([*_]{1,3})(.+?)\1(:?)", text)
+            if name and (name[3] or name[2].endswith((":", "."))):
+                special.update({_special_section(name[2])} & {"credit", "coi"})
             # FIX 4: resolve citations + cross-references
-            text = _clean_markdown(text, bib)
-            text = _resolve_crossrefs(text, fig_map, tbl_map, eq_map)
+            text = inline(text)
             if text:
-                # Check if this paragraph matches any revision marker
-                is_revised = False
-                if revision_marks:
-                    text_lower = text.lower()
-                    for cid, phrases in revision_marks.items():
-                        for phrase in phrases:
-                            if phrase.lower() in text_lower:
-                                is_revised = True
-                                break
-                        if is_revised:
-                            break
-
-                if is_revised:
-                    from docx.shared import Pt as _Pt, RGBColor as _RGB
-                    from docx.enum.text import WD_ALIGN_PARAGRAPH as _ALIGN
-                    from docx.oxml.ns import qn as _qn
-                    from docx.oxml import OxmlElement as _El
-                    from datetime import datetime as _dt
-
-                    p = b.doc.add_paragraph()
-                    p.paragraph_format.first_line_indent = _Pt(0)
-                    p.alignment = _ALIGN.JUSTIFY
-
-                    # Add Track Changes w:ins wrapper
-                    ins = _El("w:ins")
-                    ins.set(_qn("w:id"), str(hash(text) % 100000))
-                    ins.set(_qn("w:author"), authors[0]["name"] if authors else "Author")
-                    ins.set(_qn("w:date"), _dt.now().strftime("%Y-%m-%dT%H:%M:%SZ"))
-
-                    r_el = _El("w:r")
-                    rPr = _El("w:rPr")
-                    rFonts = _El("w:rFonts")
-                    rFonts.set(_qn("w:ascii"), "Times New Roman")
-                    rFonts.set(_qn("w:hAnsi"), "Times New Roman")
-                    rPr.append(rFonts)
-                    sz = _El("w:sz")
-                    sz.set(_qn("w:val"), "22")
-                    rPr.append(sz)
-                    color = _El("w:color")
-                    color.set(_qn("w:val"), "C62828")
-                    rPr.append(color)
-                    r_el.append(rPr)
-                    t = _El("w:t")
-                    t.set(_qn("xml:space"), "preserve")
-                    t.text = text
-                    r_el.append(t)
-                    ins.append(r_el)
-                    p._p.append(ins)
+                is_revised = revised(text, block.text)
+                color = RED if is_revised else None
+                if block.type == "list_item":
+                    p = b.list_item(text, marker=block.label, color=color)
                 else:
-                    b.paragraph(text, indent=True)
+                    p = b.paragraph(text, indent=not is_revised, color=color)
+                if is_revised:
+                    b.mark_inserted(p, authors[0]["name"])
 
         elif block.type == "figure":
             fig_path = paper_dir / block.path
-            clean_caption = _clean_markdown(block.caption, bib)
+            clean_caption = inline(block.caption)
+            if not fig_path.exists():
+                log.warning("figure not found: %s", fig_path)
             if include_figures and fig_path.exists():
                 b.figure(fig_path, clean_caption)
             else:
                 b._fig_num += 1
                 b.paragraph(
-                    f"[Fig. {b._fig_num}. {clean_caption[:80]} — see companion figures document]",
+                    f"[Fig. {b._fig_num}. {_shorten(clean_caption)} — see companion figures document]",
                     indent=False, italic=True,
                 )
 
         elif block.type == "table":
             if block.headers:
-                # Clean LaTeX in table cells
-                clean_headers = [_clean_markdown(h) for h in block.headers]
-                clean_rows = [[_clean_markdown(cell) for cell in row] for row in block.rows]
-                b.table(clean_headers, clean_rows, caption_text=block.caption)
+                b.table([inline(h) for h in block.headers],
+                        [[inline(cell) for cell in row] for row in block.rows],
+                        caption_text=inline(block.caption))
 
         elif block.type == "equation":
             b.equation(block.latex)
 
     # Add end-matter if not already added by heading detection
-    b.credit(SHARED_BLOCKS["credit"])
-    b.coi(SHARED_BLOCKS["coi"])
+    for kind in ("credit", "coi"):
+        if kind not in special:
+            getattr(b, kind)(SHARED_BLOCKS[kind])
+            log.warning("no section for it in the manuscript, check the text: %s", SHARED_BLOCKS[kind])
+    if "references" not in special and bib and bib.get_cited_references():
+        references()
+    for cid in revision_marks or {}:
+        if cid not in marked:
+            log.warning("revision_marks.py: no phrase of %s is in the text", cid)
 
     # Journal word/page limits (configurable per paper via YAML `limits:`)
     limits = meta.get("limits", None)
@@ -428,7 +444,7 @@ def _run_pre_render_check(paper_name: str, threshold: float = 0.0) -> bool | Non
     Returns:
         True  — checker ran and passed
         False — checker ran and FAILED threshold
-        None  — checker not available (silent pass)
+        None  — no result (checker not found, or it failed): the paper is rendered
     """
     import subprocess, json, os
 
@@ -443,13 +459,13 @@ def _run_pre_render_check(paper_name: str, threshold: float = 0.0) -> bool | Non
     ]
     checker_path = next((p for p in checker_candidates if (p / "cli.py").exists()), None)
     if not checker_path:
-        log.debug("[PRE-CHECK] ai_style_checker not found in sibling directories")
+        log.warning("[PRE-CHECK] not checked: no ai_style_checker folder beside %s", PAPERS_DIR)
         return None
 
     try:
         result = subprocess.run(
             [sys.executable, str(checker_path / "cli.py"), str(qmd_path), "--format", "json"],
-            capture_output=True, text=True, cwd=str(checker_path),
+            capture_output=True, encoding="utf-8", cwd=str(checker_path),
             env={**os.environ, "PYTHONUTF8": "1"}, timeout=30,
         )
         if result.returncode != 0:
@@ -476,6 +492,20 @@ def _run_pre_render_check(paper_name: str, threshold: float = 0.0) -> bool | Non
         return None
 
 
+def render_versions(paper_name: str) -> None:
+    """Render the full version, the text-only one and, with revision_marks.py, the revised one."""
+    render_one(paper_name, include_figures=True)
+    render_one(paper_name, include_figures=False)
+    marks_path = PAPERS_DIR / paper_name / "revision_marks.py"
+    if marks_path.exists():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("marks", str(marks_path))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        marks = getattr(mod, "REVISION_MARKS", {})
+        render_one(paper_name, include_figures=True, revision_marks=marks)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Render .qmd -> styled DOCX (v2)")
     parser.add_argument("paper", nargs="?", help="Paper directory name")
@@ -486,39 +516,23 @@ def main():
                         help="Block render if AI score exceeds this (requires --validate)")
     args = parser.parse_args()
 
-    if args.all:
-        for name in _paper_names():
-            try:
-                if args.validate:
-                    check_result = _run_pre_render_check(name, args.threshold)
-                    if check_result is False:
-                        log.error("BLOCKED %s: exceeded threshold. Skipping.", name)
-                        continue
-                render_one(name, include_figures=True)
-                render_one(name, include_figures=False)
-            except Exception as e:
-                log.error("FAILED %s: %s", name, e)
-                import traceback
-                traceback.print_exc()
-    elif args.paper:
-        if args.validate:
-            check_result = _run_pre_render_check(args.paper, args.threshold)
-            if check_result is False:
-                log.error("Pre-render validation BLOCKED: AI score exceeded threshold. Aborting.")
-                sys.exit(1)
-
-        render_one(args.paper, include_figures=True)
-        render_one(args.paper, include_figures=False)
-        marks_path = (PAPERS_DIR / args.paper / "revision_marks.py")
-        if marks_path.exists():
-            import importlib.util
-            spec = importlib.util.spec_from_file_location("marks", str(marks_path))
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            marks = getattr(mod, "REVISION_MARKS", {})
-            render_one(args.paper, include_figures=True, revision_marks=marks)
-    else:
+    if not (args.all or args.paper):
         parser.print_help()
+        return
+
+    failed = 0
+    for name in _paper_names() if args.all else [args.paper]:
+        try:
+            if args.validate and _run_pre_render_check(name, args.threshold) is False:
+                log.error("BLOCKED %s: AI score exceeded threshold. Skipping.", name)
+                failed += 1
+                continue
+            render_versions(name)
+        except Exception:
+            log.exception("FAILED %s", name)
+            failed += 1
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

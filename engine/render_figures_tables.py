@@ -23,7 +23,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import DocxBuilder
-from qmd_parser import parse_qmd, authors_from_meta
+from qmd_parser import authors_from_meta, parse_qmd, title_from_meta
+from render_paper import inline_formatter, load_bib, take_sections
 
 PAPERS_DIR = Path(__file__).parent.parent
 
@@ -35,12 +36,14 @@ def render_figures_tables(paper_name: str) -> Path:
     paper_dir = PAPERS_DIR / paper_name
     qmd_path = paper_dir / "manuscript.qmd"
     meta, blocks = parse_qmd(qmd_path)
+    own = take_sections(blocks)
+    inline = inline_formatter(meta, own, blocks, load_bib(paper_dir, meta))
 
-    title = meta.get("title", paper_name)
+    title = title_from_meta(meta, paper_dir.name)
     b = DocxBuilder(
-        title=f"Figures and Tables — {title[:60]}...",
+        title=f"Figures and Tables — {title[:60]}" + ("..." if len(title) > 60 else ""),
         authors=authors_from_meta(meta),
-        running_header=f"Figures & Tables — {paper_name}",
+        running_header=f"Figures & Tables — {paper_dir.name}",
         abstract="This companion document contains all figures and tables for the manuscript, "
                  "presented at full page width for review. Figure and table numbers correspond "
                  "to those cited in the main text.",
@@ -53,13 +56,17 @@ def render_figures_tables(paper_name: str) -> Path:
         if block.type == "figure":
             fig_count += 1
             fig_path = paper_dir / block.path
-            b.page_break()
-            b.figure(fig_path, block.caption, width=6.3)
+            if fig_count + tbl_count > 1:  # the first one stands on the page behind the contents
+                b.page_break()
+            b.figure(fig_path, inline(block.caption), width=6.3)
 
         elif block.type == "table" and block.headers:
             tbl_count += 1
-            b.page_break()
-            b.table(block.headers, block.rows, caption_text=block.caption)
+            if fig_count + tbl_count > 1:
+                b.page_break()
+            b.table([inline(h) for h in block.headers],
+                    [[inline(cell) for cell in row] for row in block.rows],
+                    caption_text=inline(block.caption))
 
     out_dir = paper_dir / "_output"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -77,13 +84,20 @@ def main():
     args = parser.parse_args()
 
     if args.all:
+        failed = 0
         for name in sorted(p.parent.name for p in PAPERS_DIR.glob("*/manuscript.qmd")):
             try:
                 render_figures_tables(name)
             except Exception as e:
                 log.error("FAILED %s: %s", name, e)
+                failed += 1
+        if failed:
+            sys.exit(1)
     elif args.paper:
-        render_figures_tables(args.paper)
+        try:
+            render_figures_tables(args.paper)
+        except (FileNotFoundError, ValueError) as e:
+            sys.exit(str(e))
     else:
         parser.print_help()
 

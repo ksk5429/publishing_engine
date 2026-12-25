@@ -1,11 +1,13 @@
 """
 Generate a Response to Reviewers DOCX.
 
-Reads a Reviewers_Comments.txt and a responses YAML/dict, produces a
+Reads Reviewers_Comments.txt and responses.yaml from the paper's folder, produces a
 publication-quality point-by-point response document with:
   - Reviewer comment (grey box)
   - Author response (blue text)
   - Action taken (location in revised manuscript)
+
+A comment without an entry in responses.yaml is marked as "Open".
 
 Usage:
     python engine/render_response.py sample
@@ -27,6 +29,9 @@ from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 from docx.shared import Pt, Inches, RGBColor
 
+from docx_engine import _shade
+from qmd_parser import read_yaml
+
 PAPERS_DIR = Path(__file__).parent.parent
 BODY_FONT = "Times New Roman"
 NAVY = RGBColor(0x00, 0x33, 0x66)
@@ -36,15 +41,6 @@ RED = RGBColor(0xC6, 0x28, 0x28)
 
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("response")
-
-
-def _shade(cell, fill_hex: str):
-    tc_pr = cell._tc.get_or_add_tcPr()
-    shd = OxmlElement("w:shd")
-    shd.set(qn("w:val"), "clear")
-    shd.set(qn("w:color"), "auto")
-    shd.set(qn("w:fill"), fill_hex)
-    tc_pr.append(shd)
 
 
 def _remove_borders(tbl):
@@ -78,35 +74,60 @@ def _add_left_border(cell, color="1565C0", sz="18"):
 
 def parse_comments(txt_path: Path) -> list[dict]:
     """Parse reviewer comments from a text file into structured items."""
-    text = txt_path.read_text(encoding="utf-8")
+    text = txt_path.read_text(encoding="utf-8-sig")
     items = []
     current_reviewer = ""
+    comment = None  # the one that the next line goes on with
+    left_out = []
 
     for line in text.split("\n"):
         line = line.strip()
-        if not line:
+        if not line or line.startswith("="):
             continue
         # Detect reviewer header
         m = re.match(r"Reviewer\s*#?(\d+)", line, re.IGNORECASE)
         if m:
             current_reviewer = f"Reviewer #{m.group(1)}"
+            comment = None
             continue
         # Detect comment ID
         m = re.match(r"(R\d+\.\d+)[:\s]+(.*)", line)
         if m:
-            items.append({
+            comment = {
                 "reviewer": current_reviewer,
                 "id": m.group(1),
                 "comment": m.group(2).strip(),
-            })
-        elif items and not line.startswith("="):
-            items[-1]["comment"] += " " + line
+            }
+            items.append(comment)
+        elif comment:
+            comment["comment"] += " " + line
+        elif current_reviewer:
+            left_out.append(line)
 
+    if left_out or not items:
+        log.warning('%s: text without the ID of a comment, such as "R1.1:", is left out: %s',
+                    txt_path.name, (left_out or ["all of it"])[0])
     return items
 
 
-def build_response(paper_dir: Path, responses: dict[str, str] | None = None) -> Path:
-    """Build the response-to-reviewers DOCX."""
+def load_responses(path: Path) -> dict:
+    """Read responses.yaml: one entry for each comment ID. Without the file there are no answers."""
+    if not path.exists():
+        return {}
+    responses = read_yaml(path.read_text(encoding="utf-8-sig"), path)
+    if not isinstance(responses, dict) or not all(isinstance(cid, str) for cid in responses):
+        raise ValueError(f'{path}: write the ID of the comment before each answer, such as "R1.1:"')
+    return responses
+
+
+def _answer(entry) -> dict[str, str]:
+    """One entry of responses.yaml. "R1.1: Done." stands for "response: Done."."""
+    entry = entry if isinstance(entry, dict) else {"response": entry}
+    return {key: str(value) for key, value in entry.items() if value not in (None, "")}
+
+
+def build_response(paper_dir: Path, responses: dict[str, dict] | None = None) -> Path:
+    """Build the response-to-reviewers DOCX. Without `responses`, read responses.yaml."""
     comments_path = paper_dir / "Reviewers_Comments.txt"
     if not comments_path.exists():
         raise FileNotFoundError(f"No Reviewers_Comments.txt in {paper_dir}")
@@ -115,7 +136,13 @@ def build_response(paper_dir: Path, responses: dict[str, str] | None = None) -> 
     log.info("parsed %d reviewer comments from %s", len(items), comments_path.name)
 
     if responses is None:
-        responses = {}
+        responses = load_responses(paper_dir / "responses.yaml")
+    responses = {cid: _answer(entry) for cid, entry in responses.items()}
+    ids = [item["id"] for item in items]
+    if missing := [i for i in ids if "response" not in responses.get(i, {})]:
+        log.warning("no response yet to %s", ", ".join(missing))
+    if unknown := [i for i in responses if i not in ids]:
+        log.warning("no reviewer comment with the ID %s", ", ".join(unknown))
 
     doc = Document()
     style = doc.styles["Normal"]
@@ -183,7 +210,7 @@ def build_response(paper_dir: Path, responses: dict[str, str] | None = None) -> 
         vals = [
             item["id"],
             item["comment"][:60] + ("..." if len(item["comment"]) > 60 else ""),
-            resp.get("status", "Addressed"),
+            resp.get("status", "Addressed" if "response" in resp else "Open"),
             resp.get("section", "—"),
         ]
         for j, val in enumerate(vals):
@@ -276,65 +303,14 @@ def build_response(paper_dir: Path, responses: dict[str, str] | None = None) -> 
     return out_path
 
 
-# Sample responses for the demo (they answer the invented comments in sample/)
-SAMPLE_RESPONSES = {
-    "R1.1": {
-        "response": "We have shortened the abstract to under 150 words. It now states what the pipeline does and that every number in the sample is synthetic.",
-        "action": "Abstract revised (Page 1)",
-        "status": "Revised",
-        "section": "Abstract",
-    },
-    "R1.2": {
-        "response": "We now state that a and b are illustrative coefficients chosen for this sample (a = 0.15, b = 1.5 for series S1) and that they apply for 0 <= S/D <= 0.6.",
-        "action": "Sentence added after Eq. (1) in Section 2",
-        "status": "Revised",
-        "section": "§2",
-    },
-    "R1.3": {
-        "response": "The results table now has a Samples column: each synthetic mean rests on 200 samples drawn by make_figures.py.",
-        "action": "Results table updated",
-        "status": "Revised",
-        "section": "§3",
-    },
-    "R1.4": {
-        "response": "We have added a sentence to the Conclusions: synthetic data cannot show how a real structure behaves; the sample tests the rendering, not the physics.",
-        "action": "Sentence added to Section 5",
-        "status": "Revised",
-        "section": "§5",
-    },
-    "R2.1": {
-        "response": "We compare the synthetic drops with a constant-frequency baseline, which predicts no drop. All four series drop between 3.2% and 8.3% at S/D = 0.5.",
-        "action": "Sentence added after the results table",
-        "status": "Revised",
-        "section": "§3",
-    },
-    "R2.2": {
-        "response": "The step change was inserted by the script at month 15 (5% of the signal); the three-month means around month 15 differ by -4.9%. It has no physical cause.",
-        "action": "Sentence added after Figure 3 in Section 4",
-        "status": "Revised",
-        "section": "§4",
-    },
-    "R2.3": {
-        "response": "Each statement in Section 1 now cites its source (Prendergast et al., 2015; Cross et al., 2011; Jalbi and Bhattacharya, 2018).",
-        "action": "Citations checked in Section 1",
-        "status": "Revised",
-        "section": "§1",
-    },
-    "R2.4": {
-        "response": "A Data and Code Availability statement has been added: sample/make_figures.py regenerates all synthetic data and figures with seed 7.",
-        "action": "New Data and Code Availability section added before References",
-        "status": "Revised",
-        "section": "Data Availability",
-    },
-}
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("paper", help="Paper directory")
     args = parser.parse_args()
-    paper_dir = PAPERS_DIR / args.paper
-    build_response(paper_dir, SAMPLE_RESPONSES)
+    try:
+        build_response(PAPERS_DIR / args.paper)
+    except (FileNotFoundError, ValueError) as e:
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

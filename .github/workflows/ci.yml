@@ -5,12 +5,15 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -28,3 +31,5 @@ jobs:
           python engine/render_coverletter.py sample
           python engine/render_supplementary.py sample
           test "$(ls sample/_output/*.docx | wc -l)" -eq 7
+      - name: Install the package
+        run: pip install .
