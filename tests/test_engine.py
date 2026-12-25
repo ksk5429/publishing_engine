@@ -583,6 +583,23 @@ def test_signs_in_the_text_of_a_formula():
         math_renderer._MS_XSLT_TRANSFORM = None
 
 
+def test_more_commands_in_formulas():
+    """Commands of LaTeX that the converter does not know, and those that print nothing."""
+    import math_renderer
+    try:
+        for transform in (math_renderer._load_ms_xslt(), False):
+            math_renderer._MS_XSLT_TRANSFORM = transform
+            for latex, shown in ((r"\arg\min_x f", "argminxf"), (r"\Bigl\lVert x \Bigr\rVert", "‖x‖"),
+                                 (r"\Big\{ a \Big\}", "{a}"), (r"\big( a \big)", "(a)"),
+                                 (r"\bigcup_j A", "jA"),  # its sign can be an attribute
+                                 (r"a = b \label{eq:x} \nonumber", "a=b"), (r"1\,\text{\AA}", "1\u2009Å"),
+                                 (r"\symbf{T}", "𝐓"), (r"\Bigg\lceil a \middle| b \Bigg\rceil", "⌈a|b⌉")):
+                got = "".join(math_renderer.latex_to_omml(latex).itertext())
+                assert got.removeprefix("⋃") == shown, (latex, got)
+    finally:
+        math_renderer._MS_XSLT_TRANSFORM = None
+
+
 def test_display_equations_are_printed_once():
     """Also one that cannot be converted, here with two exponents: it stands there as typed."""
     text = _render(r"$$\begin{aligned} a &= b \\ c &= d \end{aligned}$$" "\n\n$$x^a^b$$")

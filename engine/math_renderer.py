@@ -1,7 +1,8 @@
 # This file comes from markdocx 10.0.2 (https://pypi.org/project/markdocx/), markdocx/math_renderer.py.
-# Changed here: the shortcuts \R, \N, \Z, \Q, \C, \operatorname* and the signs inside \text{...} in _clean_latex;
-# _prepare and _put_in_brackets are new; in the built-in converter, groups are no longer nested, letters are upright,
-# bold or italic as in the source, and accents, lines and texts above a sign have elements of their own.
+# Changed here: _clean_latex with the shortcuts \R, \N, \Z, \Q, \C, the signs inside \text{...} and commands that
+# latex2mathml does not know; _prepare and _put_in_brackets are new; in the built-in converter, groups are no longer
+# nested, letters are upright, bold or italic as in the source, and accents, lines and texts above a sign have
+# elements of their own.
 #
 # MIT License
 #
@@ -68,6 +69,12 @@ def _clean_latex(latex_str):
     """
     s = latex_str.strip()
 
+    # What latex2mathml does not know: a label is not printed, and a sign behind \\big or \\middle has its usual size
+    s = re.sub(r"\\label\s*\{[^{}]*\}|\\(?:nonumber|notag)(?![A-Za-z])", "", s)
+    s = re.sub(r"\\[bB]igg?[lrm]?(?=\s*\\)|\\middle(?![A-Za-z])", "", s)
+    s = re.sub(r"\\AA(?![A-Za-z])", "\u00c5", s)
+    s = re.sub(r"\\arg(?![A-Za-z])", r"\\operatorname{arg}", s)
+    s = re.sub(r"\\sym(bf|rm|it|cal|bb|frak|sf|tt)(?![A-Za-z])", r"\\math\1", s)
     s = s.replace(r"\operatorname*", r"\operatorname")
     s = _TEXT.sub(_clean_text, s)
 
