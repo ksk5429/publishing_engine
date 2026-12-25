@@ -118,8 +118,8 @@ def test_accents_and_signs_in_bib_files():
     }.items():
         assert _plain(latex) == text, (latex, _plain(latex))
     with TestCase().assertLogs("bib_formatter", "WARNING") as logs:
-        assert [_plain(r"In \LaTeX{} form"), _plain(r"In \LaTeX{} form")] == [r"In \LaTeX form"] * 2
-    assert len(logs.output) == 1 and r"\LaTeX" in logs.output[0]
+        assert [_plain(r"In \foo form"), _plain(r"In \foo form")] == [r"In \foo form"] * 2
+    assert len(logs.output) == 1 and r"\foo" in logs.output[0]
 
 
 def test_names_in_citations_and_references():
@@ -136,6 +136,11 @@ def test_names_in_citations_and_references():
              "family=Vries, given=Jan Piet, given-i=JP, prefix=van der, useprefix=false":
                  ("Vries", "Vries, J. P. van der"),
              "given=Jane, family={Doe Roe}": ("Doe Roe", "Doe Roe, J."),
+             "family=Errico, given=Francesco, prefix=d', useprefix=true and family=King, given=Martin, suffix=Jr.":
+                 ("d'Errico and King", "d'Errico, F., King, M., Jr."),
+             "family=Khwarizmi, given=Musa, prefix=al-, useprefix=true": ("al-Khwarizmi", "al-Khwarizmi, M."),
+             "family=Errico, given=Francesco, prefix=d', useprefix=false": ("Errico", "Errico, F. d'"),
+             r"d{\textquotesingle} Alch{\'e}-Buc, Florence": ("d'Alché-Buc", "d'Alché-Buc, F."),
              "One, A. and Two, B. and Three, C.": ("One et al.", "One, A., Two, B., Three, C.")}
     with tempfile.TemporaryDirectory() as tmp:
         bib_path = Path(tmp) / "refs.bib"
@@ -688,6 +693,106 @@ def test_message_without_revision_marks():
                 assert "revision_marks.py" in str(e) and "REVISION_MARKS = {" in str(e), str(e)
             else:
                 raise AssertionError(f"no message for {content!r}")
+
+
+def _bib(tmp, *entries, **options):
+    """A BibFormatter for these entries."""
+    from bib_formatter import BibFormatter
+    path = Path(tmp) / "refs.bib"
+    path.write_text("\n".join(entries), encoding="utf-8")
+    return BibFormatter(path, **options)
+
+
+def test_commands_in_bib_files_that_do_not_mark_a_text():
+    """A length, a colour or an address is not a part of the title, and a formula can stand in \\( \\)."""
+    from unittest import TestCase
+    from bib_formatter import _plain
+    for latex, text in {
+        r"at 2.8{\hspace{0.167em}}Å": "at 2.8 Å", r"\textcolor{red}{red} \href{https://a.b}{link}": "red link",
+        r"Binding of \textbeta {CD4}": "Binding of \u03b2CD4", r"\enquote{A {B} c}": "\u201cA B c\u201d",
+        r"H{\(_{\mbox{2}}\)}O in {\(O\)}(n), \ensuremath{\pi}": r"H$_{\mbox{2}}$O in $O$(n), $\pi$",
+        r"The {\TeX{}book} \mkbibemph{of} {\bfseries all}": "The TeXbook of all", r"\noopsort{b}2020": "2020",
+        r"A {\textbackslash}\& B, 5{\textbackslash}\%": "A & B, 5%",
+        r"See \url{http://x.org/{\~{}}a/b{\_}c--d.pdf}.": "See http://x.org/~a/b_c--d.pdf.",
+        r"http://x.org/$\sim$a/\~{}b/{\textasciitilde}c\_d, 2020": "http://x.org/~a/~b/~c_d, 2020",
+        r"A ({$<$}https://x.org/1{$>$})": "A ($<$https://x.org/1$>$)",
+    }.items():
+        assert _plain(latex) == text, (latex, _plain(latex))
+    for latex, text in {r"a {\textbackslash}textit\{R\} b": r"a \textit{R} b", r"\foo{a {B}} c": r"\foo{a B} c"}.items():
+        with TestCase().assertLogs("bib_formatter", "WARNING"):  # printed as typed, so there is a warning
+            assert _plain(latex) == text, (latex, _plain(latex))
+
+
+def test_signs_behind_a_citation():
+    """A dash or dots behind a key do not belong to it, and an "@" in a web address is no citation."""
+    import tempfile
+    from render_paper import _clean_markdown
+    with tempfile.TemporaryDirectory() as tmp:
+        bib = _bib(tmp, *(f"@misc{{{key}, author = {{Doe, J.}}, year = {{{year}}}}}" for key, year in
+                          {"Doe2007": 2007, "DBLP:conf/x-y_z": 2008, "d.e": 2009}.items()))
+        for text, shown in {
+            "@Doe2007--and others--here": "(Doe, 2007)--and others--here", "@Doe2007...and": "(Doe, 2007)...and",
+            "@DBLP:conf/x-y_z.": "(Doe, 2008).", "@d.e, @Doe2007_": "(Doe, 2009), [Doe2007_]",
+            "[the blog](https://x.com/@Doe2007/post-1), @Doe2007":
+                "[the blog](https://x.com/@Doe2007/post-1), (Doe, 2007)",
+            "**https://x.org/a_b** and _https://x.org/@c_.": "https://x.org/a_b and https://x.org/@c.",
+        }.items():
+            assert _clean_markdown(text, bib) == shown, (text, _clean_markdown(text, bib))
+
+
+def test_links_of_a_doi():
+    """A DOI in braces, with LaTeX signs or behind "doi:" is a link. Anything else is none."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        for doi, link in {
+            "{10.1007/BF00378254}": " https://doi.org/10.1007/BF00378254",
+            r"10.1007/978-3{\_}32": " https://doi.org/10.1007/978-3_32",
+            r"10.1002/1096{\textless}617::AID{\textgreater}3.0": " https://doi.org/10.1002/1096<617::AID>3.0",
+            "doi: 10.1000/1": " https://doi.org/10.1000/1", "http://dx.doi.org/10.1000/1": " https://doi.org/10.1000/1",
+            "https://x.org/paper": " https://x.org/paper", "none": ""}.items():
+            bib = _bib(tmp, f"@misc{{k, author = {{Doe, J.}}, title = {{A}}, year = {{2020}}, doi = {{{doi}}}}}")
+            assert bib.format_reference("k") == f"Doe, J. (2020). A.{link}", (doi, bib.format_reference("k"))
+
+
+def test_entries_that_name_their_proceedings():
+    """What a paper does not say itself stands in the entry that its `crossref` names. The editors are no authors."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        bib = _bib(tmp, "@inproceedings{p, author = {Li, Wei}, title = {Paper}, pages = {1--4}, crossref = {Conf}}",
+                   "@inproceedings{q, title = {Other}, crossref = {conf}, year = {2012}}",
+                   "@proceedings{conf, editor = {Roe, Max}, title = {Proc. Soils}, year = {2011}, publisher = {Press}, "
+                   "doi = {10.1000/1}}")
+        assert bib.format_citation("p") == "(Li, 2011)"
+        assert bib.format_reference("p") == "Li, W. (2011). Paper. Proc. Soils, 1\u20134. Press."
+        assert bib.format_reference("q") == "(2012). Other. Proc. Soils. Press."
+
+
+def test_one_source_has_one_number():
+    """Also if its key is typed with another capital letter. Two sources that look the same give a warning."""
+    import tempfile
+    from unittest import TestCase
+    entries = [f"@misc{{{key}, author = {{Zeta, A.}}, title = {{{key}}}, year = {{2006}}}}" for key in ("alpha", "beta")]
+    with tempfile.TemporaryDirectory() as tmp:
+        bib = _bib(tmp, *entries, style="numbered")
+        assert bib.resolve_citations("[@alpha; @Alpha; @beta]") == "[1]; [1]; [2]"
+        assert len(bib.get_cited_references()) == 2
+        with TestCase().assertLogs("bib_formatter", "WARNING") as logs:
+            bib = _bib(tmp, *entries)
+            assert bib.resolve_citations("[@alpha; @beta; @beta]") == "; ".join(["(Zeta, 2006)"] * 3)
+        assert len(logs.output) == 1 and "@alpha and @beta" in logs.output[0], logs.output
+
+
+def test_message_on_a_file_that_is_not_utf8():
+    import tempfile
+    from render_paper import load_bib
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "references.bib").write_bytes("@misc{k, author = {Müller, J.}}".encode("latin-1"))
+        try:
+            load_bib(Path(tmp), {})
+        except ValueError as e:
+            assert "references.bib is not saved as UTF-8" in str(e), str(e)
+        else:
+            raise AssertionError("no message")
 
 
 def test_numbers_and_cross_references():

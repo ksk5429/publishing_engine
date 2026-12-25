@@ -56,9 +56,10 @@ logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", date
 log = logging.getLogger("render_paper")
 
 
-# Text in which nothing is Markdown: a formula, a code span, a sign or a space behind a backslash.
-# "\," is the thin space of LaTeX, as in "5\,kN"
-_LITERAL = re.compile(LITERAL.pattern + r"|\\(?P<sign>[^\w\s]|[_ ])")
+# Text in which nothing is Markdown: a formula, a code span, a sign or a space behind a backslash and a
+# web address, where an "@" is no citation. "\," is the thin space of LaTeX, as in "5\,kN"
+_LITERAL = re.compile(LITERAL.pattern + r"|\\(?P<sign>[^\w\s]|[_ ])"
+                      r"|https?://[^\s<>()\[\]{}\\*$`\"|]*[^\s<>()\[\]{}\\*$`\"|.,;:!?_]")
 
 
 def _clean_markdown(text: str, bib: BibFormatter | None = None,

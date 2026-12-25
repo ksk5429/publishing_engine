@@ -225,6 +225,14 @@ def _paragraph(first: Block, lines: list[str], i: int, in_list: bool) -> tuple[l
         i += 1
 
 
+def read_text(path: Path) -> str:
+    """Read a text file. It must be saved as UTF-8."""
+    try:
+        return Path(path).read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as e:
+        raise ValueError(f"{path} is not saved as UTF-8. Save it again with this encoding ({e})") from e
+
+
 class _Loader(yaml.SafeLoader):
     """Reads "!expr ...", the R code that Quarto takes in a header, as a text."""
 
