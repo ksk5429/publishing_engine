@@ -389,7 +389,7 @@ def test_yaml_header():
     text = _render("One.\n\n---\ntitle: No\nauthor: Jane Doe\n---\n\nTwo.")
     assert text[0] == "Mini" and "Jane Doe" in text and "title: No" not in "".join(text), text
     text = _render("One.\n\n---\nTwo, and no entry.\n---\n\nThree.\n\n---\n\nFour: yes.\n\n---\n")
-    assert "--- Two, and no entry. ---" in text and "Four: yes." in text, text
+    assert "Two, and no entry." in text and "Four: yes." in text and "---" not in "".join(text), text
     for header, reason in (("title: a: b", "line 2"), ("title Mini", 'not "title Mini"'), ("- title", 'not "title"'),
                            ("title: a\nauthor: b\ntitle: c", 'title" stands there twice')):
         try:
@@ -950,15 +950,88 @@ def test_figures_stand_alone():
     from unittest import TestCase
     with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
         text = _render("![The setup (plan view)\nof the test.](a.png){#fig-setup}\n![A result.](b (1).png)\n"
-                       "See @fig-setup.\n\n![logo](c.png) is the\nlogo (small)\n\n![1](d.png) ![2](e.png)\n\n"
+                       "See @fig-setup.\n\n![logo](c.png) is the\nlogo (small)\n\n![1](d.png) shows [it](e.html)\n\n"
                        "Our ![f logo](f.png).\n\n| ![g](g.png) |\n|---|\n| 1 |\n\nThe code `![h](h.png)` shows it.\n\n"
                        f"- ![](j.png;base64,{'iVBO' * 5000})\n\n![Stored.](data:image/png;base64,{'iVBO' * 5000})")
     for line in ("Fig. 1. The setup (plan view) of the test.", "[Fig. 1 placeholder: a.png]", "Fig. 2. A result.",
                  "[Fig. 2 placeholder: b (1).png]", "See Fig. 1.",
-                 "![logo](c.png) is the logo (small)", "![1](d.png) ![2](e.png)", "\u2022 ![](j.png;base64,\u2026)",
+                 "![logo](c.png) is the logo (small)", "![1](d.png) shows [it](e.html)", "\u2022 ![](j.png;base64,\u2026)",
                  "[Fig. 3 placeholder: png;base64,\u2026]", "Fig. 3. Stored."):
         assert text.count(line) == 1, (line, text)
     assert [line.split("](")[1][0] for line in logs.output] == ["c", "d", "f", "g", "j"], logs.output
+    # Two side by side, and braces that go over several lines
+    text = _parts("![One](a.png){#fig-a} ![Two](b.png){#fig-b}\n\n![A [link](c.html) to $E[x](t)$.](c.png){\n  width=80%\n  #fig-c\n}\n\n"
+                  '| A |\n|---|\n| 1 |\n\n: Soil {tbl-colwidths="[50,50]"\n  #tbl-a}\n\n@fig-a, @fig-b, @fig-c, @tbl-a')
+    assert text == ["[Fig. 1 placeholder: a.png]", "Fig. 1. One", "[Fig. 2 placeholder: b.png]", "Fig. 2. Two", "[Fig. 3 placeholder: c.png]",
+                    "Fig. 3. A [link](c.html) to E[x](t).", "Table 1. Soil", "A", "1", "Fig. 1, Fig. 2, Fig. 3, Table 1"], text
+
+
+def _parts(body, header="title: Mini", **files):
+    """The text of the document from its table of contents to the placeholders at its end."""
+    text = _render_file(f"---\n{header}\n---\n\n{body}\n", **files)
+    start = [line.startswith("Right-click") for line in text].index(True) + 1
+    return [line for line in text[start:text.index("CRediT Authorship Contribution Statement")] if line]
+
+
+def test_code_blocks_of_every_form_are_left_out():
+    """A fence ends with the same sign in the same number. A word between three backticks is no fence."""
+    for start, end in (("```r", "```"), ("~~~", "~~~"), ("````", "````"), ("~~~ {.r}", "~~~~"), ("```", "````")):
+        assert _parts(f"One.\n\n{start}\n# no heading\n\n<!-- open\n{'~~~' if end[0] == '`' else '```'}\n{end}\n\nTwo.") == ["One.", "Two."], start
+    assert _parts("One.\n\n````\n```{r}\nx\n```\n````\n\nTwo.") == ["One.", "Two."]
+    assert _parts("```lme4``` was used.\n\nTwo.\n\n```mgcv``` too.") == ["lme4 was used.", "Two.", "mgcv too."]
+    assert _parts("Write `<!--` in front and `-->` behind.") == ["Write <!-- in front and --> behind."]
+    assert _parts("We drove 12\n<!-- check -->\npiles.\n\n| A |\n|---|\n<!-- more -->\n| 1 |\n\n: T") == [
+        "We drove 12 piles.", "Table 1. T", "A", "1"]
+
+
+def test_blocks_for_other_formats_are_left_out():
+    """A block for the web only is not in a Word document, and the title of a callout is no section."""
+    for attributes, printed in (('.content-visible when-format="html"', False), ('.content-visible when-format="docx"', True),
+                                ('.content-visible unless-format="html"', True), ('.content-hidden when-format="docx"', False),
+                                (".content-hidden when-format='pdf'", True), (".content-hidden", False), (".note .hidden", False),
+                                ('.content-visible when-profile="draft"', False), (".column-margin", True), (".hidden-print", True)):
+        text = _parts(f":::: {{{attributes}}}\nOne.\n\n::: {{.note}}\nInner.\n:::\n\n::::\n\nTwo.")
+        assert text == (["One.", "Inner."] if printed else []) + ["Two."], (attributes, text)
+    text = _parts("# Methods\n\n::: {.callout-note}\n## A note\nIt is so.\n:::\n\n::: {#thm-a}\n## A line\nIt is long.\n:::\n\n"
+                  "## Data {#sec-d}\n\nSee @sec-d.")
+    assert text == ["1. Methods", "A note", "It is so.", "A line", "It is long.", "1.1. Data", "See Section 1.1."], text
+
+
+def test_child_documents_are_read():
+    """knitr puts another file in the place of a code block."""
+    for chunk in ('```{r, child="b.qmd"}\n```', "```{r child = 'b.qmd'}\n```", "```{r}\n#| child: b.qmd\n#| echo: false\n```",
+                  "```{r}\n#| child: [b.qmd]\n```"):
+        text = _parts(f"# One\n\nText.\n{chunk}\n# Three", b__qmd="---\ntitle: B\n---\n\n# Two\n\nWe measured.")
+        assert text == ["1. One", "Text.", "2. Two", "We measured.", "3. Three"], (chunk, text)
+    assert _parts('```{r, child="b.qmd", eval=FALSE}\n```\n\nText.', b__qmd="No.") == ["Text."]
+    # A "---" above an empty line is a line, not the beginning of a header
+    assert _parts("{{< include b.qmd >}}", b__qmd="---\n\nTwo: yes.\n\n---\n\nThree.") == ["Two: yes.", "Three."]
+
+
+def test_only_tables_are_tables():
+    """A line that begins with "|" is a table only above a line "|---|---|"."""
+    from unittest import TestCase
+    assert _parts("For all values with\n|x| < 1 the sum\nconverges.") == ["For all values with |x| < 1 the sum converges."]
+    assert _parts("| The first line\n| The second") == ["The first line", "The second"]
+    with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
+        text = _parts("+---+---+\n| a | b |\n+===+===+\n| 1 | 2 |\n+---+---+\n\n| c | d |\n|---+---|\n| 3 | - |\n| - | - |\n\n: T {#tbl-t}\n\n@tbl-t")
+    assert text[-8:] == ["Table 1. T", "c", "d", "3", "-", "-", "-", "Table 1"], text
+    assert "| a | b |" in " ".join(text) and 'a table needs a line such as "|---|---|"' in logs.output[0], logs.output
+
+
+def test_numbers_of_a_list():
+    """As in Markdown "1. 1. 1." is 1, 2, 3, also in a list inside another one."""
+    assert _parts("1. A\n1. B\n1. C\n\nText.\n\n1. D\n5. E\n5. F") == ["1. A", "2. B", "3. C", "Text.", "1. D", "5. E", "6. F"]
+    assert _parts("1. A\n   1. B\n   1. C\n1. D\n   1. E\n1) F\n1) G") == ["1. A", "1. B", "2. C", "2. D", "1. E", "1) F", "2) G"]
+    assert _parts("- $ cheap\n- $$ moderate\n- $$$ expensive") == ["\u2022 $ cheap", "\u2022 $$ moderate", "\u2022 $$$ expensive"]
+
+
+def test_headings_of_every_form():
+    """With a line below it, with signs behind it, and with braces that belong to its text."""
+    text = _parts("The site {#sec-s}\n========\n\nSee @sec-s.\n\nIts soil\n---\n\nText.\n---\nMore.\n\n# Growth of \\textit{E. coli} #\n---\n\n"
+                  "## The set {a, b}\n\n## {.unnumbered}\n\n## Last { #sec-l .x }\n\n@sec-l\n\n: A\n")
+    assert text == ["1. The site", "See Section 1.", "1.1. Its soil", "1.2. Text.", "More.", "2. Growth of \\textit{E. coli}",
+                    "2.1. The set {a, b}", "2.2. Last", "Section 2.2", ": A"], text
 
 
 def test_text_beside_other_blocks():
@@ -1252,7 +1325,7 @@ def test_usual_headings_of_the_statements_are_known():
     }.items():
         for heading in headings:
             text = _render(f"# {heading}\n\nOwn text.")
-            assert heading in text and SHARED_BLOCKS[kind] not in text, heading
+            assert heading.removesuffix(" #") in text and SHARED_BLOCKS[kind] not in text, heading
         # The name of the statement in bold, in a heading or in front of the text
         for start in ("# **{}**\n\n", "**{}:** ", "**{}**: ", "***{}.*** "):
             text = _render(start.format(heading) + "Own text.")

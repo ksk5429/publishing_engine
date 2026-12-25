@@ -24,17 +24,36 @@ _FRONTMATTER = re.compile(r"---[ \t]*\n((?:.*\n)*?)(?:---|\.\.\.)[ \t]*(?:\n|$)"
 _ABOVE_HEADER = re.compile(r"(?:[ \t]*\n|<!--.*?-->|```.*?\n[ \t]*```[ \t]*(?=\n|$))*", re.DOTALL)
 _LIST_ITEM = re.compile(r"([-*+]|\d+[.)])\s+(.+)")
 _TABLE_CAPTION = re.compile(r"(?:[Tt]able)?:(?!:)\s*")
+# The line below the headings of a table, such as "|---|:-:|"
+_BELOW_HEADINGS = re.compile(r"\|?(?:\s*:?-+:?\s*[|+])*\s*:?-+:?\s*\|?")
 # A line that stands for the text of another file
 _INCLUDE = re.compile(r"\{\{<\s*include\s+([\"']?)(.+?)\1\s*>\}\}")
 _TEXT_FILES = (".qmd", ".md", ".rmd", ".markdown", ".txt")
 # A note for the author, not part of the paper
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+# The same, with its line if it has one of its own. In code "<!--" is no note
+_NOTE = re.compile(r"(?P<code>^[ \t]*(?P<fence>`{3,}|~{3,}).*?(?:^[ \t]*(?P=fence)[`~]*[ \t]*$|\Z)"
+                   r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)(?P=ticks)(?!`))"
+                   r"|^[ \t]*<!--.*?-->[ \t]*\n|<!--.*?-->", re.DOTALL | re.MULTILINE)
+# The first line of a code block. Behind three backticks no other one can follow: that is code inside a line
+_FENCE = re.compile(r"(`{3,})[^`]*|(~{3,}).*")
+_CODE = "```"  # stands for a code block
+# Blocks ":::" with headings that are no sections: callouts, tabs, theorems
+_NO_SECTIONS = re.compile(r"\.callout-|\.panel-tabset|#(?:thm|lem|cor|prp|cnj|def|exm|exr|rem|sol|nte|tip|wrn|imp|cau)-")
+# Attributes in braces, such as {#sec-a .unnumbered key="x"}. "{E. coli}" is a text
+_ATTRIBUTES = r"\{\s*(?:-|[#.][\w-]|[\w-]+\s*=)[^{}]*\}"
+_HEADING = re.compile(r"(#{1,6})(?:\s+(.*?))??(?:\s+#+)?\s*(" + _ATTRIBUTES + r")?\s*")
 # Alone in a line: a page break, and what Pandoc prints as a line or as an empty line
 _PAGE_BREAK = re.compile(r"\\(?:newpage|pagebreak|clearpage)(?:\{\}|\[\d\])?|\{\{<\s*pagebreak\s*>\}\}")
 _RULE = re.compile(r"([-*_])(?: *\1){2,}|\\")
+_DASHES = re.compile(r"-{3,}")  # the same directly below a text, or below a heading
 # A figure stands alone: behind its path there is nothing but its label. The path may hold "(1)"
-_FIGURE = re.compile(r"!\[((?:(?!!\[).)*)\]\(((?:[^()]|\([^()]*\))+)\)(\{.*\})?")
+_FIGURE = re.compile(r"!\[((?:\[[^\[\]]*\]\([^()]*\)|(?!!\[|\]\().)*)\]\(((?:[^()]|\([^()]*\))+)\)"
+                     r"(\{(?:[^{}]|\{[^{}]*\})*\})?\s*")
 _SIZE = re.compile(r"""(?<![\w-])(width|height)\s*=\s*["']?\s*([\d.]+\s*(?:%|[A-Za-z]*))""")
+
+# A label or a citation key: a sign in it stands alone, so that the "--" in "@fig-a--and" is a dash
+KEY = r"\w(?:[:./+-]?\w)*"
 
 # Inline formula, with the rules of Pandoc: no space inside the dollar signs and no digit after
 # them, so that "between $5 and $10" stays text. Only a single command or sign, as in "$\pm$5",
@@ -288,14 +307,35 @@ def authors_from_meta(meta: dict) -> list[dict]:
 
 def _label(text: str, prefix: str) -> str:
     """Return the name of a Quarto label: "energy" for "{#eq-energy}"."""
-    match = re.search(r"\{#" + prefix + r"-([\w-]+)", text)
+    match = re.search(r"\{(?:[^{}]*\s)?#" + prefix + f"-({KEY})", text)
     return match.group(1) if match else ""
 
 
-def _goes_on(line: str) -> bool:
-    """Whether a line goes on with the paragraph above it: it is not blank and starts no other block."""
-    line = line.strip()
-    return not (line == "" or line.startswith(("#", "|", "$$", "![", ":::", "```")) or _PAGE_BREAK.fullmatch(line))
+def _begins_table(lines: list[str], i: int) -> bool:
+    """Whether a table begins with the line i: the line below its headings is "|---|---|"."""
+    return lines[i].lstrip().startswith("|") and any(_BELOW_HEADINGS.fullmatch(line.strip()) for line in lines[i:i + 2])
+
+
+def _goes_on(lines: list[str], i: int) -> bool:
+    """Whether the line i goes on with the paragraph above it: it is not blank and starts no other block."""
+    line = lines[i].strip()
+    return not (line in ("", _CODE) or line.startswith(("#", "| ", "$$", "![", ":::")) or _PAGE_BREAK.fullmatch(line)
+                or _DASHES.fullmatch(line) or _begins_table(lines, i))
+
+
+def _figures(text: str) -> list[Block]:
+    """The pictures of a text that holds nothing else, such as two that stand side by side."""
+    found, end = [], 0
+    while m := _FIGURE.match(text, end):
+        found.append(Block(type="figure", caption=m[1], path=m[2], size=dict(_SIZE.findall(m[3] or "")),
+                           label=_label(m[3] or "", "fig")))
+        end = m.end()
+    return found if text[end:] in ("", "\\") else []
+
+
+def _is_open(text: str) -> bool:
+    """Whether the braces behind a picture or a caption go on in the next line."""
+    return text.count("{") > text.count("}")
 
 
 def _equation_start(text: str) -> int:
@@ -326,7 +366,8 @@ def _paragraph(first: Block, lines: list[str], i: int, in_list: bool) -> tuple[l
         start = _equation_start(block.text) if equations and "$$" in block.text else -1
         if start >= 0:
             text, end = block.text, i
-            while "$$" not in text[start + 2:] and end < len(lines) and lines[end].strip():
+            while ("$$" not in text[start + 2:] and end < len(lines) and lines[end].strip()
+                   and not (in_list and _LIST_ITEM.match(lines[end].strip()))):
                 text += " " + lines[end].strip()
                 end += 1
             latex, closing, after = text[start + 2:].partition("$$")
@@ -339,7 +380,7 @@ def _paragraph(first: Block, lines: list[str], i: int, in_list: bool) -> tuple[l
                     return blocks, i
                 continue
             equations = False
-        if i == len(lines) or not _goes_on(lines[i]) or in_list and _LIST_ITEM.match(lines[i].strip()):
+        if i == len(lines) or not _goes_on(lines, i) or in_list and _LIST_ITEM.match(lines[i].strip()):
             return [*blocks, block], i
         block.text += " " + lines[i].strip()
         i += 1
@@ -432,22 +473,80 @@ def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] 
     """Return the text of a file, with other files in the place of lines such as {{< include methods.qmd >}}.
 
     As in Quarto, a path begins in the folder of the manuscript. `above` are the files that led here.
+    Notes are left out, and a line "```" stands for each code block.
     """
-    text = COMMENT.sub("", text)
-    lines, code, above = [], False, (*above, path.resolve())
-    for line in text.split("\n"):
-        code = code != line.strip().startswith("```")
-        m = None if code else _INCLUDE.fullmatch(line.strip())
-        if m and m[2].lower().endswith(_TEXT_FILES):
-            name = m[2].lstrip("/")
-            file = next((file for file in (folder / name, path.parent / name) if file.is_file()), None)
-            if not file:
-                raise ValueError(f'{path}: there is no file {folder / name} for the line "{line.strip()}"')
-            if file.resolve() in above:
-                raise ValueError(f'{path}: the line "{line.strip()}" leads back to a file that it is a part of')
-            line = _with_includes(split_frontmatter(file)[1], file, folder, above).strip("\n")
-        lines.append(line)
+    above = (*above, path.resolve())
+
+    def included(name: str, line: str) -> str:
+        name = name.lstrip("/")
+        file = next((file for file in (folder / name, path.parent / name) if file.is_file()), None)
+        if not file:
+            raise ValueError(f'{path}: there is no file {folder / name} for the line "{line}"')
+        if file.resolve() in above:
+            raise ValueError(f'{path}: the line "{line}" leads back to a file that it is a part of')
+        text = read_text(file)
+        if not re.match(r"\s*---[ \t]*\n[ \t]*\n", text):  # a "---" above an empty line begins no header
+            text = split_frontmatter(file)[1]
+        return _with_includes(text, file, folder, above).strip("\n")
+
+    lines: list[str] = []
+    fence, chunk = "", []  # the signs that opened a code block, and its lines
+    for line in _NOTE.sub(lambda m: m["code"] or "", text).split("\n"):
+        stripped = line.strip()
+        if fence:
+            if set(stripped) != {fence[0]} or len(stripped) < len(fence):
+                chunk.append(stripped)
+                continue
+            fence = ""
+            names = _child_documents(chunk)
+            lines += [part for name in names for part in ("", included(name, chunk[0]), "")] if names else [_CODE]
+        elif m := _FENCE.fullmatch(stripped):
+            fence, chunk = m[1] or m[2], [stripped]
+        elif (m := _INCLUDE.fullmatch(stripped)) and m[2].lower().endswith(_TEXT_FILES):
+            lines.append(included(m[2], stripped))
+        else:
+            lines.append(line)
+    if fence:
+        raise ValueError(f'{path}: no closing "{fence}" for the code block "{chunk[0]}"')
     return "\n".join(lines)
+
+
+def _child_documents(chunk: list[str]) -> list[str]:
+    """The files that knitr puts in the place of a code block: {r, child="methods.qmd"} or "#| child: methods.qmd"."""
+    options = " ".join([chunk[0], *(line[2:] for line in chunk[1:] if line.startswith("#|"))])
+    found = re.search(r"\bchild\s*[=:](.*)", options)
+    if not found or re.search(r"\beval\s*[=:]\s*(?:FALSE|F|false|no)\b", options):
+        return []
+    names = [first or second or third for first, second, third in re.findall(
+        r"""\"([^\"]+)\"|'([^']+)'|([^\s\"'(),\[\]{}]+)""", found[1])]
+    return [name for name in names if name.lower().endswith(_TEXT_FILES)]
+
+
+def is_hidden(attributes: str) -> bool:
+    """Whether a block with these attributes is not meant for a Word document, such as one for the web only."""
+    if not re.search(r"\.content-(?:visible|hidden)\b", attributes):
+        return bool(re.search(r"\.hidden(?![\w-])", attributes))
+    # All conditions must hold. A profile or an entry of the header, which others can ask for, is not known here
+    holds = all((kind == "format" and value in ("docx", "word")) == (word == "when") for word, kind, value in re.findall(
+        r"\b(when|unless)-(\w+)\s*=\s*[\"']?([\w.:-]+)", attributes))
+    return holds == (".content-hidden" in attributes)
+
+
+def _for_word(lines: list[str]) -> list[str]:
+    """Leave out the blocks ":::" that are not meant for a Word document."""
+    kept, left_out, depth = [], [], 0
+    for line in lines:
+        fence = re.match(r"\s*:{3,}\s*(.*?)[\s:]*$", line)
+        if depth:
+            depth += (1 if fence[1] else -1) if fence else 0
+        elif fence and is_hidden(fence[1]):
+            depth = 1
+            left_out.append(line.strip())
+        else:
+            kept.append(line)
+    if left_out:
+        log.info("not meant for Word and left out: %d blocks, the first one begins with %s", len(left_out), left_out[0])
+    return kept
 
 
 def _more_header(lines: list[str], i: int) -> tuple[dict, int]:
@@ -472,17 +571,20 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     body = re.sub(r"(?<=;base64,)[A-Za-z0-9+/=]{99,}", "\u2026", body)
 
     blocks: list[Block] = []
-    lines = body.split("\n")
+    lines = _for_word(body.split("\n"))
     i = 0
     table_lines: list[str] = []
     above = ("", "")  # the caption and label in front of the next table
     parted = -1  # the number of blocks in front of the last code block or ":::"
     in_list = False  # in a list, the next item needs no blank line in front of it
-    blank = True  # whether the line above is blank
+    counts: dict[int, tuple[str, int]] = {}  # for each indentation in a list the sign and the number of the last item
+    blank = True  # whether the line above is blank or ends another block
+    open_blocks: list[str] = []  # the first lines of the blocks ":::" that the line stands in
 
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
+        blank = blank or bool(table_lines) and not stripped.startswith("|")
         if blank and stripped == "---":
             more, i = _more_header(lines, i)
             if more:
@@ -491,13 +593,17 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
                     meta["nocite"] = f"{as_text(meta['nocite'])} {as_text(more['nocite'])}"
                 meta = {**more, **meta}  # what the paper begins with has the last word
                 continue
-        if blank and _RULE.fullmatch(stripped) and not "".join(lines[i + 1:i + 2]).strip():
+        if _DASHES.fullmatch(stripped) or blank and _RULE.fullmatch(stripped):
             stripped = ""  # nothing of it is printed
         item = _LIST_ITEM.match(stripped)
         if item:
+            counts = counts if in_list else {}
             in_list = True
         elif blank and stripped and not line[0].isspace():  # an indented line still belongs to the list
             in_list = False
+        underlined = (not "".join(lines[max(i - 1, 0):i]).strip() and not item and len(stripped) < 200 and i + 1 < len(lines)
+                      and re.fullmatch(r"={3,}|-{3,}", lines[i + 1].strip()) and _goes_on(lines, i)
+                      and not re.search(r"\S {2,}\S", stripped) and not _TABLE_CAPTION.match(stripped))
         blank = not stripped
 
         # Any other line ends a table
@@ -505,8 +611,9 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             blocks.append(_parse_table(table_lines, above))
             table_lines, above = [], ("", "")
 
-        if stripped.startswith(("```", ":::")):
+        if stripped == _CODE or stripped.startswith(":::"):
             parted = len(blocks)
+            blank = True
 
         # Blank line
         if not stripped:
@@ -519,26 +626,22 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             i += 1
             continue
 
-        # Heading
-        m = re.match(r'^(#{1,6})\s+(.+?)(?:\s*\{[^{}]*\})?\s*$', line)
-        if m:
-            level = len(m.group(1))
-            text_h = m.group(2).strip()
-            numbered = not re.search(r"\{[^{}]*\.unnumbered\b|\{-\}", line)
-            blocks.append(Block(type="heading", text=text_h, level=level, numbered=numbered,
-                                label=_label(line, "sec")))
-            i += 1
+        # Heading: "## Text {#sec-label}", or a line with "=====" or "-----" below it
+        if underlined:
+            line = f"{'#' if lines[i + 1].strip()[0] == '=' else '##'} {stripped}"
+        if m := _HEADING.fullmatch(line):
+            attributes = m[3] or ""
+            if m[2]:
+                numbered = (not re.search(r"\.unnumbered\b|\{\s*-|\s-[\s}]", attributes)
+                            and not any(map(_NO_SECTIONS.search, open_blocks)))
+                blocks.append(Block(type="heading", text=m[2], level=len(m[1]), numbered=numbered,
+                                    label=_label(attributes, "sec")))
+            i += 2 if underlined else 1
+            blank = True
             continue
 
-        # Skip code blocks (```...```)
-        if stripped.startswith("```"):
+        if stripped == _CODE:
             i += 1
-            while i < len(lines) and not lines[i].strip().startswith("```"):
-                i += 1
-            if i == len(lines):
-                raise ValueError(f'{qmd_path}: no closing "```" for the code block "{stripped}"')
-            i += 1
-            blank = True
             continue
 
         # Display equation: $$...$$ on one line or over several, then optionally {#eq-label}
@@ -564,39 +667,37 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
         # Figure: ![caption](path){#fig-label}. A long caption may go over several lines
         if stripped.startswith("!["):
             text, end = stripped, i + 1
-            while not (m := _FIGURE.fullmatch(text)) and end < len(lines) and _goes_on(lines[end]):
+            while (not (figures := _figures(text)) and end < len(lines)
+                   and (_goes_on(lines, end) or _is_open(text) and lines[end].strip())):
                 text += " " + lines[end].strip()
                 end += 1
-            if m:
-                blocks.append(Block(
-                    type="figure",
-                    caption=m.group(1),
-                    path=m.group(2),
-                    size=dict(_SIZE.findall(m.group(3) or "")),
-                    label=_label(text, "fig"),
-                ))
+            if figures:
+                blocks += figures
                 i = end
                 continue
 
         # Table row
-        if stripped.startswith("|"):
+        if table_lines and stripped.startswith("|") or _begins_table(lines, i):
             table_lines.append(stripped)
             i += 1
             continue
+        if stripped.startswith("| ") and not stripped.endswith("|"):  # a line of its own, as in a verse
+            stripped = stripped[2:].strip()
 
         # Table caption (: text {#tbl-label}), up to its label or a blank line. As in Pandoc, it
         # belongs to the table in front of it. If that one has a caption, or if a code block or
         # ":::" stands between them, it belongs to the table that follows
         if _TABLE_CAPTION.match(stripped):
             text, end = stripped, i + 1
-            while (not _label(text, "tbl") and end < len(lines) and _goes_on(lines[end])
-                   and not _TABLE_CAPTION.match(lines[end].strip())):
+            while end < len(lines) and lines[end].strip() and (_is_open(text) or not _label(text, "tbl") and _goes_on(
+                    lines, end) and not _TABLE_CAPTION.match(lines[end].strip())):
                 text += " " + lines[end].strip()
                 end += 1
-            caption = (re.sub(r"\s*\{[^{}]*\}$", "", _TABLE_CAPTION.sub("", text, count=1)),
+            caption = (re.sub(rf"\s*{_ATTRIBUTES}$", "", _TABLE_CAPTION.sub("", text, count=1)),
                        _label(text, "tbl"))
             last = blocks[-1] if blocks else Block(type="")
-            table_next = next((s.strip() for s in lines[end:] if s.strip()), "").startswith("|")
+            following = next((n for n in range(end, len(lines)) if lines[n].strip()), None)
+            table_next = following is not None and _begins_table(lines, following)
             if (last.type == "table" and not (last.caption or last.label)
                     and not (table_next and parted == len(blocks))):
                 last.caption, last.label = caption
@@ -608,17 +709,30 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
                 continue
 
         # The lines ":::" are left out, "::: {#refs}" is the place of the reference list
-        if re.fullmatch(r":::+\s*\{[^}]*#refs\b.*|<div\s+id\s*=\s*[\"']?refs[\"']?\s*>(\s*</div>)?", stripped):
+        if refs := re.fullmatch(r":::+\s*\{[^}]*#refs\b.*|<div\b[^>]*\bid\s*=\s*[\"']?refs\b[^>]*>(\s*</div>)?", stripped):
             blocks.append(Block(type="references"))
-            i += 1
-            continue
-        if stripped.startswith(":::"):
+            if stripped[0] == "<" and not refs[1] and "".join(lines[i + 1:i + 2]).strip() == "</div>":
+                i += 1
+        if fence := re.match(r":{3,}\s*(.*?)[\s:]*$", stripped):
+            if fence[1]:
+                open_blocks.append(fence[1])
+            elif open_blocks:
+                open_blocks.pop()
+        if refs or fence:
             i += 1
             continue
 
         # Paragraph or list item (accumulate consecutive non-blank lines)
         if item:
-            marker = item.group(1) if item.group(1)[0].isdigit() else "\u2022"
+            marker, indent = item.group(1), len(line) - len(line.lstrip())
+            sign, last = counts.get(indent, ("", 0))
+            counts = {n: count for n, count in counts.items() if n < indent}
+            if marker[0].isdigit():  # "1. 1. 1." is 1, 2, 3
+                number = max(int(marker[:-1]), last + 1 if marker[-1] == sign else 0)
+                counts[indent] = (marker[-1], number)
+                marker = f"{number}{marker[-1]}"
+            else:
+                marker = "\u2022"
             block = Block(type="list_item", text=item.group(2), label=marker)
         else:
             block = Block(type="paragraph", text=stripped)
@@ -630,6 +744,9 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
 
     if not meta:
         log.warning('%s has no YAML header between two lines "---"', qmd_path)
+    if other := [block.text for block in blocks if re.match(r"\|.*\|$|\+[-=+:]+\+(\s|$)", block.text)]:
+        log.warning('printed as text: %d lines with "|", a table needs a line such as "|---|---|" below its headings: %s',
+                    len(other), other[0][:80])
     for block in blocks:
         for text in (block.text, *block.headers, *(cell for row in block.rows for cell in row)):
             if picture := re.search(r"!\[.*?\]\(.{0,60}", LITERAL.sub("", text)):
@@ -648,10 +765,11 @@ def _cells(row: str) -> list[str]:
 def _parse_table(lines: list[str], above: tuple[str, str]) -> Block:
     data_rows = []
     headers = []
-    columns = len(_cells(lines[1])) if len(lines) > 1 and set(lines[1]) <= set("|-: ") else 0
-    for line in lines:
+    below = next(n for n, line in enumerate(lines) if _BELOW_HEADINGS.fullmatch(line))
+    columns = len(_cells(lines[below].replace("+", "|")))
+    for n, line in enumerate(lines):
         cells = _cells(line)
-        if all(set(c) <= {"-", ":", " "} for c in cells):
+        if n == below or all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
             continue
         columns = columns or len(cells)
         while len(cells) > columns and not cells[-1]:
