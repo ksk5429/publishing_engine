@@ -31,12 +31,14 @@ _INCLUDE = re.compile(r"\{\{<\s*include\s+([\"']?)(.+?)\1\s*>\}\}")
 _TEXT_FILES = (".qmd", ".md", ".rmd", ".markdown", ".txt")
 # A note for the author, not part of the paper
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-# The same, with its line if it has one of its own. In code "<!--" is no note
-_NOTE = re.compile(r"(?P<code>^[ \t]*(?P<fence>`{3,}|~{3,}).*?(?:^[ \t]*(?P=fence)[`~]*[ \t]*$|\Z)"
-                   r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)(?P=ticks)(?!`))"
-                   r"|^[ \t]*<!--.*?-->[ \t]*\n|<!--.*?-->", re.DOTALL | re.MULTILINE)
-# The first line of a code block. Behind three backticks no other one can follow: that is code inside a line
-_FENCE = re.compile(r"(`{3,})[^`]*|(~{3,}).*")
+# The first line of a code block. Behind three backticks no other one can follow, else it is code inside a line.
+# Only the options of a chunk may hold one: ```{r, fig.cap="The `boys` data"}
+_FENCE = re.compile(r"(`{3,})(?:[^`\n]*|[ \t]*\{[A-Za-z].*\}[ \t]*)|(~{3,}).*")
+# A note, with its line if it has one of its own. In code "<!--" is no note
+_NOTE = re.compile(rf"(?P<code>^[ \t]*(?=(?:{_FENCE.pattern})$)(?P<fence>`{{3,}}|~{{3,}})(?s:.*?)"
+                   r"(?:^[ \t]*(?P=fence)[`~]*[ \t]*$|\Z)"
+                   r"|(?<!`)(?P<ticks>`+)(?!`)(?s:(?!\n[ \t]*\n).)+?(?<!`)(?P=ticks)(?!`))"
+                   r"|^[ \t]*<!--(?s:(?!-->).)*-->[ \t]*\n|<!--(?s:.*?)-->", re.MULTILINE)
 _CODE = "```"  # stands for a code block
 # Blocks ":::" with headings that are no sections: callouts, tabs, theorems
 _NO_SECTIONS = re.compile(r"\.callout-|\.panel-tabset|#(?:thm|lem|cor|prp|cnj|def|exm|exr|rem|sol|nte|tip|wrn|imp|cau)-")
@@ -47,9 +49,10 @@ _HEADING = re.compile(r"(#{1,6})(?:\s+(.*?))??(?:\s+#+)?\s*(" + _ATTRIBUTES + r"
 _PAGE_BREAK = re.compile(r"\\(?:newpage|pagebreak|clearpage)(?:\{\}|\[\d\])?|\{\{<\s*pagebreak\s*>\}\}")
 _RULE = re.compile(r"([-*_])(?: *\1){2,}|\\")
 _DASHES = re.compile(r"-{3,}")  # the same directly below a text, or below a heading
-# A figure stands alone: behind its path there is nothing but its label. The path may hold "(1)"
+# A figure stands alone: behind its path there is nothing but its label. The path may hold "(1)", and what stands
+# in the braces a formula with braces of its own
 _FIGURE = re.compile(r"!\[((?:\[[^\[\]]*\]\([^()]*\)|(?!!\[|\]\().)*)\]\(((?:[^()]|\([^()]*\))+)\)"
-                     r"(\{(?:[^{}]|\{[^{}]*\})*\})?\s*")
+                     r"(\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})?\s*")
 _SIZE = re.compile(r"""(?<![\w-])(width|height)\s*=\s*["']?\s*([\d.]+\s*(?:%|[A-Za-z]*))""")
 
 # A label or a citation key: a sign in it stands alone, so that the "--" in "@fig-a--and" is a dash

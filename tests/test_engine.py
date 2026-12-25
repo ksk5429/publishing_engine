@@ -980,6 +980,13 @@ def test_code_blocks_of_every_form_are_left_out():
     assert _parts("One.\n\n````\n```{r}\nx\n```\n````\n\nTwo.") == ["One.", "Two."]
     assert _parts("```lme4``` was used.\n\nTwo.\n\n```mgcv``` too.") == ["lme4 was used.", "Two.", "mgcv too."]
     assert _parts("Write `<!--` in front and `-->` behind.") == ["Write <!-- in front and --> behind."]
+    # The text behind a note that begins a line stays, also if a later note ends a line
+    assert _parts("We drove\n<!-- (12) --> twelve piles\nin <!-- dry --> sand.\n\n<!-- Why? -->Here is why.\n\nMore <!-- b -->\ntext.") == [
+        "We drove twelve piles in sand.", "Here is why.", "More text."]
+    # The options of a chunk may hold a code span, and those of a picture a formula
+    assert _parts('```{r a, fig.cap="The `boys` data"}\nx <- 1  # <!-- no\n```\n\nText.') == ["Text."]
+    assert _parts("![A pile](a.png){#fig-a\nnote=\"The ratio $\\\\overline{S}_{\\\\text{Pile}}$\"}\n\nSee @fig-a.") == [
+        "[Fig. 1 placeholder: a.png]", "Fig. 1. A pile", "See Fig. 1."]
     assert _parts("We drove 12\n<!-- check -->\npiles.\n\n| A |\n|---|\n<!-- more -->\n| 1 |\n\n: T") == [
         "We drove 12 piles.", "Table 1. T", "A", "1"]
 
