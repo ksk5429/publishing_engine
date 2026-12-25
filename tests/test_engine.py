@@ -558,7 +558,22 @@ def test_unknown_commands_in_formulas_are_named():
         text = _render("It is $\\SI{5}{kN}$ for $A \\backslash B$.\n\n$$a = \\text{5\\%} \\qty{5}{kN}$$")
     assert "It is \\SI5kN for A\\B." in text, text
     assert [line.split("typed: ")[1] for line in logs.output] == [
-        "\\SI in the formula \\SI{5}{kN}", "\\% \\qty in the formula a = \\text{5\\%} \\qty{5}{kN}"]
+        "\\SI in the formula \\SI{5}{kN}", "\\qty in the formula a = \\text{5\\%} \\qty{5}{kN}"]
+
+
+def test_signs_in_the_text_of_a_formula():
+    """A "<", "&" or "%" in \\text{...} is printed, its backslash is not, and $...$ in it is a formula."""
+    import math_renderer
+    try:
+        for transform in (None, False):  # Microsoft's stylesheet, if it is there, and the built-in converter
+            math_renderer._MS_XSLT_TRANSFORM = transform
+            text = _render(r"Here $\text{p < 0.05}$, $\text{R\&D}$, $a^\text{95\%}$, $\text{\% of my\_name}$." "\n\n"
+                           r"$$x = \text{school < primary & more}$$" "\n\n" r"$$b = \text{if $y_1 < 0$ or }\textbf{$c$}$$")
+            text = [line.replace("\u00a0", " ") for line in text]
+            assert "Here p < 0.05, R&D, a95%, % of my_name." in text, text
+            assert "x=school < primary & more" in text and "b=if y1<0 or c" in text, text
+    finally:
+        math_renderer._MS_XSLT_TRANSFORM = None
 
 
 def test_display_equations_are_printed_once():
@@ -772,6 +787,16 @@ def test_errors_name_the_place():
             raise AssertionError(f"no error for {place}")
     text = _render("```python\na = b\n```\n\n| A | Cost (\\$) | More (\\$) |\n|---|---|---|\n| 1 | 2 | 3 | |")
     assert text.count("Cost ($)") == 1 and "3" in text and "a = b" not in text
+
+
+def test_empty_cells_keep_their_place():
+    """Two bars at the beginning of a row stand for an empty first cell, two at its end for one too many."""
+    text = _render("| Group | Mean |\n|---|---|\n| A | 1 |\n|| 2 |\n\n"
+                   "|| B | C ||\n|---|---|---|\n| x | 3 | 4 ||\n| y | $|z|$ | 5\\||")
+    at = text.index("Group")
+    assert text[at:at + 6] == ["Group", "Mean", "A", "1", "", "2"], text[at:]
+    at = text.index("B") - 1
+    assert text[at:at + 9] == ["", "B", "C", "x", "3", "4", "y", "|z|", "5|"], text[at:]
 
 
 def test_message_on_a_heading_without_a_number():

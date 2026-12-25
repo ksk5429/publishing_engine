@@ -405,18 +405,20 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
 
 def _cells(row: str) -> list[str]:
     """Split a table row. A "|" in a formula, in a code span or behind a backslash does not end the cell."""
-    row = LITERAL.sub(lambda m: m.group().replace("|", "\x00"), row.strip("|"))
-    return [c.strip().replace("\x00", "|") for c in row.replace("\\|", "\x00").split("|")]
+    row = LITERAL.sub(lambda m: m.group().replace("|", "\x00"), row).replace("\\|", "\x00")
+    # One "|" on each side is the border. A second one, as in "|| 2 |", is an empty cell
+    return [c.strip().replace("\x00", "|") for c in row.strip().removeprefix("|").removesuffix("|").split("|")]
 
 
 def _parse_table(lines: list[str], above: tuple[str, str]) -> Block:
     data_rows = []
     headers = []
+    columns = len(_cells(lines[1])) if len(lines) > 1 and set(lines[1]) <= set("|-: ") else 0
     for line in lines:
         cells = _cells(line)
         if all(set(c) <= {"-", ":", " "} for c in cells):
             continue
-        while headers and len(cells) > len(headers) and not cells[-1]:
+        while (columns or headers) and len(cells) > (len(headers) or columns) and not cells[-1]:
             cells.pop()  # an empty cell too many, which Pandoc leaves out as well
         if not headers:
             headers = cells

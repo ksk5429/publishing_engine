@@ -1,7 +1,7 @@
 # This file comes from markdocx 10.0.2 (https://pypi.org/project/markdocx/), markdocx/math_renderer.py.
-# Changed here: the shortcuts \R, \N, \Z, \Q, \C and \operatorname* in _clean_latex; _prepare and _put_in_brackets
-# are new; in the built-in converter, groups are no longer nested, letters are upright, bold or italic as in the
-# source, and accents, lines and texts above a sign have elements of their own.
+# Changed here: the shortcuts \R, \N, \Z, \Q, \C, \operatorname* and the signs inside \text{...} in _clean_latex;
+# _prepare and _put_in_brackets are new; in the built-in converter, groups are no longer nested, letters are upright,
+# bold or italic as in the source, and accents, lines and texts above a sign have elements of their own.
 #
 # MIT License
 #
@@ -45,6 +45,23 @@ _OMML_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 _MATHML_NS = "http://www.w3.org/1998/Math/MathML"
 
 
+_TEXT = re.compile(r"(\\(?:text(?!style)\w*|[hmf]box)\s*\{)([^{}]*)\}")
+# Signs of a text that latex2mathml does not escape or takes for a comment, and what stands for them meanwhile
+_SIGNS = {"<": "\ue000", "&": "\ue001", "%": "\ue002"}
+
+
+def _clean_text(m):
+    """\\text{...} with its signs as they are printed, and with a formula in $...$ outside of the text."""
+    parts = []
+    for i, part in enumerate(re.split(r"(?<!\\)\$([^$]+)(?<!\\)\$", m[2])):
+        if i % 2:
+            parts.append("{" + part + "}")
+        elif part:
+            part = re.sub(r"\\([&%_#$])", r"\1", re.sub(r"\\[ ,;]|~", " ", part))
+            parts.append(m[1] + part.translate(str.maketrans(_SIGNS)) + "}")
+    return parts[0] if len(parts) == 1 else "{" + "".join(parts) + "}" if parts else m[0]
+
+
 def _clean_latex(latex_str):
     """
     Clean/normalize LaTeX string for latex2mathml compatibility.
@@ -52,6 +69,7 @@ def _clean_latex(latex_str):
     s = latex_str.strip()
 
     s = s.replace(r"\operatorname*", r"\operatorname")
+    s = _TEXT.sub(_clean_text, s)
 
     # Normalize common shortcuts, but not the first letter of a command such as \Rightarrow
     return re.sub(r"\\([RNZQC])(?![A-Za-z])", r"\\mathbb{\1}", s)
@@ -83,6 +101,8 @@ def _prepare(mathml):
     # latex2mathml writes the upright d of \\mathrm{d} as a number
     mathml = re.sub(r"<mi>(&#x000[4-7][0-9A-F];)</mi>", r'<mi mathvariant="normal">\1</mi>', mathml)
     root = etree.fromstring(mathml)
+    for el in root.iter():
+        el.text = (el.text or "").translate(str.maketrans({other: sign for sign, other in _SIGNS.items()}))
     for el in list(root.iter()):
         tag, text, before, after = _local(el.tag), el.text or "", el.getprevious(), el.getnext()
         if tag == "mspace" and el.get("width") in _SPACES:
