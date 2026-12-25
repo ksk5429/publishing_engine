@@ -213,10 +213,10 @@ def test_faults_in_a_bib_file_are_named():
         bib = _bib(tmp, "@misc{a, author = {family=Dalen, given=Jan, prefix=van, useprefix=true}, title = {Bear\x02ing}, year = 2020}",
                    "@misc{b,\n  author = {Doe, J.}, % to confirm\n  title = {T},\n  year = 2021\n}", "@misc{c, title = {U}}", "@misc{c, title = {V}}")
         assert bib.format_reference("a") == "van Dalen, J. (2020). Bearing."
-        assert bib.format_reference("c") == "(?). U."
+        assert bib.format_reference("c") == "(?). V."
     text = "\n".join(record.getMessage() for record in logs.records)
     assert "refs.bib: syntax error in line 3" in text and "Look at the reference of b" in text, text
-    assert "refs.bib: control characters are left out" in text and "repeated bibliography entry: c, the first" in text, text
+    assert "refs.bib: control characters are left out" in text, text
     assert "commas" not in text, text
     # A month without quotes is lost alone, and a missing brace is in the entry above the line in which it is missed
     entry = "@misc{%s, author = {Doe, J.}, title = {T%s, month = %s, year = {2020}}\n"
@@ -224,11 +224,18 @@ def test_faults_in_a_bib_file_are_named():
                          ("\n" + entry % ("a", "", "{May}") + entry % ("b", "}", "{May}"),
                           "references.bib: syntax error in line 3: '}' expected. Look at the reference of a, a part of it can be missing")):
         assert message in _log("As @a says.", references__bib=bib)[1].splitlines(), (bib, _log("@a", references__bib=bib)[1])
-    # The same key in two files
+
+def test_of_two_entries_with_one_key_the_last_one_counts():
+    """As in Quarto, in one file and in several ones. The log names the key only if the sources differ, and if it is cited."""
+    one, two = "@misc{a, author={Doe, J.}, title={One}, year={2020}}\n", "@misc{a, author={Roe, K.}, title={Two}, year={2021}}\n"
     header = "title: Mini\nbibliography: [a.bib, b.bib]"
-    text, log = _log("@a", header=header, a__bib="@misc{a, title={One}}", b__bib="@misc{a, title={Two}}")
-    assert "(?). One." in text and "b.bib: another source has the key a in a file before, that one is used" in log, (text, log)
-    assert "another source" not in _log("@a", header=header, a__bib="@misc{a, title={One}}", b__bib="@misc{a, title={One}}")[1]
+    for text, log in (_log("As @a says.", references__bib=one + two), _log("As @a says.", header=header, a__bib=one, b__bib=two)):
+        assert "As Roe (2021) says." in text and "Roe, K. (2021). Two." in text, text
+        assert "different sources have the key @a in the .bib files, the last one is used, as in Quarto: Two" in log, log
+    for same in ("@misc{a, author={Doe, J.}, title={{One}}, year={2020}}", "@article{a, author={Doe, Jane}, title={One.}, date={2020-05}, url={https://x.org}}"):
+        for log in (_log("@a", references__bib=one + same)[1], _log("@a", header=header, a__bib=one, b__bib=same)[1]):
+            assert "different sources" not in log, (same, log)
+    assert "different sources" not in _log("@b", references__bib=one + two + "@misc{b, title={B}}")[1]
 
 
 def test_what_the_header_says_about_the_bibliography():
@@ -1711,6 +1718,40 @@ def test_what_a_word_document_has_no_place_for():
     assert _parts("::: {.callout-note collapse=true title='It''s'}\nA\n:::")[-1] == "A"
 
 
+def test_signs_beside_code_for_another_format():
+    """Authors part a sign and its number with an empty piece of code, and refer to a table in code for LaTeX."""
+    text = _parts("It fell ($-$`<!-- -->`{=html}19.8%), then ($+$`<!-- -->`{=html}29.6%) and $-$5 from $5 to $7.")
+    assert text == ["It fell (\u221219.8%), then (+29.6%) and \u22125 from $5 to $7."], text
+    text, log = _log("See Table `\\ref{tbl-t}`{=latex}, `Table~\\ref{tbl-t}`{=latex} and `Fig.~\\ref{one}`{=latex}.\n\n| A |\n|---|\n| 1 |\n\n: T {#tbl-t}")
+    assert "See Table 1, Table 1 and ." in text and "1 pieces of code for another format, the first one is `Fig" in log, (text, log)
+
+
+def test_a_note_between_two_lists():
+    """It parts them, as in Quarto, in each of its forms and with or without a blank line behind it."""
+    for note in ("[//]: # (note)", "<!-- note -->", "[comment]: <> \"note\""):
+        for behind in ("\n", "\n\n"):
+            text = _parts(f"1. A\n\n{note}{behind}1. B\n1. C")
+            assert text == ["1. A", "1. B", "2. C"], (note, behind, text)
+    assert _parts("1. A\n\n   <!-- note -->\n\n1. B") == ["1. A", "2. B"]
+
+
+def test_a_citation_behind_a_raised_number():
+    """The "^" that ends it begins no footnote."""
+    text = _log("Of 10^-100^[@a], 5 km^2^[@a] or before^12,13^[@a].^[see @a.]", references__bib="@misc{a, author={Doe, J.}, title={T}, year={2020}}")[0]
+    assert "Of 10^-100^(Doe, 2020), 5 km^2^(Doe, 2020) or before^12,13^(Doe, 2020).^[see Doe (2020).]" in text, text
+
+
+def test_code_that_draws_is_named():
+    """Also without a label and a caption, but not if its options say that nothing is printed or if it defines a function."""
+    for code, drawn in (("{r}\nplot(loads)", "plot(loads)"), ("{r}\nd |>\n  gt::gt()", "gt::gt()"), ("{python}\nimport x\nplt.show()", "plt.show()"),
+                        ("{r}\nknitr::kable(d, caption = \"Loads\")", "knitr::kable(d"), ("{=latex}\n\\begin{table}\na\n\\end{table}", "```{=latex}"),
+                        ("{r}\n#| include: false\nplot(loads)", ""), ("{r, eval=FALSE}\nplot(1)", ""), ("{=latex}\n\\clearpage", ""),
+                        ("{r}\nshow_it <- function(d) {\n  plot(d)\n}", ""), ("{r}\np <- ggplot(d)\nlibrary(gt)", ""), ("{r}\n# plot(d)\nx", "")):
+        log = _log(f"Text.\n\n```{code}\n```")[1]
+        assert ("left out with the code that makes them: 1 figures or tables, the first one is " + drawn in log) == bool(drawn), (code, log)
+        assert drawn or "left out with the code" not in log, (code, log)
+
+
 def test_code_that_is_left_out_is_named():
     """A block without braces holds a text, such as a search string, and mermaid and dot draw a figure."""
     _, log = _log("The string:\n\n```\n\n(\"autis*\" OR \"ASD\")\nAND x\n```\n\n~~~r\nplot(1)\n~~~\n\n```\n```\n\n```{r}\nx\n```\n\n```{=html}\n<br>\n```")
@@ -1913,10 +1954,48 @@ def test_an_abstract_with_headings():
             ("# Abstract\n\nFirst." + parts % ("Aims", "Results") + "![A](a.png)\n\n# Aim", "First.", ["1. Aim"])):
         text = _render(body)
         assert text[text.index("Abstract") + 1] == abstract and {*sections} <= {*text}, (body, text)
-    text, log = _log("# Abstract\n\nFirst.\n\n## Introduction\n\nOne.\n\n# Aim\n\nText.")
-    assert "First." in text and 'the heading "Introduction" below the abstract begins a section' in log, (text, log)
+    text, log = _log("# Abstract\n\nFirst.\n\n## Introduction\n\nOne.\n\n## Piles\n\nTwo.\n\n# Aim\n\nText.")
+    assert "First." in text and "0.1. Introduction" in text, text
+    assert 'the headings below "Abstract" stay sections of the paper, because "Piles" is no usual part of an abstract' in log, log
     text = _render("Text.", header="title: Mini\nabstract: |\n  ## Background\n\n  One.\n\n  ## Methods: ##\n\n  Two #1.")
     assert "Background: One. Methods: Two #1." in text, text
+
+
+def test_where_an_abstract_ends():
+    """The names of its parts in several journals, and what stands below its heading without being a part of it."""
+    behind = "\n\n# Aim\n\nText."
+    for body, abstract, first in (
+            ("## Objective\n\nOne.\n\n## Main outcome measures\n\nTwo.\n\n## Design, Setting, and Participants\n\nThree." + behind,
+             "Objective: One. Main outcome measures: Two. Design, Setting, and Participants: Three.", "1. Aim"),
+            ("## Introduction\n\nOne.\n\n## Methods\n\nTwo.\n\n# Introduction\n\nText.", "Introduction: One. Methods: Two.", "1. Introduction"),
+            ("One.\n\n## Highlights\n\n- A" + behind, "One.", "Highlights"),
+            # An introduction without a heading, behind the keywords or on the next page
+            ("One.\n\n## Keywords\n\nsand, piles\n\nPiles carry loads." + behind, "One.", "0.1. Keywords"),
+            ("One.\n\n## Keywords\n\nsand, piles\n\n{{< pagebreak >}}\n\nPiles carry loads." + behind, "One.", "0.1. Keywords"),
+            ("One.\n\n## Keywords\n\nsand, piles\n\n\\newpage" + behind, "One. Keywords: sand, piles", "1. Aim"),
+            ("One.\n\n\\newpage\n\nPiles carry loads." + behind, "One.", "Piles carry loads."),
+            ("\\newpage\n\nOne." + behind, "One.", "1. Aim"),
+            # Sections with parts of their own
+            ("One.\n\n## Methods\n\n### Participants\n\nTen.\n\n## Results\n\n### Participants\n\nAll.\n\n# References", "One.", "1. Methods")):
+        text = [line for line in _render("# Abstract\n\n" + body) if line and not line.startswith(("Table of Contents", "Right-click"))]
+        start = text.index("Abstract")
+        assert text[start + 1:start + 3] == [abstract, first], (body, text)
+    text, log = _log("# Abstract\n\n## Background {#sec-b}\n\nOne." + behind)
+    assert "Background: One." in text and "{" not in "".join(text), text
+
+
+def test_the_title_of_a_box_begins_no_section():
+    """Such as that of a callout with the name of a section."""
+    text = _parts("# Aim\n\nA.\n\n::: {.callout-note title=\"Highlights\"}\n- B\n:::\n\n::: {.callout-note}\n## Abstract\nC.\n:::\n\nD.\n\n# Methods\n\nE.")
+    assert text == ["1. Aim", "A.", "Highlights", "\u2022 B", "Abstract", "C.", "D.", "2. Methods", "E."], text
+    text = _render("# Abstract\n\nA.\n\n::: {.callout-note title=\"Note\"}\nB.\n:::\n\nC.\n\n# Aim\n\nD.")
+    assert text[text.index("Abstract") + 1] == "A. Note: B. C." and "1. Aim" in text, text
+
+
+def test_what_the_header_says_elsewhere():
+    """The credit of a picture is no contribution, and "Highlights:" with a capital is no entry that Quarto knows."""
+    text, log = _log("Text.", header="title: Mini\ncover: {image: pile.jpg, credit: Photo by Jane Roe}\nHighlights: [A, B]")
+    assert "Jane Roe" not in "".join(text) and "Jane Roe" not in log and "not in the document: highlights" in log, (text, log)
 
 
 def test_a_study_on_the_use_of_ai():
@@ -2102,12 +2181,12 @@ def test_several_bibliography_files():
     with tempfile.TemporaryDirectory() as tmp:
         paper = _mini_paper(tmp, qmd)
         (paper / "a.bib").write_text(entry % ("doe2020", "Doe", "Things", 2020), encoding="utf-8")
-        (paper / "b.bib").write_text(entry % ("doe2020", "Doe", "Other", 2020)
+        (paper / "b.bib").write_text(entry % ("doe2020", "Doe", "Other Things", 2020)
                                      + entry % ("roe2021", "Roe", "More", 2021), encoding="utf-8")
         text = _read(render_one(str(paper)))
     assert "See Doe (2020) and Roe (2021)." in text, text
     assert [line for line in text if "Jane" in line or ", J. (" in line] == [
-        "Doe, J. (2020). Things.", "Roe, J. (2021). More."]
+        "Doe, J. (2020). Other Things.", "Roe, J. (2021). More."]
 
 
 def test_empty_acknowledgements_uses_neutral_default():
@@ -2243,24 +2322,64 @@ def test_the_corresponding_author_is_the_one_that_is_named():
         assert text[2] == names and f"* Corresponding author{address}" in text and "header" not in log, (star, entry, text[:7], log)
     text, log = _log("Text.", header=start % "" + "corresponding-author: Cy Three")
     assert text[2] == "Ann One a, Bo de Two b" and "nobody has the star" in log and "Cy Three" in log, (text[:6], log)
-    text = _render("Text.", header="title: Mini\nauthor: Ann One\nemail: a@x.org")
-    assert text[2:4] == ["Ann One *", "* Corresponding author: a@x.org"], text[:5]
+    # Several authors with one family name
+    kims = ("title: Mini\nauthor:\n  - {name: Jane Kim, email: jkim@x.org}\n  - {name: Min-Su Kim, email: kim@x.org}\n  - {name: Paul Lee}\n"
+            "corresponding-author: ")
+    for entry, names in (("M. Kim", "Jane Kim, Min-Su Kim *, Paul Lee"), ("jkim@x.org", "Jane Kim *, Min-Su Kim, Paul Lee"),
+                         ("kim@x.org", "Jane Kim, Min-Su Kim *, Paul Lee"), ("J. Kim, P. Lee", "Jane Kim *, Min-Su Kim, Paul Lee *"),
+                         ("Min Su Kim", "Jane Kim, Min-Su Kim *, Paul Lee"), ("Kim", "Jane Kim, Min-Su Kim, Paul Lee")):
+        text, log = _log("Text.", header=kims + entry)
+        assert text[2] == names and ("nobody has the star" in log) == (entry == "Kim"), (entry, text[:5], log)
+    # An address at the top or behind the name
+    for header, lines, message in (
+            ("author: Ann One\nemail: a@x.org", ["Ann One *", "* Corresponding author: a@x.org"], ""),
+            ("author: Ann One\nemail: [a@x.org, b@x.org]", ["Ann One *", "* Corresponding author: a@x.org, b@x.org"], ""),
+            ("author: [{name: Ann One, corresponding: true}, Bo Two]\nemail: a@x.org", ["Ann One *, Bo Two", "* Corresponding author: a@x.org"], ""),
+            ("author: Ann One and Bo Two\nemail: a@x.org", ["Ann One and Bo Two"], "not in the document: a@x.org"),
+            ("author: [{name: Ann One, corresponding: true, email: a@x.org}]\ncorrespondence: office@x.org",
+             ["Ann One *", "* Corresponding author: a@x.org"], "not in the document: office@x.org"),
+            ("author: [Ann One, Cy Three, Bo Two]\ncorrespondence: 'Ann One (a@x.org), Bo Two (b@x.org)'",
+             ["Ann One *, Cy Three, Bo Two *", "* Corresponding authors: a@x.org, b@x.org"], ""),
+            ("author: ['Ann One, PhD', 'Bo Two, MD']\ncorresponding-author: B. Two", ["Ann One, PhD, Bo Two, MD *", "* Corresponding author"], "")):
+        text, log = _log("Text.", header="title: Mini\n" + header)
+        assert text[2:2 + len(lines)] == lines, (header, text[:6])
+        assert message in log and ("in the header, but" in log) == bool(message), (header, log)
     _, log = _log("Text.", header="title: Mini\nauthor:\n  - {name: 'Ann^1^', equal-contributor: 'yes'}\n"
                   "  - {name: Bo, equal-contributor: 'no', attributes: {deceased: 'true'}, role: Lead}")
     for message in ("not printed: equal-contributor: yes; deceased: true; role: Lead", "signs in the names of the authors, the first one is Ann^1^"):
         assert message in log, (message, log)
 
 
+def test_a_star_with_another_meaning():
+    """A star beside the number of an affiliation marks the corresponding author, but not if the header explains it in another
+    way, and not if several authors without addresses have it."""
+    header = "title: Mini\nauthor:\n  - {name: Ann, affil-id: '1,*'%s}\n  - {name: Bo, affil-id: '1,*'%s}\n  - {name: Cy, affil-id: 1%s}\naffiliations:\n  - {id: 1, name: Lab}\n"
+    equal, email = "  - {id: '*', name: Equal contribution}", ", email: %s@x.org"
+    for given, note, line, message in (
+            (("", "", email % "c"), equal, "Ann a, Bo a, Cy a,*", "*: Equal contribution"), (("", "", email % "c"), "", "Ann a, Bo a, Cy a,*", "*: Ann, Bo"),
+            ((email % "a", email % "b", ""), "", "Ann a,*, Bo a,*, Cy a", ""),
+            ((email % "a", "", ""), "  - {id: '*', name: Corresponding authors}", "Ann a,*, Bo a,*, Cy a", "")):
+        text, log = _log("Text.", header=header % given + note)
+        assert text[2:4] == [line, "a Lab"], (given, note, text[:5])
+        assert message in log and ("not printed" in log) == bool(message), (given, note, log)
+
+
 def test_a_job_is_no_role():
-    """Only the words of the CRediT roles make a statement on the contributions."""
+    """What the authors did is a statement on the contributions, also in other words than those of CRediT."""
     from qmd_parser import _roles
-    for role, printed in (("Professor of Data Analysis", ""), ("Software Engineer", ""), (["Editor-in-chief", "Lead"], ""),
-                          ("Writing \u2013 original draft", "Writing \u2013 original draft"), ("Software", "Software"),
-                          (["Data collection", "Formal analysis"], "Data collection, Formal analysis"), ("Study coordinator", ""),
-                          (["Statistical analysis", "Experimental design"], "Statistical analysis, Experimental design"),
-                          ([{"writing": "lead"}, {"project-administration": ""}], "writing (lead), project-administration"),
-                          ("Conceptualisation, reviewing & editing (equal)", "Conceptualisation, reviewing & editing (equal)")):
-        assert _roles({"role": role}) == printed, (role, _roles({"role": role}))
+    for role, done, jobs in (
+            ("Professor of Data Analysis", [], ["Professor of Data Analysis"]), ("Software Engineer", [], ["Software Engineer"]),
+            (["Editor-in-chief", "Lead"], [], ["Editor-in-chief", "Lead"]), ("Study coordinator", [], ["Study coordinator"]),
+            ("Writing \u2013 original draft", ["Writing \u2013 original draft"], []), (["Software", "Lead"], ["Software"], ["Lead"]),
+            (["Study supervision", "Drafting of the manuscript"], ["Study supervision", "Drafting of the manuscript"], []),
+            ([{"writing": "lead"}, {"project-administration": ""}], ["writing (lead)", "project-administration"], []),
+            ("Conceptualisation, reviewing & editing (equal)", ["Conceptualisation, reviewing & editing (equal)"], [])):
+        assert _roles({"role": role}) == (done, jobs), (role, _roles({"role": role}))
+    header = "title: Mini\nauthor:\n  - {name: Ann, role: %s}\n  - {name: Bo, role: Driving of the piles}\n  - {name: Cy, role: PhD student}"
+    text, log = _log("Text.", header=header % "Writing")
+    assert "Ann: Writing. Bo: Driving of the piles." in text and "not printed: role: PhD student" in log, (text, log)
+    text, log = _log("Text.", header=header % "Lead")
+    assert "Driving" not in "".join(text) and "not printed: role: Lead, PhD student, Driving of the piles" in log, (text, log)
 
 
 def test_every_part_of_an_affiliation_is_printed_or_named():
@@ -2464,7 +2583,7 @@ def test_the_end_of_a_cover_letter():
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from render_coverletter import render_coverletter
     signed = ["", "", "Sincerely,", "", "Pat Tester", ""]
-    for letter, end in (("One  \nTwo \nThree\\\nFour", ["One\nTwo Three\nFour", *signed]), ("One.\n\nSincerely,\n\nPat", ["One.", "Sincerely,", "Pat"]),
+    for letter, end in (("One  \nTwo \nthree\\\nfour", ["One\nTwo three\nfour", *signed]), ("One.\n\nSincerely,\n\nPat", ["One.", "Sincerely,", "Pat"]),
                         ("With best regards,\nPat\nLab", ["With best regards,\nPat\nLab"]), ("Yours faithfully  \n Pat\\\n Lab", ["Yours faithfully\nPat\nLab"]),
                         ("One.\n\nSincerely,\n", ["One.", *signed]), ("We sincerely\nthank you.", ["We sincerely thank you.", *signed]), ("Regards,\\\n\nPat", ["Regards,", "Pat"])):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2474,6 +2593,44 @@ def test_the_end_of_a_cover_letter():
         assert [line.text for line in lines] == end, (letter, [line.text for line in lines])
         for line in lines:
             assert not ("\n" in line.text and line.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY), "Word stretches such a line"
+
+
+def _letter(body: str) -> list[str]:
+    """The paragraphs of a cover letter behind its subject. Ann Roe and Max Doe wrote the paper, Max is the corresponding author."""
+    import tempfile
+    from docx import Document
+    from render_coverletter import render_coverletter
+    header = "title: Mini\nauthor:\n  - {name: Ann Roe, affiliation: Lab}\n  - {name: Max Doe, email: max@x.org, corresponding: true}"
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, f"---\n{header}\n---\n\nText.\n")
+        (paper / "cover_letter.md").write_text(body, encoding="utf-8")
+        return [p.text for p in Document(str(render_coverletter(str(paper)))).paragraphs[6:] if p.text]
+
+
+def test_who_signs_a_cover_letter():
+    """A letter that ends with the name of an author is signed. Any other one gets the name below its closing line."""
+    for end in (["Sincerely, on behalf of all authors,", "Ann Roe"], ["With many thanks and best regards,", "Ann Roe\nLab A"],
+                ["Sincerely, Ann Roe"], ["Best,\nAnn"], ["Mit freundlichen Gr\u00fc\u00dfen", "A. Roe"], ["Yours,", "Ann Roe, Ph.D."],
+                ["Yours sincerely,", "Ann Roe\nMax Doe"], ["Kind regards,\nAnn Roe", "P.S. The data are at Zenodo, where everybody can read them and use them."]):
+        assert _letter("We submit it.\n\n" + "\n\n".join(end)) == ["We submit it.", *end], (end, _letter("We submit it.\n\n" + "\n\n".join(end)))
+    name = ["Max Doe", "max@x.org"]
+    for body, printed in (
+            ("One.\n\nBest regards,\n", ["One.", "Best regards,", *name]), ("One.\n\nYours faithfully", ["One.", "Yours faithfully", *name]),
+            ("One.\n\nSincerely,\n\nEnclosures: figures", ["One.", "Sincerely,", *name, "Enclosures: figures"]),
+            ("One.\n\nAll authors, Ann Roe and Max Doe, agree.", ["One.", "All authors, Ann Roe and Max Doe, agree.", "Sincerely,", *name]),
+            ("One.\nThe corresponding author is Max Doe.", ["One. The corresponding author is Max Doe.", "Sincerely,", *name]),
+            ("Dear Dr. Roe,\n\nOne.", ["Dear Dr. Roe,", "One.", "Sincerely,", *name]),
+            ("We thank you\nvery sincerely\nfor it.", ["We thank you very sincerely for it.", "Sincerely,", *name])):
+        assert _letter(body) == printed, (body, _letter(body))
+
+
+def test_the_lines_of_a_cover_letter():
+    """Those of an address and of a signature stay lines, and those of a text are joined."""
+    text = "We submit our paper on the scour of monopiles in sand to your journal,\nOcean Engineering, because it is read by many designers. The paper has\nnot been sent to others."
+    assert _letter(f"A. Smith\nEditor-in-Chief\nJournal of Piles\n\nDear A. Smith,\n\n{text}\n\nSincerely,\n\nAnn Roe\nUniversity of X\n") == [
+        "A. Smith\nEditor-in-Chief\nJournal of Piles", "Dear A. Smith,", text.replace("\n", " "), "Sincerely,", "Ann Roe\nUniversity of X"]
+    assert _letter("We submit it.\nIt is new.\nSincerely,\nAnn Roe") == ["We submit it. It is new.\nSincerely,\nAnn Roe"]
+    assert _letter("We suggest:\nJ. Miller, MIT\nA. Berg, ETH\n\nRegards,\nAnn Roe") == ["We suggest:\nJ. Miller, MIT\nA. Berg, ETH", "Regards,\nAnn Roe"]
 
 
 def test_a_cover_letter_without_an_address():
@@ -2606,10 +2763,12 @@ def test_every_sentence_of_a_reviewer_is_kept_or_named():
         for heading in ("Reviewer #2 (Public Review):", "Reviewer: 2", "Referee #2", "Reviewer B", "**Reviewer 2**",
                         "Reviewer #2 (Evidence, reproducibility and clarity (Required)):", "Reviewer 2 (Major revision)",
                         "Reviewer 2, Dr. Doe", "Editor:", "Anonymous Referee #2", "Comments from Reviewer 2", "2nd Reviewer",
-                        "**Second reviewer:**", "Response to Reviewer 2 Comments"):
+                        "**Second reviewer:**", "Response to Reviewer 2 Comments", "Comments from the second reviewer:", "-Reviewer 2",
+                        "Report of the second referee", "2nd Reviewer's comments:", "Reviewer 2\nGeneral comments:", "Reviewer 2:\nTo the author"):
             comments, message = read(f"Reviewer 1\nR1.1: One.\n{heading}\nNot supported.\nR2.1: Two.\n")
             assert comments == ["One.", "Two."] and "Not supported." in message, (heading, comments, message)
-        for line in ("The second reviewer", "Major points", "Comment 2: Why?", "R1-2: Why?"):
+        for line in ("the second reviewer", "Major points", "Comment 2: Why?", "R1-2: Why?", "The comments of Reviewer 2 are right.",
+                     "Response to Reviewer 2, comment 3:", "The answer to the second reviewer is short.", "Associate Editor"):
             comments, message = read(f"Reviewer 1\nR1.1: One.\n{line}\n")
             assert comments == [f"One. {line}"] and f'"{line}" to R1.1' in message, (line, comments, message)
         for comment in ("R1.2: Two", "R1.2 - Two", "(R1.2) Two", "[R1.2] Two", "**R1.2:** Two", "- r1.2: Two", "R 1.2: Two"):
@@ -2653,7 +2812,7 @@ def test_an_answer_finds_its_comment():
     assert promise in "".join(text) and not log, (text, log)
     assert text[text.index("R1.3"):][:4] == ["R1.3", "Two.", "Partly", "2"], text
     for comments, responses in ((comments, "R1.2a: Done.\nR1.3: {response: TODO, status: Open}\n"), ("One.\n", ""),
-                                ("Reviewer 1: No controls!\nR1.1: One.\n", "R1.1: Done.\n")):
+                                ("Reviewer 1: No controls!\nR1.1: One.\n", "R1.1: Done.\n"), ("R1.1: One.\nEditor\nTwo.", "R1.1: Done.\n")):
         text, _ = _answers(comments, responses)
         assert promise not in "".join(text) and "We thank the reviewers for their constructive comments." in text, (comments, text)
 
@@ -2674,7 +2833,12 @@ def test_lines_between_the_comments():
             ("R1.1: A\nSuggestions:\n- B\n- C\nR1.2: D", ["A Suggestions: - B - C", "D"], '"Suggestions:" to R1.1'),
             ("R1.1: A\nMinor comments:\nR1.2: C", ["A", "C"], ""), ("R1.1: A\nMinor comments:\nGeneral\nReviewer 2\nR2.1: C", ["A", "C"], ""),
             ("R1.1: A\nMinor comments:", ["A"], ""), ("R1.1: A\nThird referee\nToo long.\nR3.1: C", ["A", "C"], "is left out: Too long."),
-            ("R1.1: A\nComments from Reviewer 2 are wrong.\nR1.2: C", ["A Comments from Reviewer 2 are wrong.", "C"], "to R1.1")):
+            ("R1.1: A\nComments from Reviewer 2 are wrong.\nR1.2: C", ["A Comments from Reviewer 2 are wrong.", "C"], "to R1.1"),
+            # A title such as "Minor comments:" ends the comment above it, also if no ID follows
+            ("R1.1: A\n\nMinor comments:\n1. B", ["A"], "is left out: 1. B"), ("R1.1: A\nReview #2:\nB\nR2.1: C", ["A", "C"], "is left out: B"),
+            ("Reviewer: 2\nComments to the Author:\nR2.1: A\n\nEditor\nComments to the Author:\nB", ["A Editor"], '"Editor" to R2.1'),
+            ("R1.1:\nComment:\nA", ["Comment: A"], '"Comment:" to R1.1'),
+            ("Reviewer 2\nR2.1: A\nResponse to Reviewer 1, comment 3:\nB\nR2.2: C", ["A Response to Reviewer 1, comment 3: B", "C"], "to R2.1")):
         import tempfile
         from render_response import log, parse_comments
         with tempfile.TemporaryDirectory() as tmp, TestCase().assertLogs("response", "WARNING") as logs:

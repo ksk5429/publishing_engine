@@ -3,9 +3,10 @@ Generate a cover letter DOCX for journal submission.
 
 Reads cover_letter.md from the paper's folder: the text of the letter, below a YAML header
 with `to:` and, if wanted, `subject:`. "{title}" in the text stands for the title of the paper,
-and "{name}" for any other field of the header. The signature comes from the manuscript, but not
-if the letter has a closing of its own, such as "Sincerely,".
-A blank line or a marker such as "- " begins a paragraph, "\\" or two spaces at the end of a line a new line.
+and "{name}" for any other field of the header. The corresponding author signs the letter, below a
+closing such as "Kind regards," if it has one. If it ends with the name of an author, it is signed.
+A blank line or a marker such as "- " begins a paragraph, "\\" or two spaces at the end of a line a new line. Short
+lines as in an address stay lines.
 
 Usage:
     python engine/render_coverletter.py sample
@@ -18,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.shared import Pt, Inches, RGBColor
-from qmd_parser import COMMENT, as_text, authors_from_meta, parse_qmd, split_frontmatter, title_from_meta
+from qmd_parser import COMMENT, as_text, authors_from_meta, parse_qmd, split_frontmatter, title_from_meta, ways_to_name
 
 PAPERS_DIR = Path(__file__).parent.parent
 BODY_FONT = "Times New Roman"
@@ -37,10 +38,52 @@ We look forward to hearing from you.
 """
 
 
-# The line above the signature
-_CLOSING = re.compile(r"^[ \t]*(?:(?:yours|very|most|with|and|many|thanks|best|kind|warm|kindest|warmest)[ ]+){0,4}"
+# A line that closes the letter
+_CLOSING = re.compile(r"[ \t]*((?:(?:yours|very|most|with|and|many|thanks|best|kind|warm|kindest|warmest)[ ]+){0,6}"
                       r"(?:sincerely|faithfully|truly|respectfully|cordially|regards|wishes)(?:[ ]+(?:yours|submitted))?"
-                      r"[ \t]*[,.]?[ \t\\]*$", re.IGNORECASE | re.MULTILINE)
+                      r"[ \t]*[,.]?)[ \t\\]*", re.IGNORECASE)
+
+
+def _signed_at(lines: list[str], authors: list[dict]) -> int:
+    """The line with which the signature of an author begins, -1 if there is none.
+
+    It stands at the end of the letter and has the name and few other words: "Jane Roe, PhD" or "Sincerely, Jane Roe".
+    """
+    found = -1
+    for i in range(len(lines) - 1, -1, -1):
+        line = lines[i].strip(" \t\\*_")
+        if found >= 0 and _CLOSING.fullmatch(line) or len(line.split()) > 12 and not re.match(r"p\.? ?s\.?\W", line, re.IGNORECASE):
+            break
+        named = any(re.search(way, line, re.IGNORECASE) for a in authors for way in ways_to_name(a["name"])[:2])
+        is_sentence = line.endswith(".") and not re.search(r"(?<!\w)(\w|[A-Z][a-z]|\w\.\s?\w)\.$", line)  # "PhD.", "Ph.D.", "Jr."
+        if (named and not is_sentence and not re.match(r"dear\b", line, re.IGNORECASE)
+                or line.strip(" ,.").lower() in (a["name"].split()[0].lower() for a in authors)):
+            found = i
+    return found
+
+
+def _with_breaks(lines: list[str], signed: int) -> list[str]:
+    """Write "\\" at the end of each line that was meant as a line, as in an address and below the closing.
+
+    The others end because they were full. A line was not if it had room for the next word, and if this one begins with a
+    capital letter and no sentence ends in front of it.
+    """
+    lines = [line.rstrip() if line.strip() else "" for line in lines]
+    width, out = {}, []
+    begin = 0
+    for i, line in enumerate([*lines, ""]):
+        if not line:
+            width.update(dict.fromkeys(range(begin, i), max(60, *map(len, lines[begin:i]), 0)))
+            begin = i + 1
+    for i, line in enumerate(lines):
+        below = lines[i + 1] if i + 1 < len(lines) else ""
+        first = (below.split() or [""])[0]
+        plain = line.rstrip("\\ \t")
+        has_room = first and not first[0].islower() and not plain.endswith((".", "!", "?")) and len(plain) + len(first) < width[i] - 5 \
+            if line else False
+        closes = _CLOSING.fullmatch(below) and not first[0].islower()
+        out.append(plain + "\\" if line and below and (has_room or closes or 0 <= signed < i + 2) else line)
+    return out
 
 
 def render_coverletter(paper_name: str) -> Path:
@@ -116,15 +159,24 @@ def render_coverletter(paper_name: str) -> Path:
 
     # Body
     cl_body = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", cl_body)  # a line between two parts
-    closing = _CLOSING.search(cl_body)
-    if closing and not cl_body[closing.end():].strip():  # without a name below it
-        cl_body, closing = cl_body[:closing.start()], None
-    if closing:  # the lines of a signature stay lines
-        log.info('the letter has a closing of its own: "%s"', closing[0].strip())
-        cl_body = cl_body[:closing.start()] + re.sub(r"(?<=[^\s\\])[ \t\\]*\n(?=[ \t]*\S)", r"\\\n", cl_body[closing.start():])
-    for para_text in re.split(r"\n[ \t]*\n|\n(?=[ \t]*(?:[-*+\u2022]|\d+[.)])[ \t])", cl_body):
+    authors = authors_from_meta(meta)
+    lines = cl_body.split("\n")
+    signed, closing = _signed_at(lines, authors), "Sincerely,"
+    if signed >= 0:
+        log.info("the letter has a signature of its own: %s", lines[signed].strip())
+        lines = _with_breaks(lines, signed)
+    else:  # the name belongs below the closing if there is one in a line of its own
+        alone = [i for i, line in enumerate(lines) if _CLOSING.fullmatch(line) and not line.strip()[0].islower()
+                 and not "".join(lines[max(i - 1, 0):i]).strip()]
+        place = alone[-1] if alone else len(lines)
+        closing = _CLOSING.fullmatch(lines[place])[1].strip() if alone else closing
+        lines = [*_with_breaks(lines[:place], -1), "", "\x00", "", *_with_breaks(lines[place + 1:], -1)]
+    for para_text in re.split(r"\n[ \t]*\n|\n(?=[ \t]*(?:[-*+\u2022]|\d+[.)])[ \t])", "\n".join(lines)):
         para_text = re.sub(r"[ \t]*?(\\|[ \t]{2,})?[ \t]*\n[ \t]*", lambda m: "\n" if m[1] else " ", para_text.strip(" \t\n\\"))
         if not para_text:
+            continue
+        if para_text == "\x00":
+            _sign(doc, authors, closing)
             continue
         p = doc.add_paragraph()
         p.paragraph_format.first_line_indent = Pt(0)
@@ -134,9 +186,6 @@ def render_coverletter(paper_name: str) -> Path:
         r.font.name = BODY_FONT
         r.font.size = Pt(11)
 
-    if not closing:
-        _sign(doc, authors_from_meta(meta))
-
     out_dir = paper_dir / "_output"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "cover_letter.docx"
@@ -145,13 +194,13 @@ def render_coverletter(paper_name: str) -> Path:
     return out_path
 
 
-def _sign(doc, authors: list[dict]) -> None:
+def _sign(doc, authors: list[dict], closing: str) -> None:
     """Sign with the corresponding (else first) author of the manuscript."""
     doc.add_paragraph()
     doc.add_paragraph()
     p = doc.add_paragraph()
     p.paragraph_format.first_line_indent = Pt(0)
-    r = p.add_run("Sincerely,")
+    r = p.add_run(closing)
     r.font.name = BODY_FONT
     r.font.size = Pt(11)
 

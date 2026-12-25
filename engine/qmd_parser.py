@@ -36,14 +36,14 @@ LINE_BREAK = re.compile(r"(?<!\\)((?:\\\\)*)\\[ \t]*(?=\n|$)")
 # The first line of a code block. Behind three backticks no other one can follow, else it is code inside a line.
 # Only the options of a chunk may hold one: ```{r, fig.cap="The `boys` data"}
 _FENCE = re.compile(r"(`{3,})(?:[^`\n]*|[ \t]*\{[A-Za-z].*\}[ \t]*)|(~{3,}).*")
+_LINK_NOTE = r"\[[^\[\]\n]*\]:[ \t]*(?:#|<>)[ \t]*(?:\([^\n]*\)|\"[^\n]*\"|'[^\n]*')"
 # A note, with its line if it has one of its own. In code "<!--" is no note. A link without an address hides one,
 # "[//]: # (text)", and a note between two lists parts them
 _NOTE = re.compile(rf"(?P<code>^[ \t]*(?=(?:{_FENCE.pattern})$)(?P<fence>`{{3,}}|~{{3,}})(?s:.*?)"
                    r"(?:^[ \t]*(?P=fence)[`~]*[ \t]*$|\Z)"
                    r"|(?<!`)(?P<ticks>`+)(?!`)(?s:(?!\n[ \t]*\n).)+?(?<!`)(?P=ticks)(?!`))"
-                   r"|(?<=\n\n)(?P<between><!--(?s:(?!-->).)*-->)[ \t]*\n(?=(?:[ \t]*\n)+\d+[.)][ \t])"
-                   r"|^[ \t]*<!--(?s:(?!-->).)*-->[ \t]*\n|<!--(?s:.*?)-->"
-                   r"|^ {0,3}\[[^\[\]\n]*\]:[ \t]*(?:#|<>)[ \t]*(?:\(.*\)|\".*\"|'.*')[ \t]*$", re.MULTILINE)
+                   rf"|(?<=\n\n)(?P<between>(?:<!--(?s:(?!-->).)*-->|{_LINK_NOTE})[ \t]*\n)(?=(?:[ \t]*\n)*\d+[.)][ \t])"
+                   rf"|^[ \t]*<!--(?s:(?!-->).)*-->[ \t]*\n|<!--(?s:.*?)-->|^ {{0,3}}{_LINK_NOTE}[ \t]*$", re.MULTILINE)
 _CODE = "\x01"  # begins the line that stands for a code block, in front of the figure or table that its code makes
 _END_OF_LIST = "\x02"
 # Blocks ":::" with headings that are no sections: callouts, tabs, theorems
@@ -65,12 +65,12 @@ _SIZE = re.compile(r"""(?<![\w-])(width|height)\s*=\s*["']?\s*([\d.]+\s*(?:%|[A-
 KEY = r"\w(?:[:./+-]?\w)*"
 
 # Inline formula, with the rules of Pandoc: no space inside the dollar signs and no digit after
-# them, so that "between $5 and $10" stays text. Only a single command or sign, as in "$\pm$5",
+# them, so that "between $5 and $10" stays text. Only a single command or sign, as in "$\pm$5" and "$-$5",
 # may stand before a digit. A dollar sign can also be written as \$, and \text{if $x$ is 1} holds formulas of its own.
 _IN_TEXT = r"\\text\{(?:[^{}]|\{[^{}]*\})*\}"
 # R or Python code in a line. Only Quarto runs it, and a "$" in it ends no formula: "$t = `r model$t`$"
 CODE = r"`(?:r|python|julia|\{(?:r|python|julia)\})\s[^`]*`"
-FORMULA = re.compile(rf"(?<!\\)\$(?=\S)((?:\\[A-Za-z]+|[<>=~])(?=\$\d)|(?:{CODE}|{_IN_TEXT}|(?!{_IN_TEXT})\\.|(?!{CODE})[^$\\])+?"
+FORMULA = re.compile(rf"(?<!\\)\$(?=\S)((?:\\[A-Za-z]+|[<>=~+\u2212-])(?=\$\d)|(?:{CODE}|{_IN_TEXT}|(?!{_IN_TEXT})\\.|(?!{CODE})[^$\\])+?"
                      r"(?:(?<=\S)|(?<=\\ ))(?=\$(?!\d)))\$")
 # A formula or a code span: a "|" does not end a table cell in it, and a "*" is no Markdown
 LITERAL = re.compile(FORMULA.pattern + r"|(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)")
@@ -97,6 +97,7 @@ class Block:
     label: str = ""
     latex: str = ""
     numbered: bool = True
+    in_box: bool = False  # the title of a callout, a tab or a theorem: no section
     kinds: list[str] = field(default_factory=list)  # the special sections that a heading names, see render_paper.py
 
 
@@ -161,11 +162,15 @@ _IDS = ("id", "index", "number", "code")
 _BESIDE_PLACE = (*_IDS, "ref", "url", "affiliation-url", "ror", "isni", "grid", "ringgold", "attributes")
 # Entries that name an affiliation: "affiliation", "affiliations", "affil-id", "institute" and misspelt ones
 _PLACES = re.compile(r"affil(?!iated)[a-z]*(-ids?)?|institut(e|ion)s?")
-# A role of CRediT, also in other words for it. "Professor of Data Analysis" is a job
-_CREDIT_ROLE = re.compile(r"(?=.*[a-z])(?:conceptuali[sz](?:ation|ing)|data|curation|formal|statistical|analys[ei]s|funding|acquisition"
-                          r"|collection|investigations?|methodology|project|administration|resources|software|coding|supervision"
-                          r"|validation|visuali[sz]ation|(?:study|experimental) design|writing|original|draft|preparation|review"
-                          r"|reviewing|editing|revisions?|and|\([^()]*\)|[\W_])+", re.IGNORECASE)
+# What an author did for the paper, in the words of CRediT or in others, and what a person is: "Professor of Data Analysis"
+_CREDIT_ROLE = re.compile(r"conceptuali|curation|analys[ei]s|acquisition|collection|investigat|methodolog|administrat|resources"
+                          r"|software|coding|supervis|validat|visuali|writing|draft|edit(ing)?\b|review|revision|design"
+                          r"|interpretation", re.IGNORECASE)
+_JOB = re.compile(r"\b(prof(essor)?|engineer|manager|editor|director|student|candidate|lecturer|researcher|scientist|analyst"
+                  r"|developer|designer|fellow|postdoc\w*|assistant|associate|head|chair\w*|leader|investigator|officer|consultant"
+                  r"|technician|coordinator|reader|chief|president|curator|architect|programmer|statistician|reviewer|specialist"
+                  r"|expert|intern|founder|owner|member|department|institute|university|school|faculty|ph\.?d|m\.?sc|dr)s?\b"
+                  r"|\blead\W*$", re.IGNORECASE)
 # The entry of the header or of an author that names the corresponding one, without the signs in its name
 CORRESPONDING = re.compile(r"(is)?correspond(ing|ence)(author)?")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -239,30 +244,70 @@ def _corresponding(author: dict) -> tuple[bool | None, str]:
     return (True if noted else None), ""
 
 
-def _roles(author: dict) -> str:
-    """The CRediT roles of an author, such as "software, writing (lead)"."""
-    roles = []
+def _roles(author: dict) -> tuple[list[str], list[str]]:
+    """What an author did for the paper, such as ["software", "writing (lead)"], and the entries that name a job."""
+    done, jobs = [], []
     for role in as_list(author.get("roles") or author.get("role")):
         for name, degree in role.items() if isinstance(role, dict) else [(role, "")]:
-            roles.append(f"{_line(name)} ({_line(degree)})" if degree else _line(name))
-    roles = ", ".join(role for role in roles if role)
-    return roles if any(map(_CREDIT_ROLE.fullmatch, re.split("[,;]", roles))) else ""
+            if name := _line(name):
+                is_job = _JOB.search(re.sub(r"\([^()]*\)", "", name))
+                (jobs if is_job else done).append(f"{name} ({_line(degree)})" if degree else name)
+    return done, jobs
 
 
-def _named_as_corresponding(meta: dict, authors: list[dict], starred: list[dict]) -> list[dict]:
-    """The corresponding authors if no entry at an author says it: those that an entry of the header names, such as
-    `corresponding-author: Jane Doe`, those with a star as in "affiliation: 1,*", else the first one with an address."""
+# Behind a name: "Jane Doe, PhD"
+_TITLE = re.compile(r",?\s+(Ph\.?\s?D|M\.?\s?D|M\.?Sc|B\.?Sc|Dr|Jr|Sr|I{2,3})\b.*$")
+
+
+def ways_to_name(name: str) -> tuple[str, str, str]:
+    """Patterns that find a person in a text: by the whole name, by an initial and the family name, by the latter alone."""
+    name = _TITLE.sub("", name)
+    family, _, given = (part.strip() for part in name.partition(","))  # "Doe, Jane"
+    if not given:
+        *given, family = name.split()
+        given = given[0] if given else ""
+    whole = r"[\s.-]?".join(map(re.escape, re.split(r"[\s.-]+", f"{given} {family}" if "," in name else name)))
+    family, first = re.escape(family), re.escape(given)
+    initial = (rf"(?:{first}|{re.escape(given[0])}\.?(?:[\s-]?\w\.?)?)[\s.]+(?:\w\.?\s+)?{family}|{family},?\s+(?:{first}|{re.escape(given[0])}\.?)"
+               if given else whole)
+    return tuple(rf"(?<!\w)(?:{pattern})(?!\w)" for pattern in (whole, initial, family))
+
+
+def _mark_corresponding(meta: dict, authors: list[dict], starred: list[dict]) -> None:
+    """Mark the corresponding authors if no entry at an author does: those that an entry of the header names, such as
+    `corresponding-author: Jane Doe`, those with a star as in "affiliation: 1,*", else the first one with an address.
+
+    An address in such an entry belongs to the one whose name stands in front of it.
+    """
     said = " ".join(_line(value) for name, value in meta.items()
                     if CORRESPONDING.fullmatch(re.sub(r"[\W_]", "", str(name)).lower()))
-    if not said or said.lower() in ("true", "false", "yes", "no"):
-        return starred or [a for a in authors if a["email"] and a["corresponding"] is None][:1]
-    named = [a for a in authors if a["name"].lower() in said.lower() or a["email"] and a["email"].lower() in said.lower()]
-    named = named or [a for a in authors if re.search(rf"(?<!\w){re.escape(a['name'].split()[-1])}(?!\w)", said, re.IGNORECASE)]
-    if not named:
-        log.warning("nobody has the star, the corresponding author in the header is none of the authors: %s", said)
-    if len(named) == 1 and not named[0]["email"] and (address := _EMAIL.search(said)):
-        named[0]["email"] = address[0]
-    return named
+    said = "" if said.lower() in ("true", "false", "yes", "no") else said
+    if not any(a["corresponding"] for a in authors):
+        def named(way: int) -> list[dict]:
+            return [a for a in authors if re.search(ways_to_name(a["name"])[way], said, re.IGNORECASE)]
+
+        found = starred or [a for a in authors if a["email"] and a["corresponding"] is None][:1]
+        if said:
+            addresses = [address.lower() for address in _EMAIL.findall(said)]
+            found = [a for a in authors if a in named(0) or a in named(1) or a["email"].lower() in addresses]
+            if not found and len(named(2)) == 1:
+                found = named(2)
+            if not found:
+                log.warning("nobody has the star, the header does not say which of the authors is the corresponding one: %s", said)
+        for a in found:
+            a["corresponding"] = True
+    for address in (*_EMAIL.finditer(said), *_EMAIL.finditer(_line(meta.get("email")))):
+        if address[0].lower() in (known.lower() for a in authors for known in _EMAIL.findall(a["email"])):
+            continue
+        without = [a for a in authors if a["corresponding"] and not a["email"]]
+        if len(without) > 1:  # "Jane Doe (her address), Richard Roe (his address)"
+            ends = {id(a): max((m.end() for m in re.finditer(ways_to_name(a["name"])[2], address.string[:address.start()], re.IGNORECASE)), default=0)
+                    for a in without}
+            without = [a for a in without if ends[id(a)] == max(ends.values()) > 0]
+        if len(without) == 1:
+            without[0]["email"] = address[0]
+        else:
+            log.warning("in the header, but not in the document: %s", address[0])
 
 
 def authors_from_meta(meta: dict) -> list[dict]:
@@ -313,7 +358,13 @@ def authors_from_meta(meta: dict) -> list[dict]:
         return [{**(by_id[key][0] if key in by_id else {"ref": key}), **own} for key in keys]
 
     authors, starred = [], []
-    unknown = {}  # entries of an affiliation that are not printed
+    unknown: dict[str, list[str]] = {}  # entries that are not printed
+
+    def leave_out(entries) -> None:
+        for name, value in entries:
+            if value and _line(value) not in unknown.setdefault(name, []):
+                unknown[name].append(_line(value))
+
     for a, places, place in zip(listed, given, beside):
         name = a.get("name") or (a if a.get("family") else "")
         if isinstance(name, dict):  # {given: Jane, family: Doe}
@@ -326,27 +377,36 @@ def authors_from_meta(meta: dict) -> list[dict]:
                        if not (_has_name(entry) or _one_line(entry) and str(entry.get("ref", "")) in ("", *by_id))]:
             log.warning("an affiliation of %s is not in the header: %s", name, ", ".join(missing))
         for entry in entries:
-            unknown.update({key: value for key, value in entry.items() if value and key not in (*_AFFILIATION, *_BESIDE_PLACE)})
+            leave_out((key, value) for key, value in entry.items() if value and key not in (*_AFFILIATION, *_BESIDE_PLACE))
         if place not in (*places, {}):
-            unknown.update(place)
+            leave_out(place.items())
         marks = a["attributes"] if isinstance(a.get("attributes"), dict) else {}
-        unknown.update({key: value for key, value in (*a.items(), *marks.items())
-                        if re.match(r"equal|deceased", _part(key)) and _line(value).lower() not in ("", "false", "no")})
-        roles = _roles(a)
-        if (role := a.get("role") or a.get("roles")) and not roles:
-            unknown["role"] = role
+        leave_out((key, value) for key, value in (*a.items(), *marks.items())
+                  if re.match(r"equal|deceased", _part(key)) and _line(value).lower() not in ("", "false", "no"))
+        roles, jobs = _roles(a)
+        leave_out(("role", job) for job in jobs)
         corresponding, address = _corresponding(a)
-        email = _line(a.get("email")) or address or (_line(meta.get("email")) if len(listed) == 1 else "")
+        is_one = len(listed) == 1 and not re.search(r"[,;&]|\s(and|und|et|y)\s", _TITLE.sub("", name))
+        email = _line(a.get("email")) or address or (_line(meta.get("email")) if is_one else "")
         authors.append({"name": name, "affiliation": [line for line in map(_one_line, entries) if line],
                         "email": email, "corresponding": corresponding, "roles": roles})
-        if corresponding is None and any(isinstance(place, str) and "*" in place and {"name": place} not in entries for place in places):
+        if any(isinstance(place, str) and "*" in place and {"name": place} not in entries for place in places):
             starred.append(authors[-1])
+    # The star can mean something else: the header says it, or several authors have it who are not all to be written to
+    meaning = "; ".join(map(_one_line, by_id.get("*", [])))
+    if starred and (not re.search("correspond", meaning, re.IGNORECASE) if meaning else
+                    len(starred) > 1 and (len(starred) == len(authors) or not all(a["email"] for a in starred))):
+        leave_out([("*", meaning or ", ".join(a["name"] for a in starred))])
+        starred = []
+    _mark_corresponding(meta, authors, [a for a in starred if a["corresponding"] is None])
+    has_credit = any(_CREDIT_ROLE.search(role) for a in authors for role in a["roles"])
+    for a in authors:
+        if not has_credit:
+            leave_out(("role", role) for role in a["roles"])
+        a["roles"] = ", ".join(a["roles"]) if has_credit else ""
     if unknown:
-        log.warning("entries at an author or an affiliation that are not printed: %s",
-                    "; ".join(f"{key}: {_line(value)}" for key, value in unknown.items()))
-    if not any(a["corresponding"] for a in authors):
-        for a in _named_as_corresponding(meta, authors, starred):
-            a["corresponding"] = True
+        log.warning("entries at an author or an affiliation that are not printed: %s", "; ".join(
+            f"{name}: {', '.join(values[:3])}" + (f" and {len(values) - 3} more" if values[3:] else "") for name, values in unknown.items()))
     return authors
 
 
@@ -554,7 +614,7 @@ def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] 
         stripped = line.strip()
         if fence:
             if set(stripped) != {fence[0]} or len(stripped) < len(fence):
-                chunk.append(stripped)
+                chunk.append(line.rstrip().removeprefix(indent))
                 continue
             fence = ""
             names = _child_documents(chunk)
@@ -573,21 +633,36 @@ def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] 
 
 def _options(chunk: list[str]) -> str:
     """The options of a code block, such as {r, fig.cap="Loads"} or "#| fig-cap: Loads". "" if its code is not run."""
-    options = " ".join([chunk[0], *(line.partition("|")[2] for line in chunk[1:] if line.startswith(("#|", "%%|", "//|")))])
+    options = " ".join([chunk[0], *(line.partition("|")[2] for line in chunk[1:] if line.lstrip().startswith(("#|", "%%|", "//|")))])
     return "" if re.search(r"\beval\s*[=:]\s*(?:FALSE|F|false|no)\b", options) else options
 
 
+# Code that draws a figure or prints a table, in R and in Python, at the beginning of a line or behind a pipe. What is
+# indented can stand in a function. And such code for another kind of document
+_DRAWS = re.compile(r"(?m)(?:^|(?:%>%|\|>)[ \t]*\n[ \t]*)((?:[\w.]+::)?(?:plot\w*|ggplot|qplot|hist|barplot|boxplot|kable|kbl|gt|flextable|as_flextable|huxtable"
+                    r"|modelsummary|datasummary\w*|stargazer|tt|tbl_\w+|gtsummary|reactable|datatable|include_graphics|grViz"
+                    r"|wrap_plots|plot_grid|ggarrange|grid\.arrange|pheatmap|Heatmap)\s*\(|plt\.show\(|(?:fig|ax\w*|df)\.(?:show|plot)\()[^\n]*")
+_DRAWS_RAW = re.compile(r"\\begin\{(?:long|side)?(?:table|tabular|figure)|\\includegraphics|<(?:table|img|svg|iframe)\b|#figure\(")
+
+
 def _figure_of_code(chunk: list[str]) -> str:
-    """The label of the figure or table that a code block makes, or its first line if it has only a caption.
+    """The label of the figure or table that a code block makes, else its first line or the one that draws. "" if none does.
 
     A block without braces is a text, such as a search string: its first line stands behind a second _CODE.
     """
     if "{" not in chunk[0]:
-        return _CODE + next(filter(None, chunk[1:]), "") if any(chunk[1:]) else ""
+        return _CODE + next(filter(None, chunk[1:]), "").strip() if any(chunk[1:]) else ""
     options = _options(chunk)
     label = re.search(r"(?:\blabel\s*[=:]\s*[\"']?|\{\w+[\s,]+)((?:fig|tbl)-[\w.:-]+)", options)
     draws = re.search(r"\b(?:fig|tbl|tab)[.-]cap\s*[=:]|^[`~]+\s*\{(?:mermaid|dot)\b", options)
-    return label[1] if label else chunk[0] if draws else ""
+    if label or draws:
+        return label[1] if label else chunk[0]
+    code = "\n".join(line for line in chunk[1:] if not line.lstrip().startswith("#"))
+    if chunk[0].lstrip("`~ ").startswith("{="):
+        return chunk[0] if _DRAWS_RAW.search(code) else ""
+    hidden = re.search(r"\b(?:include|output)\s*[=:]\s*(?:FALSE|F|false|no)\b|\b(?:results|fig\.show)\s*[=:]\s*[\"']?hide", options)
+    line = None if hidden or not options else _DRAWS.search(code)
+    return line[0].split("\n")[-1].strip()[:60] if line else ""
 
 
 def _child_documents(chunk: list[str]) -> list[str]:
@@ -728,9 +803,9 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
         if m := _HEADING.fullmatch(line):
             attributes = m[3] or ""
             if m[2]:
-                numbered = (not re.search(r"\.unnumbered\b|\{\s*-|\s-[\s}]", attributes)
-                            and not any(map(_NO_SECTIONS.search, open_blocks)))
-                blocks.append(Block(type="heading", text=m[2], level=len(m[1]), numbered=numbered,
+                in_box = any(map(_NO_SECTIONS.search, open_blocks))
+                numbered = not re.search(r"\.unnumbered\b|\{\s*-|\s-[\s}]", attributes) and not in_box
+                blocks.append(Block(type="heading", text=m[2], level=len(m[1]), numbered=numbered, in_box=in_box,
                                     label=_label(attributes, "sec")))
             i += 2 if underlined else 1
             blank = True
@@ -820,7 +895,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             if fence[1]:
                 open_blocks.append(fence[1])
                 if title := re.search(r"\.callout-.*?\btitle\s*=\s*(?:\"([^\"]+)\"|'([^']+)')", fence[1]):
-                    blocks.append(Block(type="heading", text=title[1] or title[2], level=4, numbered=False))
+                    blocks.append(Block(type="heading", text=title[1] or title[2], level=4, numbered=False, in_box=True))
             elif open_blocks:
                 open_blocks.pop()
         if refs or fence:

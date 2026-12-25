@@ -60,7 +60,7 @@ _AROUND = re.compile(r"\\(?:emph|text(?:it|bf|rm|sf|tt|sc|sl|up|md|normal|subscr
 _KEY = r"(?:(?<![\w-])-)?(?<!\w)@(?!(?i:fig|tbl|eq|sec)-)(?:\{[^{}\s]+\}|\w(?:[:.#%&+?<>~/-]?\w)*)"
 IS_KEY = re.compile(_KEY)
 # A "^" in front of a bracket makes a footnote of it, but not the second one of "m^3^" or "m^-2^"
-IN_FOOTNOTE = r"(?<=\^)(?<!\^[^\s^]\^)(?<!\^[^\s^]{2}\^)(?<!\^[^\s^]{3}\^)"
+IN_FOOTNOTE = r"(?<=\^)" + "".join(rf"(?<!\^[^\s^\[\]]{{{n}}}\^)" for n in range(1, 13))
 _CITATION = re.compile(
     rf"(?!{IN_FOOTNOTE})\[(?P<group>[^\[\]]*{_KEY}[^\[\]]*)\](?!\([^()\s]*[./#\x00])"  # the words of a link are no group
     rf"|\((?P<round>\s*{_KEY}(?:\s*(?:[;,]|and|&)\s*{_KEY})*\s*)\)"
@@ -179,17 +179,35 @@ def _link(doi: str) -> str:
     return typed
 
 
+def _is_other(a, b) -> bool:
+    """Whether two entries are different sources, and not one with other braces, initials or fields."""
+    def plain(entry) -> list[str]:
+        words = [entry.fields.get("title", ""), _year(entry), *map(_last_name, _authors(entry)[:1])]
+        return [re.sub(r"[\W_]", "", _plain(word)).lower() for word in words]
+    return plain(a) != plain(b)
+
+
 def _load(path: Path):
     """Read a .bib file. A warning names the file and the entry with a fault."""
     text = read_text(path)
     parser = Parser()
-    parser.data.entries = {}  # as in Quarto, "doe" and "Doe" are two sources. The dictionary of pybtex takes one
+    entries = parser.data.entries = {}  # as in Quarto, "doe" and "Doe" are two sources. The dictionary of pybtex takes one
+    parser.data.doubtful = set()
+
+    def add_entry(key: str, entry) -> None:
+        """Of several entries with one key the last one counts, as in Quarto. pybtex takes the first one."""
+        entry.key = key
+        if key in entries and _is_other(entries[key], entry):
+            parser.data.doubtful.add(key)
+        entries[key] = entry
+
+    parser.data.add_entry = add_entry
     with errors.capture() as faults:
         data = parser.parse_string(text)
     for fault in faults:
         if "family=" in str(fault) or "given=" in str(fault):  # see _whole
             continue
-        behind = ", the first one is used" if str(fault).startswith("repeated bibliography entry") else ""
+        behind = ""
         begin, *_ = getattr(fault, "error_context_info", None) or [len(text)]  # where the entry with the fault begins
         if entry := re.match(r"@\w+\s*[{(]\s*([^\s,]+)", text[begin:]):
             behind = (f", in the entry {entry[1]}" if isinstance(fault, UndefinedMacro)
@@ -222,10 +240,11 @@ class BibFormatter:
         self._as_typed: set[str] = set()  # cross-references of a kind that is not known
 
     def add_file(self, bib_path: Path) -> None:
-        """Add the entries of another file. A key that is there already keeps its entry."""
-        for key, entry in _load(bib_path).entries.items():
-            if self.db.entries.setdefault(key, entry) != entry:
-                log.warning("%s: another source has the key %s in a file before, that one is used", bib_path.name, key)
+        """Add the entries of another file. Of several entries with one key the last one counts."""
+        data = _load(bib_path)
+        self.db.doubtful |= data.doubtful | {key for key, entry in data.entries.items()
+                                             if key in self.db.entries and _is_other(self.db.entries[key], entry)}
+        self.db.entries.update(data.entries)
 
     def _find(self, key: str):
         """The entry with this key, else one whose key differs only in capital letters, else None."""
@@ -264,6 +283,9 @@ class BibFormatter:
             self._cited.append(key)
             if not entry:
                 log.warning("no entry for the citation @%s", key)
+            elif key in self.db.doubtful:
+                log.warning("different sources have the key @%s in the .bib files, the last one is used, as in Quarto: %s", key,
+                            _plain(entry.fields.get("title", ""))[:80])
         if not entry:
             return "", f"[{key}]"
         if self.style == "numbered":

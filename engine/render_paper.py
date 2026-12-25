@@ -66,7 +66,13 @@ _LITERAL = re.compile(LITERAL.pattern + r"|\\begin\{(?P<env>\w+\*?)\}.*?\\end\{(
                       rf"|https?://(?:(?![;,]@)[^{_NOT_IN_ADDRESS}]|\([^\s()]*\))*"
                       rf"(?:[^{_NOT_IN_ADDRESS}.,;:!?_]|\([^\s()]*\))")
 _SPAN = re.compile(rf"(?<!!)\[([^\[\]]*)\]({ATTRIBUTES})")  # words with attributes, such as [mice]{.pkg}
-_RAW = re.compile(r"(?<!`)(`+)(?!`)(?:(?!`).)+\1(?!`)\{=\w+\}")  # code for another kind of document: `\newline`{=latex}
+# Code for another kind of document, such as `\newline`{=latex}, and what is read of it: `Table~\ref{tbl-a}`{=latex}
+_RAW = re.compile(r"(?<!`)(?P<ticks>`+)(?!`)(?P<raw>(?:(?!`).)+)(?P=ticks)(?!`)\{=\w+\}")
+_ONLY_REFERS = re.compile(r"[\w\s.~(]*\\(?:eq)?ref\{(?:fig|tbl|eq|sec)-[^{}]+\}\)?")
+
+
+def _from_raw(m: re.Match) -> str:
+    return m["raw"].replace("~", " ") if _ONLY_REFERS.fullmatch(m["raw"]) else ""
 
 
 def _clean_markdown(text: str, bib: BibFormatter | None = None,
@@ -90,7 +96,7 @@ def _clean_markdown(text: str, bib: BibFormatter | None = None,
             literals.append(m.group())
         return f"\x00{len(literals) - 1}\x00"
 
-    text = _LITERAL.sub(_take_out, formulas_in_line(LINE_BREAK.sub(r"\1", _RAW.sub("", text))))
+    text = _LITERAL.sub(_take_out, formulas_in_line(LINE_BREAK.sub(r"\1", _RAW.sub(_from_raw, text))))
     # Bold/italic markdown. A star beside a space marks nothing: "5 * 3", "* p < 0.05"
     text = re.sub(r"(?<!\S)\*\*(?![\s*])((?:(?!\*\*).)+)\*\*(?!\S)", r"\1", text)  # also "**Limits: ** We"
     text = re.sub(r"\*\*(?![\s*])(.+?)(?<![\s*])\*\*", r"\1", text)
@@ -248,7 +254,7 @@ def _main_part(blocks: list[Block]) -> range:
     """
     found, back = [], 9  # `back` is the level of the section at the end that the next headings can belong to
     for i, block in enumerate(blocks):
-        if block.type != "heading" or block.level > back:
+        if block.type != "heading" or block.in_box or block.level > back:
             continue
         kinds = _kinds(block.text)
         if kinds == ["references"] and found:
@@ -265,9 +271,9 @@ def _main_part(blocks: list[Block]) -> range:
 def _name_sections(blocks: list[Block]) -> None:
     """Write to each heading which special sections it names, in view of its place in the paper."""
     main, above = _main_part(blocks), 9
-    top = min((block.level for block in blocks[main.start:main.stop] if block.type == "heading"), default=1)
+    top = min((block.level for block in blocks[main.start:main.stop] if block.type == "heading" and not block.in_box), default=1)
     for i, block in enumerate(blocks):
-        if block.type != "heading":
+        if block.type != "heading" or block.in_box:
             continue
         block.kinds = _kinds(block.text)
         # "Use of generative AI" below "Results" is a part of the study
@@ -333,14 +339,16 @@ def _header_texts(entry: dict, above: str = "") -> list[tuple[str, str, str]]:
     Return for each of them its kind, "" if the document has no place for it, its name and its text.
     """
     found = []
-    for name, value in entry.items():
-        name = str(name).lower()
+    for given, value in entry.items():
+        name = str(given).lower()
         plain = re.sub(r"[\W_]", "", name)
         kind = next((kind for kind, pattern in _IN_HEADER.items() if re.fullmatch(pattern, plain)), "")
+        if above and re.fullmatch(r"credit|grants?|sponsors?|conflicts?", plain):  # cover: {credit: Photo by Jane Roe}
+            kind = ""
         if re.fullmatch(r"declarations?|disclosures?", plain) and re.search(_INTERESTS, as_text(value), re.IGNORECASE) \
                 and not isinstance(value, dict):
             kind = "coi"
-        if above == "" and (name in ("abstract", "highlights") or CORRESPONDING.fullmatch(plain) and len(as_text(value).split()) < 7):
+        if above == "" and (given in ("abstract", "highlights") or CORRESPONDING.fullmatch(plain) and len(as_text(value).split()) < 7):
             continue  # they are read
         if isinstance(value, dict) and "statement" in value:  # funding: {statement: ...}
             value = value["statement"]
@@ -386,46 +394,60 @@ def _has_number(block: Block) -> bool:
     return block.type == "heading" and block.numbered and not block.kinds
 
 
-# The names of the parts that an abstract can have, also two of them with "and"
+# The names of the parts that an abstract can have, also several of them: "Design, setting, and participants"
 _PART_OF_ABSTRACT = (
-    r"(background|context|motivation|importance|summary|rationale|research questions?|hypothes[ie]s|funding|contact|key ?words"
-    r"|((main|primary) )?(objectives?|aims?|purpose|outcomes?|results|findings|measures)|methods?|materials?"
-    r"|(study )?(design|setting|population|participants|patients)|interventions?|conclusions?|discussion|interpretation|implications"
-    r"|significance|limitations|relevance|(trial )?registration|availability|implementation|supplementary information)")
-_PARTS_OF_ABSTRACT = re.compile(rf"{_PART_OF_ABSTRACT}(( and | ?[&/] ?){_PART_OF_ABSTRACT})*", re.IGNORECASE)
+    r"(introduction|background|context|motivation|importance|summary|rationale|research questions?|hypothes[ie]s|funding|contact"
+    r"|key ?words|((main|primary|secondary) )?(objectives?|aims?|goals?|purpose|outcomes?|outcome measures?|results|findings|measures"
+    r"|endpoints?)|methods?|methodology|approach|materials?|(study |research )?(design|setting|population|participants|patients"
+    r"|subjects|sample|selection)|data( sources?| extraction| synthesis| collection| analysis)?|exposures?|interventions?"
+    r"|measurements?|conclusions?|discussion|interpretation|implications|significance|limitations|strengths|novelty|originality"
+    r"|relevance|(trial )?registration|availability|implementation|supplementary information)")
+_PARTS_OF_ABSTRACT = re.compile(rf"{_PART_OF_ABSTRACT}((, and |, | and | ?[&/] ?){_PART_OF_ABSTRACT})*", re.IGNORECASE)
 
 
 def _join_abstract(blocks: list[Block]) -> None:
     """Make the headings below "Abstract" a part of its text: "Background: We know little. Methods: ...".
 
-    They are its parts if they have such names and short texts, and if an ordinary section follows that stands not below
-    "Abstract" or has one of these names again.
+    They are its parts if they have such names, one level and short texts, and if an ordinary section follows that stands
+    not below "Abstract" or has one of these names again. In doubt they stay the sections that they are.
     """
-    headings = [i for i, block in enumerate(blocks) if block.type == "heading"]
+    headings = [i for i, block in enumerate(blocks) if block.type == "heading" and not block.in_box]
     start = next((i for i in headings if _kinds(blocks[i].text) == ["abstract"]), len(blocks))
-    parts: dict[str, Block] = {}
-    end = None  # the heading behind them
-    for i in headings:
-        if i <= start:
-            continue
+    parts: dict[str, int] = {}
+    level, end = 0, None  # of the parts, and the heading behind them
+    for i in (i for i in headings if i > start):
         name = _name(blocks[i].text)
-        if blocks[i].level <= blocks[start].level or name.lower() in parts:
+        if blocks[i].level <= blocks[start].level or name.lower() in parts and blocks[i].level == level:
             end = i
             break
-        if not _PARTS_OF_ABSTRACT.fullmatch(name):
-            log.warning('the heading "%s" below the abstract begins a section of the paper', blocks[i].text)
+        if parts and blocks[i].level != level:
             return
-        parts[name.lower()] = blocks[i]
+        if not _PARTS_OF_ABSTRACT.fullmatch(name):
+            if parts and not _kinds(blocks[i].text):
+                log.warning('the headings below "Abstract" stay sections of the paper, because "%s" is no usual part of an abstract',
+                            blocks[i].text)
+                return
+            end = i  # "Highlights"
+            break
+        level = blocks[i].level
+        parts[name.lower()] = i
     if not parts or end is None:
         return
     others = [blocks[i] for i in headings if i >= end and blocks[i].level <= blocks[start].level]
     if blocks[end].level <= blocks[start].level and all(_kinds(block.text) or _BACK_MATTER.search(block.text) for block in others):
         return  # they are the sections of the paper themselves
     inside = blocks[start:end]
-    if sum(len(block.text.split()) for block in inside) > 800 or {"figure", "table"} & {block.type for block in inside}:
+    while inside[-1].type == "page_break":
+        inside.pop()
+    if sum(len(block.text.split()) for block in inside) > 800 or {"figure", "table", "page_break"} & {block.type for block in inside}:
         return
-    for block in parts.values():
-        block.type, block.text = "paragraph", f"{_name(block.text)}:"
+    # An introduction without a heading can stand behind the keywords
+    for name, i in parts.items():
+        texts = [block for block in blocks[i + 1:min((n for n in (*parts.values(), end) if n > i))] if block.type == "paragraph"]
+        if re.match("key ?words", name) and len(texts) > 1:
+            return
+    for i in parts.values():
+        blocks[i].type, blocks[i].text, blocks[i].label = "paragraph", f"{_name(blocks[i].text)}:", ""
 
 
 def _abstract(meta: dict, own: dict[str, list[str]]) -> str:
@@ -444,22 +466,23 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
     taken: dict[str, list[str]] = {"abstract": [], "highlights": [], "ai_disclosure": []}
     kept, kind = [], ""
     for block in blocks:
-        if block.type == "heading":
+        if block.type == "heading" and not block.in_box:
             if kind in ("abstract", "highlights") and not taken[kind]:
                 log.warning('no text directly below the heading "%s", what follows stays in the paper', kind)
             kind = block.kinds[0] if len(block.kinds) == 1 else ""
             if kind in ("abstract", "highlights") and taken[kind]:
                 log.warning('a second section "%s" stays in the paper', block.text)
                 kind = ""
-        elif block.type == "references" or kind == "ai_disclosure" and _begins_statement(block.text):
-            kind = ""  # another statement below the one on the use of AI
+        elif block.type == "references" or kind == "ai_disclosure" and _begins_statement(block.text) \
+                or block.type == "page_break" and kind in ("abstract", "highlights") and taken[kind]:
+            kind = ""  # another statement below the one on the use of AI, or an introduction without a heading
         if kind not in taken:
             kept.append(block)
         elif kind == "ai_disclosure" and block.type != "heading":
             taken[kind].append(block.text or block.caption or block.type)
-        elif block.text and block.type != "heading":  # an abstract can have numbered points
+        elif block.text and (block.type != "heading" or block.in_box):  # an abstract can have numbered points
             in_front = f"{block.label} " if kind == "abstract" and block.label not in ("", "\u2022") else ""
-            taken[kind].append(in_front + block.text)
+            taken[kind].append(in_front + block.text + ":" * (block.in_box and block.text[-1].isalnum()))
         elif block.type == "equation" and kind == "abstract":
             taken[kind].append(f"${block.latex}$")
         elif block.type in ("figure", "table", "equation"):
@@ -612,7 +635,7 @@ def warn_of_code(texts: list[str]) -> None:
     Code for another kind of document is left out, and is named if it has words: "Fig~\\ref{fig1}", but not "\\newline".
     """
     if raw := [m[0] for text in texts for m in _RAW.finditer(text)
-               if re.search(r"[^\W\d_]{2}", re.sub(r"\\[A-Za-z]+|<[^<>]*>", "", m[0].rpartition("{")[0]))]:
+               if not _from_raw(m) and re.search(r"[^\W\d_]{2}", re.sub(r"\\[A-Za-z]+|<[^<>]*>", "", m["raw"]))]:
         log.warning("left out: %d pieces of code for another format, the first one is %s", len(raw), raw[0][:80])
     found = {"pieces of inline code": [piece for text in texts for m in LITERAL.finditer(text)
                                        for piece in re.findall(CODE, m[0])]}
