@@ -24,8 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import RED, DocxBuilder, find_picture
-from qmd_parser import (ATTRIBUTES, CODE, FORMULA, KEY, LITERAL, Block, as_cell, as_list, as_text, authors_from_meta,
-                        formulas_in_line, highlights_from_meta, is_hidden, parse_qmd, title_from_meta)
+from qmd_parser import (ATTRIBUTES, CODE, FORMULA, KEY, LINE_BREAK, LITERAL, Block, as_cell, as_list, as_text,
+                        authors_from_meta, formulas_in_line, highlights_from_meta, is_hidden, parse_qmd, title_from_meta)
 from bib_formatter import IS_KEY, OTHER_KIND, BibFormatter
 
 PAPERS_DIR = Path(__file__).parent.parent
@@ -89,7 +89,7 @@ def _clean_markdown(text: str, bib: BibFormatter | None = None,
             literals.append(m.group())
         return f"\x00{len(literals) - 1}\x00"
 
-    text = _LITERAL.sub(_take_out, formulas_in_line(text))
+    text = _LITERAL.sub(_take_out, formulas_in_line(LINE_BREAK.sub(r"\1", text)))
     # Bold/italic markdown. A star beside a space marks nothing: "5 * 3", "* p < 0.05"
     text = re.sub(r"(?<!\S)\*\*(?![\s*])((?:(?!\*\*).)+)\*\*(?!\S)", r"\1", text)  # also "**Limits: ** We"
     text = re.sub(r"\*\*(?![\s*])(.+?)(?<![\s*])\*\*", r"\1", text)
@@ -446,7 +446,7 @@ def _drop_typed_numbers(blocks: list[Block]) -> None:
         else:
             continue
         if m[2] != number:
-            differ.append(f'"{m[0].strip(" *_")}" is {number}')
+            differ.append(f'"{re.sub("[*_]", "", m[0]).strip()}" is {number}')
     if differ:
         log.warning("%d numbers that are typed in front of headings or captions are other ones in the document, "
                     "look for them in the text: %s", len(differ), ", ".join(differ[:5]) + (" ..." if differ[5:] else ""))
@@ -801,7 +801,7 @@ def render_one(paper_name: str, include_figures: bool = True,
                 b.figure(find_picture(paper_dir, block.path), clean_caption, size=block.size, numbered=block.numbered)
             else:
                 b._fig_num += block.numbered
-                name = f"Fig. {b._fig_num}. {clean_caption}" if block.numbered else Path(block.path).name
+                name = f"Fig. {b._fig_num}. {clean_caption}".strip() if block.numbered else Path(block.path).name
                 b.paragraph(f"[{name} — see companion figures document]", indent=False, italic=True)
 
         elif block.type == "table":

@@ -228,8 +228,10 @@ class BibFormatter:
     def _entry(self, key: str, above: tuple[str, ...] = ()):
         """The entry with this key, else None. What it does not say itself comes from the entry in its `crossref`."""
         entry = self._find(key)
-        parent = entry and entry.fields.get("crossref")
-        if parent and entry.key not in above and (parent := self._entry(parent, (*above, entry.key))):
+        named = entry and entry.fields.get("crossref")
+        parent = named and self._find(named)
+        if parent and parent.key not in (*above, entry.key):  # else two entries would name each other
+            parent = self._entry(parent.key, (*above, entry.key))
             dated = "year" in entry.fields or "date" in entry.fields
             for name in _INHERITED + (() if dated else ("year", "date")):
                 if name in parent.fields and name not in entry.fields:
@@ -348,9 +350,9 @@ class BibFormatter:
                 key, behind = self._key(m[0])
                 authors, year = self._cite(key) if key else ("", m[0])
                 return (f"{authors}, " if authors and m[0][0] != "-" else "") + year + behind
-            before, after = part[:m.start()].strip(), IS_KEY.sub(cite, part[m.end():]).rstrip()
+            before, first, after = part[:m.start()].strip(), cite(m), IS_KEY.sub(cite, part[m.end():]).rstrip()
             after = re.sub(r"^\s+(?=(?:pp?|ch(?:ap)?|sec|fig|eq)s?\.\s*\d)", ", ", after)
-            cites.append(f"{before} {cite(m)}{after}".lstrip())
+            cites.append(f"{before} {first}{after}".lstrip())
             alone = alone and not before and not after
         if all(cite.startswith("[") for cite in cites):
             return "; ".join(cites)

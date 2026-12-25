@@ -61,12 +61,12 @@ def _clean_text(m):
         if i % 2:
             parts.append("{" + part + "}")
             continue
-        # The braces, and the commands in front of them such as \clap or \textbf, are not printed
-        part = re.sub(r"\\[A-Za-z]+\s*(?=\{)|(?<!\\)[{}]", "", re.sub(r"(\\[A-Za-z]+)\s*\}", r"\1 ", part))
+        # The braces, and the commands in front of them such as \clap or \textbf, are not printed. "\mu{}" is a sign
+        part = re.sub(r"\\[A-Za-z]+\s*(?=\{)|(?<!\\)[{}]", "", re.sub(r"(\\[A-Za-z]+)\s*(?:\{\s*)?\}", "\\1\x00", part))
         for n, piece in enumerate(re.split(r"(\\[A-Za-z]+)\s*", part)):  # a sign such as \mu
             if n % 2:
                 parts.append("{" + piece + "}")
-            elif piece:
+            elif piece := piece.replace("\x00", ""):
                 piece = re.sub(r"\\([&%_#${}])", r"\1", re.sub(r"\\[ ,;]|~", " ", piece))
                 for typed, sign in (("---", "\u2014"), ("--", "\u2013"), ("``", "\u201c"), ("''", "\u201d")):
                     piece = piece.replace(typed, sign)
@@ -138,12 +138,20 @@ def _clean_latex(latex_str, display=False):
 
 _SPACES = {"0.167em": "\u2009", "0.222em": "\u2005", "0.278em": "\u2005", "0.333em": "\u2004", "0.5em": "\u2002",
            "1em": "\u2003", "2em": "\u2003\u2003"}
+_EMS = {"em": 1, "ex": 0.43, "mu": 1 / 18, "pt": 0.1, "px": 0.075, "mm": 0.285, "cm": 2.85, "in": 7.2}
 # Signs above a letter, and the signs that Word sets as an accent
 _ACCENTS = {"^": "\u0302", "~": "\u0303", "\u02d9": "\u0307", "\u00a8": "\u0308", "\u2192": "\u20d7",
             "\u02c7": "\u030c", "\u02d8": "\u0306", "\u00b4": "\u0301", "`": "\u0300", "\u02da": "\u030a"}
 _BRACKETS = {("(", ")"), ("[", "]"), ("{", "}"), ("|", "|"), ("\u2016", "\u2016")}
 # Names with their limits below them in a display equation
 _LIMITS = {"lim", "limsup", "liminf", "max", "min", "sup", "inf", "argmax", "argmin", "det", "gcd", "Pr"}
+
+
+def _space(width):
+    """Spaces of about this width, but "" for a line break, a depth or a negative width."""
+    size = re.fullmatch(r"(\d+\.?\d*|\.\d+)\s*([a-z]+)", width)
+    ems = float(size[1]) * _EMS.get(size[2], 1) if size else 0
+    return _SPACES.get(width) or "\u2003" * round(ems) or ("\u2002" if ems > 0.35 else "\u2009" if ems else "")
 
 
 def _put_in_brackets(opening, closing):
@@ -195,9 +203,9 @@ def _prepare(mathml, display=False):
         if tag == "mpadded" and "".join(el.itertext()) == "\u29f8" and after is not None and after.text:  # \not
             after.text = unicodedata.normalize("NFC", after.text[0] + "\u0338" + after.text[1:])
             el.getparent().remove(el)
-        elif tag == "mspace" and el.get("width") in _SPACES:
-            el.text = _SPACES[el.attrib.pop("width")]
-            el.tag = f"{{{_MATHML_NS}}}mtext"
+        elif tag == "mspace" and (space := _space(el.get("width", ""))):
+            el.tag, el.text = f"{{{_MATHML_NS}}}mtext", space
+            el.attrib.clear()
         elif tag == "mtext":  # several spaces, or the end of a line, are one space as in LaTeX
             el.text = re.sub(r"\s+", "\u00a0", text)
         elif tag == "mi" and text == "~":  # \sim, a relation with spaces around it
@@ -678,13 +686,6 @@ def _convert_mathml_element(elem):
                             e_elem.append(_omml_run(cell_elem.text.strip()))
         return m
 
-    elif tag == "mspace":
-        # Spaces of about this width, but no gap for a line break, a depth or a negative width
-        width = re.match(r"([\d.]+)\s*([a-z]+)", elem.get("width", ""))
-        ems = float(width[1]) * _EMS.get(width[2], 1) if width else 0
-        spaces = "\u2003" * round(ems) or ("\u2002" if ems > 0.35 else "\u2009" if ems else "")
-        return _omml_run(spaces) if spaces else None
-
     elif tag == "mpadded":
         # Just process children
         group = etree.Element(f"{{{_OMML_NS}}}oMath")
@@ -747,7 +748,6 @@ def _convert_mathml_element(elem):
 
 
 _NARY = {"∑", "∏", "∐", "∫", "∬", "∭", "∮", "⋃", "⋂", "⋁", "⋀", "⨁", "⨂", "⨀"}
-_EMS = {"em": 1, "ex": 0.43, "mu": 1 / 18, "pt": 0.1, "px": 0.075, "mm": 0.285, "cm": 2.85, "in": 7.2}
 
 
 def _get_text(elem):

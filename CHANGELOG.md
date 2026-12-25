@@ -31,13 +31,13 @@ The documents change: render your papers again and read them before you send the
 - A broken header, an equation or a code block without its end and a table row with too many cells are errors that name the header, the equation, the block or the row. A file that is not UTF-8 is named, too
 - A paper whose sections begin with `##` has the numbers 1 and 1.1 instead of 0.1 and 0.1.1. A number that is typed in front of a heading or a caption is no longer printed beside that of the engine, "1. 1. 1." in a list is 1, 2, 3, and the title of a callout has no number
 - The hint how to fill the table of contents disappears when Word fills it
-- Comments (`<!-- -->`) and code between `~~~` or four backticks are not printed, nor is a line `---`
+- Comments (`<!-- -->`) and code between `~~~` or four backticks are not printed, nor is a line `---` or the `\` of a line break
 - Code spans, web addresses, `\%` and `\&`, the stars in "5 * 3 * 2" and "0.51***", signs such as `&mu;`, spans such as `[mice]{.pkg}` and underlined headings are printed as Pandoc reads them
 
 ### Fixed: citations and cross-references
 - `@doe2020` in a sentence is Doe (2020), `[@doe2020; @roe2021]` is (Doe, 2020; Roe, 2021) or [1, 2], and "see", a page, a hyphen in a key and `-@doe2020` are read. Before, each source had brackets of its own
 - References to figures, tables, equations and sections get the right number, also as `[-@fig-a]`, `Figure @fig-a`, `\ref{fig-a}` and with letters directly behind them
-- Numbered citations count in the order of the text, and `figures_and_tables.docx` and the supplement show the numbers of the manuscript
+- Numbered citations count in the order of the text, also inside a bracket, and `figures_and_tables.docx` and the supplement show the numbers of the manuscript
 - LaTeX in a `.bib` file, such as `{DNV}`, `M{\"u}ller` and `Garc{\'{\i}}a`, is not printed as typed
 - References have all initials of an author, "van der", "Jr." and "et al.", whole Korean, Chinese and Japanese names, volume and pages of a book, and the publisher, institution or school. A source without an author has its editors or its institution
 - Two entries whose keys differ only in capital letters are two sources, and a key that stands twice is named
@@ -49,8 +49,8 @@ The documents change: render your papers again and read them before you send the
 - The rows of `align`, `gather`, `cases` and their relatives stand below each other with their equals signs aligned, without a second number
 - A sum, a product and an integral have their operand and, in an equation, their limits above and below. Word showed an empty box behind them, and the same box in `kN/m$^2$`
 - Brackets and braces grow with what stands between them. Lines, accents and texts above a sign (`\overline`, `\dot`, `\overset`) stand in the right place, also without Microsoft's stylesheet
-- Spaces stay (`210\,\mathrm{GPa}`), names such as `\log` stand apart from the letter behind them, and units, capital Greek letters and the d in `\mathrm{d}x` are upright
-- Commands that begin with R, N, Z, Q or C, such as `\Rightarrow`, and the signs `<`, `&` and `--` in `\text{...}`
+- Spaces stay (`210\,\mathrm{GPa}`, `\hspace{1cm}`), names such as `\log` stand apart from the letter behind them, and units, capital Greek letters and the d in `\mathrm{d}x` are upright
+- Commands that begin with R, N, Z, Q or C, such as `\Rightarrow`, and the signs `<`, `&`, `--` and `\mu{}` in `\text{...}`
 - Fraction bars, roots, brackets and sum signs have the size of the text around them, and are red in a red formula
 
 ### Fixed: figures and tables
@@ -74,7 +74,7 @@ The documents change: render your papers again and read them before you send the
 
 ### Changed
 - Sample: invented authors (example.org), synthetic data and figures drawn by `sample/make_figures.py`, new reviewer comments and responses; sample documents rendered again
-- CI runs the 140 tests and renders all seven sample documents on Python 3.10 to 3.15 with actions v7
+- CI runs the 159 tests and renders all seven sample documents on Python 3.10 to 3.15 with actions v7
 - `--validate` gives a warning if ai_style_checker is not found
 - `pypandoc` is no longer required
 - `engine/math_renderer.py` names its source and license (markdocx, MIT)

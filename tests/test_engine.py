@@ -103,6 +103,23 @@ def test_citations_in_a_sentence_and_in_brackets():
             assert _clean_markdown(text, bib) == shown, (text, _clean_markdown(text, bib))
 
 
+def test_what_stands_in_a_bracket_with_a_citation():
+    """The numbers follow the text also inside of a bracket, and a source without an entry is named there."""
+    import tempfile
+    entries = ("@book{a, author={Doe, J.}, title={T}, year={2020}}", "@book{b, author={Roe, K.}, title={T}, year={2021}}")
+    for text, by_author, by_number in (
+            ("[see @a, and -@b]", "(see Doe, 2020, and 2021)", "[see 1, and 2]"),
+            ("[see @a, p. 3; also @b]", "(see Doe, 2020, p. 3; also Roe, 2021)", "[see 1, p. 3; also 2]"),
+            ("[@a; @b]", "(Doe, 2020; Roe, 2021)", "[1, 2]"), ("[@a; @b, p. 3]", "(Doe, 2020; Roe, 2021, p. 3)", "[1; 2, p. 3]"),
+            ("[version 2, @a]", "(version 2, Doe, 2020)", "[version 2, 1]"), ("[@a; nothing]", "[Doe (2020); nothing]", "[[1]; nothing]"),
+            ("[@c]", "[c]", "[c]"), ("[@c; @a]", "([c]; Doe, 2020)", "[[c], 2]"),
+            ("@a\uc5d0\uc11c", "Doe (2020)\uc5d0\uc11c", "[1]\uc5d0\uc11c"), ("[@a\uc5d0\uc11c]", "(Doe, 2020\uc5d0\uc11c)", "[1\uc5d0\uc11c]"),
+            ("@a\uc5d0\uc11c [p. 3]", "Doe (2020)\uc5d0\uc11c [p. 3]", "[1]\uc5d0\uc11c [p. 3]")):
+        with tempfile.TemporaryDirectory() as tmp:
+            found = [_bib(tmp, *entries, **style).resolve_citations(text) for style in ({}, {"style": "numbered"})]
+        assert found == [by_author, by_number], (text, found)
+
+
 def test_other_kinds_of_labels_are_no_sources():
     """A reference to a theorem or a listing got a line in the reference list, and a number."""
     text, log = _log("See @thm-main, @thm-main and [@lst-code], and @doe [@def-1].", header="title: Mini\ncitation_style: Numbered",
@@ -128,6 +145,32 @@ def test_names_in_the_reference_list():
         with tempfile.TemporaryDirectory() as tmp:
             bib = _bib(tmp, f"@misc{{k, author = {{{names}}}, title = {{T}}, year = {{2020}}}}")
             assert (bib.format_citation("k"), bib.format_reference("k")) == (f"({short}, 2020)", f"{shown} (2020). T."), names
+
+
+def test_sources_in_unusual_forms():
+    """Names in scripts without capitals, a DOI in each form, and entries that name each other in `crossref`."""
+    import tempfile
+
+    def reference(*entries):
+        with tempfile.TemporaryDirectory() as tmp:
+            bib = _bib(tmp, *entries)
+            return bib.resolve_citations("@a"), bib.get_cited_references()[0]
+
+    for name, short, full in (("\u738b, \u5c0f\u660e", "\u738b", "\u738b\u5c0f\u660e"), ("M\u00fcller, \u5c0f\u660e", "M\u00fcller", "M\u00fcller, \u5c0f\u660e"),
+                              ("\uae40, \ucca0\uc218", "\uae40", "\uae40\ucca0\uc218"), ("\u0418\u0432\u0430\u043d\u043e\u0432, \u0418\u0432\u0430\u043d", "\u0418\u0432\u0430\u043d\u043e\u0432", "\u0418\u0432\u0430\u043d\u043e\u0432, \u0418."),
+                              ("\u05d9\u05d5, \u05d0\u05d1", "\u05d9\u05d5", "\u05d9\u05d5, \u05d0\u05d1")):
+        assert reference(f"@book{{a, author={{{name}}}, title={{T}}, year={{2020}}}}") == (f"{short} (2020)", f"{full} (2020). T."), name
+    for doi, printed in (("", ""), (" ", ""), ("n/a", ""), ("doi:10.1000/x", " https://doi.org/10.1000/x"), ("https://example.org/x", " https://example.org/x")):
+        assert reference(f"@book{{a, author={{Doe, J.}}, title={{T}}, year={{2020}}, doi={{{doi}}}}}")[1] == f"Doe, J. (2020). T.{printed}", doi
+    book = "@book{p, title={The Book}, date={1999-02}, publisher={P}}"
+    for fields, more, expected in (
+            ("", book, ("Doe (1999)", "Doe, J. (1999). T. The Book. P.")), ("booktitle={Mine}, ", book, ("Doe (1999)", "Doe, J. (1999). T. Mine. P.")),
+            ("year={2001}, publisher={Own}, ", book, ("Doe (2001)", "Doe, J. (2001). T. The Book. Own.")),
+            ("", book.replace("publisher", "booktitle"), ("Doe (1999)", "Doe, J. (1999). T. P.")),
+            ("", "@book{p, title={The Book}, year={1999}, crossref={a}}", ("Doe (1999)", "Doe, J. (1999). T. The Book.")),
+            ("", "@book{other, title={U}}", ("Doe (?)", "Doe, J. (?). T."))):
+        found = reference(f"@incollection{{a, author={{Doe, J.}}, title={{T}}, {fields}crossref={{p}}}}", more)
+        assert found == expected, (fields, more, found)
 
 
 def test_what_a_source_says_and_what_it_inherits():
@@ -522,6 +565,52 @@ def test_yaml_header():
             raise AssertionError(f"no error for the header {header}")
 
 
+def _authors(header):
+    """The authors of a paper with this header: name, affiliations, address, roles and the log."""
+    import tempfile
+    from unittest import TestCase
+    from qmd_parser import authors_from_meta, log, parse_qmd
+    with tempfile.TemporaryDirectory() as tmp, TestCase().assertLogs("qmd_parser", "WARNING") as logs:
+        log.warning("assertLogs wants one")
+        found = authors_from_meta(parse_qmd(_mini_paper(tmp, f"---\n{header}\n---\n\nText.\n") / "manuscript.qmd")[0])
+    return [(a["name"], a["affiliation"], a["email"], a["roles"]) for a in found], "\n".join(logs.output[1:])
+
+
+def test_authors_in_unusual_forms():
+    """Every part that is typed is printed or named, and nothing is printed for an empty entry."""
+    for header, expected in (
+            ("- Jane Doe: {email: j@a.org}\n- Kim Roe: Lab A\n- Lee Poe: l@b.org",
+             [("Jane Doe", [], "j@a.org", ""), ("Kim Roe", ["Lab A"], "", ""), ("Lee Poe", [], "l@b.org", "")]),
+            ("- name: Jane Doe\n  affiliation: |\n    Lab A,\n\n    Town", [("Jane Doe", ["Lab A, Town"], "", "")]),
+            ("- {name: Jane Doe, affiliation: {institution: Uni X}}", [("Jane Doe", ["Uni X"], "", "")]),
+            ("- {name: Jane Doe, roles: [software, ~, {writing: ~}], city: '', country: Korea}",
+             [("Jane Doe", ["Korea"], "", "software, writing")]),
+            ("- {name: {literal: The Group}}\n- {name: {given: Li, family: Wu}}\n- {given: Jo, family: Doe}\n- {family: Roe}",
+             [("The Group", [], "", ""), ("Li Wu", [], "", ""), ("Jo Doe", [], "", ""), ("Roe", [], "", "")])):
+        assert _authors(f"author:\n{header}") == (expected, ""), (header, _authors(f"author:\n{header}"))
+    for only in ("affiliation: Lab A", "email: a@b.org", "url: a.org", "role: PhD student"):
+        found, log = _authors(f"author:\n- {only}")
+        assert found == [] and 'without "name:"' in log, (only, found, log)
+
+
+def test_affiliations_in_unusual_forms():
+    """The form of an entry says whether it is an id. An affiliation that is not in the header is named."""
+    for places, named, expected, message in (
+            ("[Lab A, Lab B]", ["2", "'1,2'"], [["Lab B"], ["Lab A", "Lab B"]], ""),
+            ("[Lab A, Lab B]", ["~", "~"], [[], []], "no author names one of the affiliations in the header: Lab A"),
+            ("[{name: Lab A}, {name: Lab B}]", ["~"] * 2, [[], []], "no author names one of the affiliations in the header: Lab A"),
+            ("[{id: 'a,b', name: Lab AB}, {id: a, name: Lab A}]", ["'a,b'", "a"], [["Lab AB"], ["Lab A"]], ""),
+            ("[{id: a, name: Lab A}]", ["'a, Lab in Town'", "'x, y'"], [["a, Lab in Town"], ["x, y"]], ""),
+            ("[{id: a, name: Lab A}]", ["{ref: b}", "{country: Korea}"], [[], ["Korea"]], "an affiliation of A B is not in the header: b"),
+            ("[{id: a, name: Lab A}]", ["{ref: b, city: Town}", "a"], [["Town"], ["Lab A"]], "an affiliation of A B is not in the header: b"),
+            ("[{id: a, name: Lab A}]", ["{ref: a, city: Town, floor: 3}", "a"], [["Lab A, Town"], ["Lab A"]], "not printed: floor: 3"),
+            ("[{id: u, name: Uni X}, {id: u, city: Town}]", ["{ref: u}", "{ref: u, department: Dep}"], [["Uni X"], ["Dep, Uni X"]], ""),
+            ("~", ["{id: 1, city: Town}", "1"], [["Town"], ["Town"]], "")):
+        authors = ", ".join(f"{{name: {name}, affiliation: {place}}}" for name, place in zip(("A B", "C D"), named))
+        found, log = _authors(f"author: [{authors}]\naffiliations: {places}")
+        assert [a[1] for a in found] == expected and message in log and bool(message) == bool(log), (places, named, found, log)
+
+
 def test_header_entries_in_all_forms():
     """A text instead of a list, a nomenclature row without a unit, a phrase without a list, a subtitle."""
     import tempfile
@@ -780,6 +869,42 @@ def test_rows_of_equations():
         assert "".join(converter.latex_to_omml_para(r"\sum_{\substack{i \\ j}} x \\").itertext()) == "ijx"
 
 
+def _structure(el):
+    """A formula in one line: the name of each part with what stands in it, without properties and empty parts."""
+    tag, inside = el.tag.split("}")[1], "".join(map(_structure, el))
+    if tag == "r":
+        return "".join(el.itertext())
+    return "" if tag.endswith("Pr") else inside if tag in ("oMath", "oMathPara", "e") else f"{tag}({inside})" if inside else ""
+
+
+def test_the_parts_of_a_formula_stand_in_their_places():
+    """Each limit, bracket and space, with and without Microsoft's stylesheet."""
+    for converter in _with_both_converters():
+        for latex, expected in (
+                (r"\sum_{i=1}^{n} x", "nary(sub(i=1)sup(n))x"), (r"\sum_i x", "nary(sub(i))x"), (r"\int^b x", "nary(sup(b))x"),
+                (r"\lim_{x \to 0} f", "limLow(limlim(x\u21920))\u2009f"), (r"\underset{a}{b}", "limLow(blim(a))"),
+                (r"\underbrace{a+b}_{n}", "limLow(groupChr(a+b)lim(n))"), (r"\overbrace{a+b}^{n}", "limUpp(groupChr(a+b)lim(n))"),
+                (r"\max_i x_i \max_j", "limLow(maxlim(i))\u2009sSub(xsub(i))\u2009limLow(maxlim(j))"),
+                (r"\sup_{x \in A} f^2", "limLow(suplim(x\u2208A))\u2009sSup(fsup(2))"), (r"x_{}^{2}", "sSubSup(xsup(2))"),
+                (r"2 \log x \max y", "2\u2009log\u2009x\u2009max\u2009y"), (r"\frac{\log x}{2} \log \log x",
+                                                                         "f(num(log\u2009x)den(2))\u2009log\u2009log\u2009x"),
+                (r"\log\left(x\right) \log \frac{a}{b}", "logd(x)log\u2009f(num(a)den(b))"),
+                (r"\sqrt[3]{x} \sqrt{y}", "rad(deg(3)x)rad(y)"), (r"{}_a^b X", "sSubSup(sub(a)sup(b))X"),
+                (r"\left\langle a \middle| b \right\rangle", "d(a|b)"), (r"\phantom{ab} c", "phant(ab)c"),
+                (r"a \not= b \not\in C", "a\u2260b\u2209C"), (r"a \sim \Sigma", "a\u223c\u03a3"),
+                (r"a \hspace{1em} b \hspace{0.2em} c \hspace{-1em} d \hspace{1cm} e \hspace{0.4em} f",
+                 "a\u2003b\u2009cd\u2003\u2003\u2003e\u2002f"),
+                (r"a\;b\:c\,d\ e\quad f\qquad g", "a\u2005b\u2005c\u2009d e\u2003f\u2003\u2003g"),
+                (r"\text{a $x$ \mu{} b \textbf{c\ldots} d}", "a\u00a0x\u00a0\u03bc\u00a0b\u00a0c\u2026\u00a0d"),
+                (r"\text{one}", "one"), (r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}", "d(m(mr(ab)mr(cd)))")):
+            found = _structure(converter.latex_to_omml_para(latex)).replace("\u00a0", " ")
+            assert found == expected.replace("\u00a0", " "), (latex, found, expected)
+        gap = "{http://schemas.openxmlformats.org/officeDocument/2006/math}cGp"
+        for latex, close in ((r"\begin{aligned} a &= b \end{aligned}", 1), (r"\begin{matrix} a & b \end{matrix}", 0),
+                             (r"\begin{array}{ll} a & b \end{array}", 0)):
+            assert len(list(converter.latex_to_omml_para(latex).iter(gap))) == close, latex
+
+
 def test_words_and_brackets_in_formulas():
     """The name of an environment is a word elsewhere, and braces in a text group it without a sign of their own."""
     for converter in _with_both_converters():
@@ -816,6 +941,52 @@ def test_limits_boxes_and_braces():
         assert len(places(both, "limLow", True)) == len(places(both, "limUpp", True)) == 1
         # The sign in front of a table is no bracket around it
         assert places(r"W = \begin{array}{cc} 1 & 2 \end{array}", "begChr", True) == []
+
+
+def _blocks(body, header="title: Mini"):
+    """What the parser finds: the type of each block and its parts that are not empty."""
+    import tempfile
+    from qmd_parser import parse_qmd
+    with tempfile.TemporaryDirectory() as tmp:
+        _, blocks = parse_qmd(_mini_paper(tmp, f"---\n{header}\n---\n\n{body}") / "manuscript.qmd")
+    return [(b.type, *filter(None, (b.text or b.latex or b.caption, b.label, b.headers, b.rows, b.path))) for b in blocks]
+
+
+def test_where_an_equation_ends():
+    """As in Pandoc: at its second "$$", but not behind a blank line inside of a paragraph or in the next list item."""
+    p, e = "paragraph", "equation"
+    for body, expected in (
+            ("Text $$a\n\nand more$$ here.", [(p, "Text $$a"), (p, "and more$$ here.")]),
+            ("Text $$a % a note\n= b$$ behind.", [(p, "Text"), (e, "a  = b"), (p, "behind.")]),
+            ("- one $$a\n- two b$$ c", [("list_item", "one $$a", "\u2022"), ("list_item", "two b$$ c", "\u2022")]),
+            ("Text $$a$$ \\\nmore", [(p, "Text"), (e, "a"), (p, "more")]),
+            ("$$ % a note\na$$", [(e, "a")]), ("$$ $$", []), ("Text $$a$$ and $$b$$", [(p, "Text"), (e, "a"), (p, "and"), (e, "b")])):
+        assert _blocks(body) == expected, (body, _blocks(body))
+
+
+def test_what_lines_without_a_blank_line_between_them_are():
+    """The same as in Pandoc for titles, pictures, tables, captions and lines of a verse."""
+    p, table = "paragraph", "|a|b|\n|--|--|\n|1|2|\n"
+    cells = (["a", "b"], [["1", "2"]])
+    for body, expected in (
+            ("![A long\ncaption](a.png)", [("figure", "A long caption", "a.png")]),
+            ("![A long\n\ncaption](a.png)", [(p, "![A long"), (p, "caption](a.png)")]),
+            ("![A long\n# Title", [(p, "![A long"), ("heading", "Title")]), ("![open", [(p, "![open")]),
+            (table + "Text", [("table", *cells), (p, "Text")]),
+            (table + "\n: Cap\ngoes on {#tbl-a}\nText", [("table", "Cap goes on", "a", *cells), (p, "Text")]),
+            (table + "\n: Cap [one\n- two]{.x}\n\nText", [("table", "Cap [one - two]", *cells), (p, "Text")]),
+            (table + "\n: One\n: Two", [("table", "One", *cells), (p, ": Two")]),
+            (table + "|---|---|", [("table", *cells)]), ("|a|b|\n|--|--|\n|1|2||", [("table", *cells)]),
+            ("| verse one\n| verse two", [(p, "verse one"), (p, "verse two")]),
+            ("Title\n===\nText", [("heading", "Title"), (p, "Text")]), ("Title\n---\nText", [("heading", "Title"), (p, "Text")]),
+            ("Text\nNo title\n---\nText", [(p, "Text No title"), (p, "Text")]), ("1  2  3\n---\nText", [(p, "1  2  3"), (p, "Text")]),
+            ("word " * 60 + "\n---\nText", [(p, ("word " * 60).strip()), (p, "Text")]),
+            ("Text\n\n---\nno header\n---\n\nMore", [(p, "Text"), (p, "no header"), (p, "More")]),
+            ("Text\n\n---\na: 1\n\nMore", [(p, "Text"), (p, "a: 1"), (p, "More")]),
+            ("Text\n\n---\n\nMore\n\n---\n\nEnd", [(p, "Text"), (p, "More"), (p, "End")]),
+            ('<div id="refs"></div>\n\nA', [("references",), (p, "A")]), ('<div id="refs">\n</div>\n\nA', [("references",), (p, "A")]),
+            ('<div id="refs">\nA', [("references",), (p, "A")])):
+        assert _blocks(body) == expected, (body, _blocks(body))
 
 
 def test_comments_and_definitions_in_equations():
@@ -1462,6 +1633,17 @@ def test_page_breaks_and_lines():
     assert breaks[0] - breaks[1] == 3, breaks
 
 
+def test_line_breaks_are_not_printed():
+    """A backslash at the end of a line asks for a line break. The document has a space or its own line there."""
+    for body, expected in (("One\\\nTwo\\", ["One Two"]), ("One\\\n\\\nTwo", ["One Two"]), ("Text\n\n\\\n\nMore", ["Text", "More"]),
+                           ("- One\\\n  goes on\\\n- Two\\", ["\u2022 One goes on", "\u2022 Two"]), ("**Bold\\\nmore**\\", ["Bold more"]),
+                           ("One\\\n$$a$$\\\nTwo\\ ", ["One", "a", "(1)", "Two"]), ("| a |\n|---|\n| 1\\ |", ["a", "1"]),
+                           ("One\\\\\nTwo\\\\", ["One\\ Two\\"]), ("`One\\`", ["One\\"]), ("One\\ Two", ["One\u00a0Two"])):
+        assert _parts(body) == expected, (body, _parts(body))
+    text = _render("Text.", header="title: |\n  A\\\n  and B\nabstract: |\n  One\\\n  Two\\\n\n  Three\nhighlights:\n  - Four\\\n  - Five")
+    assert [line for line in text if line][:1] == ["A and B"] and "One Two Three" in text and "\u2022  Four" in text, text
+
+
 def test_warnings_on_what_is_printed_as_typed():
     """One line for each kind, with the number and the first piece."""
     from unittest import TestCase
@@ -1582,6 +1764,46 @@ def _log(*args, **options):
         logging.warning("assertLogs wants one")
         text = _render(*args, **options)
     return text, "\n".join(record.getMessage() for record in logs.records[1:])
+
+
+def test_statements_in_unusual_forms():
+    """What counts as a statement of the authors, and what does not."""
+    from render_paper import SHARED_BLOCKS, _header_texts, _statements
+    for text, found in (("*Competing interests*: None.", True), ("We look at *competing interests*: they matter.", False),
+                        ("All is done. **Competing interests** are common.", False), ("Look at **competing interests**. Next.", False),
+                        ("All is done. **Competing interests:** None.", True), ("**Competing Interests** None.", True)):
+        assert _statements(text) == ({"coi"} if found else set()), text
+    for header, expected in (
+            ({"disclosure": "The views are our own."}, [("", "disclosure", "The views are our own.")]),
+            ({"disclosure": "We have no competing interests."}, [("coi", "disclosure", "We have no competing interests.")]),
+            ({"funding": ""}, []), ({"funding": "false"}, []), ({"funding": "True"}, []), ({"support": "none"}, []),
+            ({"format": {"support": "It is a format."}}, []), ({"acknowledgements-title": "Thanks to all"}, []),
+            ({"author": {"name": "A B", "acknowledgements": "Thanks to C."}}, [("acknowledgements", "author: acknowledgements", "Thanks to C.")]),
+            ({"author": [{"name": "A B", "coi": "A B owns C."}]}, [("", "author: coi", "A B owns C.")]),
+            ({"author-note": {"coi": "None of us has any."}}, [("coi", "author-note: coi", "None of us has any.")]),
+            ({"funding": "Paid by A\nand B.\n\nAnd C."}, [("acknowledgements", "funding", "Paid by A and B. And C.")]),
+            ({"contributions": ["A wrote it", "B read it."]}, [("credit", "contributions", "A wrote it. B read it.")]),
+            ({"note": "Corresponding author: a at b"}, []), ({"note": "This is a preprint."}, [("", "note", "This is a preprint.")])):
+        assert _header_texts(header) == expected, (header, _header_texts(header))
+    # The roles say nothing on interests, and neither do the authors of other papers
+    for text in (_render("Text.", header="title: Mini\nauthor: [{name: Pat Tester, roles: software}]"),
+                 _render("# Results\n\nThe authors of the trials declared no conflict of interest.\n\n# Conclusion\n\nYes.")):
+        assert SHARED_BLOCKS["coi"] in text, text
+    text = _render("# Declarations\n\nCompeting interests: None.\n\n# Introduction\n\nText.\n\n# Conclusion\n\nYes.")
+    assert SHARED_BLOCKS["coi"] not in text, text
+
+
+def test_the_log_names_only_what_is_missing():
+    """Entries of the header that a section of the paper replaces, and the pieces of the section on AI."""
+    text, log = _log("Text.\n\n# Acknowledgements\n\nWe thank Ann.\n\n# Declaration of generative AI\n\nTools: we used Claude.\n\nFor the text.\n\n"
+                     "![A](a.png)", header="title: Mini\nauthor: Pat\nfunding: Grant 42 paid.\ncoi: Pat is paid by Acme.\ncontributions: Pat wrote it.")
+    assert "Pat is paid by Acme." in text and "Grant 42 paid." not in text and "Tools: we used Claude." not in text, text
+    assert log.endswith("in the header, but not in the document: funding") and "placeholder" not in log, log
+    assert '"Tools: we used Claude...." and 2 more paragraphs, pictures or tables;' in log, log
+    text, log = _log("Text.\n\n# Declaration of generative AI\n\nWe used it.\n\nThe authors declare no competing interests.",
+                     header="title: Mini\nauthor: Pat\ncontributions: Pat wrote it.\nlimits: 9000")
+    assert "The authors declare no competing interests." in text and "not in the document" not in log and "placeholder" not in log, log
+    assert '"We used it....";' in log and "limits: limits is not checked" in log, log
 
 
 def test_statements_of_the_header_are_printed_or_named():
@@ -2057,6 +2279,55 @@ def test_values_stay_as_they_are_typed():
         assert 'Submission of "Mini"' in text and "In 2026 at {place}." in text and "EditorJournal X" in text, text
 
 
+def test_highlights_in_a_text():
+    """Each line is a point, or each line with a marker."""
+    from qmd_parser import highlights_from_meta
+    for given, points in (("One\n\nTwo", ["One", "Two"]), ("- One goes\non here\n- Two\n", ["One goes on here", "Two"]),
+                          ("Before\n1. One\n2) Two", ["Before", "One", "Two"]), (["One", None, "Two"], ["One", "Two"]), (None, [])):
+        assert highlights_from_meta({"highlights": given}) == points, given
+
+
+def test_a_cover_letter_without_an_address():
+    text = _render_file(_MINI_QMD, "render_coverletter", cover_letter__md="We submit it.\n\n---\n\n\n\nThank you.\n")
+    assert "Dear Editor," in text and [line for line in text if line.startswith("Re: ")], text
+    assert [line for line in text if line in ("We submit it.", "Thank you.", "---")] == ["We submit it.", "Thank you."], text
+
+
+def test_forms_that_a_supplement_can_have():
+    """A message says what is expected and what stands there."""
+    for content, message in (("- One\n", "not a list"), ("text\n", 'not "text"'), ("method: [One]\nmethods: [Two]\n", 'not "method:"'),
+                             ("tables: [{title: A, headers: [a], rows: [[1]]}]\n", 'not "title:"'), ("tables: [text]\n", "not text"),
+                             ("tables: [{headers: a, rows: [[1]]}]\n", 'a list behind "headers:"')):
+        try:
+            _render_file(_MINI_QMD, "render_supplementary", supplementary__yaml=content)
+        except ValueError as e:
+            assert message in str(e), (content, str(e))
+        else:
+            raise AssertionError(f"no message for {content}")
+
+
+def test_the_style_check_before_rendering():
+    """A score above the limit stops the rendering, and a checker that fails does not."""
+    import json
+    import tempfile
+    import render_paper
+    folder = render_paper.PAPERS_DIR
+    with tempfile.TemporaryDirectory() as tmp:
+        checker = Path(tmp) / "ai_style_checker"
+        checker.mkdir()
+        paper = _mini_paper(tmp)
+        render_paper.PAPERS_DIR = Path(tmp) / "papers" / "none"
+        try:
+            for script, results in (("print({'x': 1})", [None, None]), ("raise SystemExit(3)", [None, None]),
+                                    (f"print({json.dumps(json.dumps({'ai_score': {'score': 40, 'label': 'mixed'}}))})", [True, False])):
+                (checker / "cli.py").write_text(script, encoding="utf-8")
+                assert [render_paper._run_pre_render_check(str(paper), limit) for limit in (0, 30)] == results, script
+            assert json.loads((paper / "_output" / "style_report.json").read_text(encoding="utf-8"))["ai_score"]["score"] == 40
+            assert render_paper._run_pre_render_check("no-paper") is None
+        finally:
+            render_paper.PAPERS_DIR = folder
+
+
 def test_every_sentence_of_the_cover_letter_is_printed():
     """Its lines are joined as in Markdown, and the log names a field that is not used or not known."""
     from unittest import TestCase
@@ -2165,6 +2436,55 @@ def test_every_sentence_of_a_reviewer_is_kept_or_named():
     assert "COMMENTS" not in logs.output[0] and "Reviewer #1: The paper is good. | More of it." in logs.output[0], logs.output
     assert '"Reviewer 2 also says, unclear." to R1.1' in logs.output[1], logs.output
     assert "several comments have the ID R3.1" in logs.output[2] and len(logs.output) == 3, logs.output
+
+
+def _answers(comments, responses):
+    """The text of the response to the reviewers, and what the log says."""
+    import tempfile
+    from unittest import TestCase
+    from render_response import build_response, log
+    with tempfile.TemporaryDirectory() as tmp, TestCase().assertLogs("response", "WARNING") as logs:
+        log.warning("assertLogs wants one")
+        paper = _mini_paper(tmp)
+        (paper / "Reviewers_Comments.txt").write_text(comments, encoding="utf-8")
+        (paper / "responses.yaml").write_text(responses, encoding="utf-8")
+        return _read(build_response(paper)), "\n".join(logs.output[1:])
+
+
+def test_an_answer_finds_its_comment():
+    """The document says that each comment is answered only if this is true, and every unknown name is named."""
+    comments, promise = "Reviewer B\nR1.2a: One.\nR1.3: Two.\n", "Each comment is addressed below"
+    text, log = _answers(comments, "r1.2A: Done.\nR 1.3: {respons: Yes, action: New.}\nNote: x\n")
+    assert "Author Response: Done." in text and "Action: New." in text and promise not in "".join(text), text
+    assert text[text.index("R1.3"):][:4] == ["R1.3", "Two.", "Open", "\u2014"], text
+    for message in ('"respons" is not printed', "no response yet to R1.3", "no reviewer comment with the ID Note"):
+        assert message in log, (message, log)
+    text, log = _answers(comments, "R1.2a: Done.\nR1.3: {response: Yes, status: Partly, section: '2'}\n")
+    assert promise in "".join(text) and not log, (text, log)
+    assert text[text.index("R1.3"):][:4] == ["R1.3", "Two.", "Partly", "2"], text
+
+
+def test_lines_between_the_comments():
+    """A line that names a reviewer is a heading or a part of the comment above it: the next ID tells."""
+    from unittest import TestCase
+    for comments, expected, message in (
+            ("Reviewer #1\nMinor comments:\n", [], "is left out: all of it"),
+            ("One\nTwo\nThree\nFour\nFive\nR1.1: A", ["A"], "is left out: One | Two | Three (and 2 more lines)"),
+            ("One\nTwo\nThree\nR1.1: A", ["A"], "is left out: One | Two | Three"),
+            ("R1.1: A\nReviewer 2: B\nR2.1: C", ["A", "C"], "is left out: Reviewer 2: B"),
+            ("R1.1: A\nReviewer 2 says so.\nR1.2: C", ["A Reviewer 2 says so.", "C"], '"Reviewer 2 says so." to R1.1'),
+            ("R1.1: A\nReviewer 2 also wrote\nR2.1: C", ["A", "C"], "is left out: Reviewer 2 also wrote"),
+            ("R1.1: A\nReviewer 1 Comments to the Author\nR1.2: C", ["A", "C"], ""),
+            ("R1.1: A\nReviewer 3 has one\nReviewer 2 too\nR3.1: C", ["A Reviewer 3 has one Reviewer 2 too", "C"], "to R1.1"),
+            ("Reviewer 2\nR1.1: A", ["A"], "R1.1 below Reviewer 2"), ("Reviewer X\nR1.1: A", ["A"], "")):
+        import tempfile
+        from render_response import log, parse_comments
+        with tempfile.TemporaryDirectory() as tmp, TestCase().assertLogs("response", "WARNING") as logs:
+            log.warning("assertLogs wants one")
+            (Path(tmp) / "c.txt").write_text(comments, encoding="utf-8")
+            found = [item["comment"] for item in parse_comments(Path(tmp) / "c.txt")]
+        said = "\n".join(logs.output[1:])
+        assert found == expected and (said.endswith(message) if message else not said), (comments, found, said)
 
 
 def test_files_that_are_not_utf8_are_named():
@@ -2338,6 +2658,14 @@ def test_figures_and_tables_match_the_manuscript():
         assert line in text, line
 
 
+def test_the_text_without_its_figures():
+    """The text-only version names each figure and says where it stands."""
+    text = _render("![The pile](a.png){#fig-a}\n\n![](logo.png)\n\n![](b.png){#fig-b}\n\nSee @fig-b.", include_figures=False)
+    assert [line for line in text if "companion" in line or line.startswith("See")] == [
+        "[Fig. 1. The pile \u2014 see companion figures document]", "[logo.png \u2014 see companion figures document]",
+        "[Fig. 2. \u2014 see companion figures document]", "See Fig. 2."], text
+
+
 def test_companion_documents_have_no_empty_page():
     """No two page breaks follow each other."""
     import tempfile
@@ -2406,6 +2734,47 @@ def test_citations_in_a_table_count_behind_its_caption():
         text = _read(render_one(str(paper)))
     assert [line for line in text if "By [" in line] == [
         "By [1].", "Table 1. By [2].", "By [3]", "By [4]", "By [5]."], text
+
+
+def test_sections_in_unusual_places():
+    """An appendix, a list of the references inside of the paper, and an abstract with parts that have names."""
+    bib = "@book{a, author={Doe, J.}, title={T}, year={2020}}"
+    source, header = "Doe, J. (2020). T.", "title: Mini\nbibliography: refs.bib"
+    for body, expected in (
+            ("# A\n\n[@a]\n\n# References\n\n# Appendix\n\nMore.", ["References", source, "2. Appendix", "More."]),
+            ("# A\n\n[@a]\n\n**References**", ["References", source]),
+            ("# A\n\n[@a]\n\n# Works that we used\n\n::: {#refs}\n:::\n\n# B\n\nMore.", ["2. Works that we used", source, "3. B", "More."]),
+            ("# A\n\n[@a]\n\n# Works\n\n{{< pagebreak >}}\n\n::: {#refs}\n:::", ["2. Works", source]),
+            ("# A\n\n[@a]\n\nEnd.\n\n::: {#refs}\n:::\n\n# B\n\nMore.", ["End.", "References", source, "2. B", "More."]),
+            ("# A\n\n[@a]\n\n# Declaration of generative AI\n\nWe used it.\n\n::: {#refs}\n:::\n\n# B\n\nMore.",
+             ["References", source, "2. B", "More."])):
+        text = _parts(body, header, refs__bib=bib)
+        assert text == ["1. A", "(Doe, 2020)", *expected], (body, text)
+    text = _render("# A\n\n[@a]\n\n**References**\n\nSee the list.\n\n# B\n\nMore.", header, refs__bib=bib)
+    assert text.count("References") == 2 and text[text.index("See the list.") + 1] == "2. B" and source in text, text
+    # Behind the references a section can be a statement by a name that is an ordinary one elsewhere
+    assert "Disclosure" in _parts("# A\n\nText.\n\n# References\n\n# Disclosure\n\nOurs.\n\n# Site photos\n\nTwo.")
+    assert "2. Disclosure" in _parts("# A\n\nText.\n\n# Disclosure\n\nTheirs.\n\n# Site photos\n\nTwo.")
+    text = _render("# Abstract\n\n**Background.** Sand moves.\n\n**Data:** We used 40 tests.\n\n1. First.\n\n$$a = b$$\n\n"
+                   "# Highlights\n\n1. One\n2. Two\n\n# Results\n\nText.")
+    assert text[text.index("Abstract") + 1] == "Background. Sand moves. Data: We used 40 tests. 1. First. a=b", text
+    assert "\u2022  One" in text and "\u2022  Two" in text, text
+
+
+def test_numbers_and_labels_in_unusual_forms():
+    """Numbers without a sign behind them count if most headings have one. A label can have Korean letters."""
+    assert [line for line in _parts(
+        "# 1 Introduction\n\n# 2 Methods\n\n![Figure 1. A](a.png)\n\n![Figure 2. B](b.png)\n\n![Figure 3. C](c.png)\n\n"
+        "#### 2 m deep\n\n#### 3 m deep\n\n#### 4 m deep\n\n# 3 References") if "placeholder" not in line] == [
+        "1. Introduction", "2. Methods", "Fig. 1. A", "Fig. 2. B", "Fig. 3. C", "2 m deep", "3 m deep", "4 m deep", "References"]
+    text, log = _log("# 1. One\n\n" + "\n\n".join(f"# {i + 1}. Next" for i in range(2, 8)) + "\n\n![**Figure 3**: The pile](a.png)")
+    assert "7. Next" in text and "Fig. 1. The pile" in text and "7 numbers that are typed" in log, (text, log)
+    assert '"3." is 2, "4." is 3, "5." is 4, "6." is 5, "7." is 6 ...' in log, log
+    text, log = _log("# 1. One\n\n# 2. Two\n\n![**Figure 2**: The pile](a.png)")
+    assert '1 numbers that are typed in front of headings or captions are other ones in the document, look for them in the text: "Figure 2:" is 1' in log
+    assert "numbers that are typed" not in _log("# 1. One\n\n# 2. Two\n\n![Figure 1: The pile](a.png)")[1]
+    text, log = _log("![P](a.png){#fig-\uc9c0\ubc18}\n\nSee @fig-\uc9c0\ubc18 and @fig-\ubaa8\ub798.\n\n![](b.png){#fig-b}\n\nSee @fig-b\uc5d0\uc11c.")
+    assert "See Fig. 1 and Fig. ?." in text and "See Fig. 2\uc5d0\uc11c." in text and "cross-reference @fig-\ubaa8\ub798" in log, (text, log)
 
 
 def test_place_and_heading_of_the_reference_list():

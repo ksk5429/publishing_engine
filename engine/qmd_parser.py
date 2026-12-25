@@ -31,6 +31,8 @@ _INCLUDE = re.compile(r"\{\{<\s*include\s+([\"']?)(.+?)\1\s*>\}\}")
 _TEXT_FILES = (".qmd", ".md", ".rmd", ".markdown", ".txt")
 # A note for the author, not part of the paper
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+# The "\" at the end of a line that asks for a line break. "\\" is the sign "\"
+LINE_BREAK = re.compile(r"(?<!\\)((?:\\\\)*)\\[ \t]*(?=\n|$)")
 # The first line of a code block. Behind three backticks no other one can follow, else it is code inside a line.
 # Only the options of a chunk may hold one: ```{r, fig.cap="The `boys` data"}
 _FENCE = re.compile(r"(`{3,})(?:[^`\n]*|[ \t]*\{[A-Za-z].*\}[ \t]*)|(~{3,}).*")
@@ -405,7 +407,7 @@ def _paragraph(first: Block, lines: list[str], i: int, in_list: bool) -> tuple[l
             equations = False
         if i == len(lines) or not _goes_on(lines, i) or in_list and _LIST_ITEM.match(lines[i].strip()):
             return [*blocks, block], i
-        block.text += " " + lines[i].strip()
+        block.text = LINE_BREAK.sub(r"\1", block.text).rstrip() + " " + lines[i].strip()
         i += 1
 
 
