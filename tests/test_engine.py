@@ -701,8 +701,8 @@ def test_errors_name_the_place():
             assert place in str(e), str(e)
         else:
             raise AssertionError(f"no error for {place}")
-    text = _render("```python\na = b\n```\n\n| A | Cost (\\$) | More (\\$) |\n|---|---|---|\n| 1 | 2 | 3 |")
-    assert text.count("Cost ($)") == 1 and "a = b" not in text
+    text = _render("```python\na = b\n```\n\n| A | Cost (\\$) | More (\\$) |\n|---|---|---|\n| 1 | 2 | 3 | |")
+    assert text.count("Cost ($)") == 1 and "3" in text and "a = b" not in text
 
 
 def test_message_on_a_heading_without_a_number():

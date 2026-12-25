@@ -307,6 +307,8 @@ def _parse_table(lines: list[str], above: tuple[str, str]) -> Block:
         cells = _cells(line)
         if all(set(c) <= {"-", ":", " "} for c in cells):
             continue
+        while headers and len(cells) > len(headers) and not cells[-1]:
+            cells.pop()  # an empty cell too many, which Pandoc leaves out as well
         if not headers:
             headers = cells
         elif len(cells) > len(headers):
