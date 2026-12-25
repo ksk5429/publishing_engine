@@ -154,17 +154,30 @@ def _special_section(heading: str) -> str:
                  if re.search(pattern, heading.strip(" *_.:"), re.IGNORECASE)), "")
 
 
+def _has_number(block: Block) -> bool:
+    return block.type == "heading" and block.numbered and not _special_section(block.text)
+
+
 def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
-    """Take the sections out that the body does not show, and return their paragraphs."""
+    """Take the sections out that the body does not show, and return their paragraphs.
+
+    If all sections with a number begin with "##", they move to the first level: 1, not 0.1.
+    """
     taken: dict[str, list[str]] = {"abstract": [], "highlights": [], "ai_disclosure": []}
     kept, kind = [], ""
     for block in blocks:
         if block.type == "heading":
+            if kind in ("abstract", "highlights") and not taken[kind]:
+                log.warning('no text directly below the heading "%s", what follows stays in the paper', kind)
             kind = _special_section(block.text)
         if kind not in taken:
             kept.append(block)
         elif block.text and block.type != "heading":
             taken[kind].append(block.text)
+    top = min((block.level for block in kept if _has_number(block)), default=1)
+    for block in kept:
+        if block.type == "heading":
+            block.level = max(1, block.level - top + 1)
     blocks[:] = kept
     return taken
 
@@ -175,7 +188,7 @@ def _number_blocks(blocks: list[Block]) -> dict[str, dict[str, str]]:
     counts = {"figure": 0, "table": 0, "equation": 0}
     section = [0, 0, 0]
     for block in blocks:
-        if block.type == "heading" and block.numbered and not _special_section(block.text):
+        if _has_number(block):
             if block.level <= 3:
                 section[block.level - 1] += 1
                 section[block.level:] = [0] * (3 - block.level)

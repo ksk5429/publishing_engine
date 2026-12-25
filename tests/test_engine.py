@@ -641,9 +641,10 @@ $$ {#eq-long-name}
 
 def test_sections_that_begin_with_two_signs():
     """Their numbers are 1, 2, 3, not 0.1, 0.2, 0.3."""
-    text = _render("## One\n\nSee @sec-three.\n\n### Two\n\nText\n\n## Three {#sec-three}\n\nText")
-    assert [line for line in text if line[-3:] in ("One", "Two", "ree")] == ["1. One", "1.1. Two", "2. Three"]
-    assert "See Section 2." in text
+    for start, end in (("", ""), ("# Abstract\n\nShort.\n\n", "\n\n# References {.unnumbered}")):
+        text = _render(f"{start}## One\n\nSee @sec-three.\n\n### Two\n\nText\n\n## Three {{#sec-three}}\n\nText{end}")
+        assert [line for line in text if line[-3:] in ("One", "Two", "ree")] == ["1. One", "1.1. Two", "2. Three"]
+        assert "See Section 2." in text
 
 
 def test_table_captions():
@@ -786,12 +787,16 @@ def test_usual_headings_of_the_statements_are_known():
 
 def test_only_special_sections_are_special():
     """Highlights in the text go to the title page. Similar words do not make a section special."""
+    from unittest import TestCase
     headings = ("The use of generative AI in design", "Competing failure modes", "Credit risk")
     text = _render("# Highlights\n\nOne point.\n\n" + "\n\n".join(f"# {h}\n\nText." for h in headings))
     assert text.count("\u2022  One point.") == 1
     assert text.count("Text.") == 3
     for number, heading in enumerate(headings, 1):
         assert f"{number}. {heading}" in text
+    with TestCase().assertLogs("render_paper", "WARNING") as logs:
+        assert "1. Methods" in _render("# Abstract\n\n## Methods\n\nText.")
+    assert ['heading "abstract"' in line for line in logs.output].count(True) == 1, logs.output
     for heading in ("Declaration of generative AI and AI-assisted technologies in the writing process",
                     "Generative AI statement", "Use of generative AI and AI-assisted technologies"):
         assert "Text." not in _render(f"# {heading}\n\nText."), heading
