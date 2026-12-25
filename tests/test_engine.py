@@ -113,7 +113,8 @@ def test_accents_and_signs_in_bib_files():
         r"L{\v{\i}}": "L\u01d0", r"Nguy{\~{\^{e}}}n": "Nguy\u1ec5n",
         r"Ph{\d{a}}m V{\u a}n": "Ph\u1ea1m V\u0103n", r"Vi{\d{\^e}}t": "Vi\u1ec7t", r"Jos{\\'e}": "Jos\u00e9", r"O{\'}Brien": "O'Brien",
         r"K{\i}l{\i}{\c{c}}": "K\u0131l\u0131\u00e7", r"Erd{\H{o}}s": "Erd\u0151s", r"{\'E}mile \'Ann": "\u00c9mile \u00c1nn",
-        r"A \textbar{} B {\textless}5 \dots": "A | B <5 \u2026", r"\emph{a} \c": r"a \c", r"\$5 \& \{x\}": r"\$5 & {x}",
+        r"A \textbar{} B {\textless}5 \dots": "A | B <5 \u2026", r"{\textbraceleft}H{\uu}la\textbraceright": "{H\u016fla}",
+        r"\emph{a} \c": r"a \c", r"\$5 \& \{x\}": r"\$5 & {x}",
     }.items():
         assert _plain(latex) == text, (latex, _plain(latex))
     with TestCase().assertLogs("bib_formatter", "WARNING") as logs:

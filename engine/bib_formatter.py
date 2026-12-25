@@ -26,7 +26,8 @@ log = logging.getLogger("bib_formatter")
 _SIGNS = {"textquoteright": "\u2019", "textquoteleft": "\u2018",
           "textquotedblright": "\u201d", "textquotedblleft": "\u201c", "textquotesingle": "'",
           "textbar": "|", "textless": "<", "textgreater": ">", "dots": "\u2026", "textmu": "\u00b5",
-          "texttimes": "\u00d7", "textminus": "\u2212", "texteuro": "\u20ac", "euro": "\u20ac"}
+          "texttimes": "\u00d7", "textminus": "\u2212", "texteuro": "\u20ac", "euro": "\u20ac",
+          "textbraceleft": r"\{", "textbraceright": r"\}", "textasciicircum": "^", "uu": "\u016f"}
 # Accents that the decoder leaves as they are, such as those on {\i} and on a letter that has one
 # already. Unicode writes them behind the letter
 _ACCENTS = dict(zip("'`^~\"=.uvHrdbck", "\u0301\u0300\u0302\u0303\u0308\u0304\u0307\u0306\u030c\u030b"
