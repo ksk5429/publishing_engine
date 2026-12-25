@@ -1600,6 +1600,28 @@ def test_citations_in_a_table_count_behind_its_caption():
         "By [1].", "Table 1. By [2].", "By [3]", "By [4]", "By [5]."], text
 
 
+def test_place_and_heading_of_the_reference_list():
+    """It stands at "::: {#refs}", as in Quarto, or below its heading, whatever the authors call it, and only once."""
+    import tempfile
+    from render_paper import render_one
+    for end, lines in {
+        "# Quellen {.unnumbered}\n\n::: {#refs}\n:::\n\n# Annex": ["Quellen", "Doe, J. (2020). T.", "1. Annex"],
+        "# Literature cited\n\nIn order:\n\n<div id=\"refs\"></div>\n\n# Annex": [
+            "Literature cited", "In order:", "Doe, J. (2020). T.", "1. Annex"],
+        "# 참고문헌\n\n# Annex\n\n# References": ["참고문헌", "Doe, J. (2020). T.", "1. Annex", "References"],
+        "**References**\n\n::: {#refs}\n:::\n\n# Annex": ["References", "Doe, J. (2020). T.", "1. Annex"],
+        "In short.\n\n::: {#refs}\n:::\n\n# Annex": ["In short.", "References", "Doe, J. (2020). T.", "1. Annex"],
+        "# Annex": ["1. Annex", None, None, None, None, "References", "Doe, J. (2020). T."],
+    }.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            paper = _mini_paper(tmp, f"---\ntitle: Mini\n---\n\nBy @doe.\n\n{end}\n")
+            (paper / "references.bib").write_text("@misc{doe, author = {Doe, J.}, title = {T}, year = {2020}}", encoding="utf-8")
+            text = _read(render_one(str(paper)))
+        text = text[text.index("By (Doe, 2020).") + 1:]
+        assert all(line in (None, shown) for line, shown in zip(lines, text)), (end, text)
+        assert text.count("Doe, J. (2020). T.") == 1, (end, text)
+
+
 def test_supplement_lists_the_sources_that_only_it_cites():
     """The reference list of the manuscript does not name them. Without such a source there is no list."""
     import tempfile

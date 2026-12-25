@@ -5,7 +5,7 @@ Returns a list of blocks that the DocxBuilder can consume directly.
 The .qmd file remains the single source of truth for content;
 this parser extracts structure without depending on Quarto.
 
-Block types: 'heading', 'paragraph', 'list_item', 'table', 'equation', 'figure', 'page_break'
+Block types: 'heading', 'paragraph', 'list_item', 'table', 'equation', 'figure', 'page_break', 'references'
 """
 from __future__ import annotations
 
@@ -453,7 +453,11 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
                 i = end
                 continue
 
-        # ::: refs block (skip)
+        # The lines ":::" are left out, "::: {#refs}" is the place of the reference list
+        if re.fullmatch(r":::+\s*\{[^}]*#refs\b.*|<div\s+id\s*=\s*[\"']?refs[\"']?\s*>(\s*</div>)?", stripped):
+            blocks.append(Block(type="references"))
+            i += 1
+            continue
         if stripped.startswith(":::"):
             i += 1
             continue

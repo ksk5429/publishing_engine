@@ -85,6 +85,7 @@ def render_supplementary(paper_name: str) -> Path:
 
     # The sources that only the supplement cites are not in the list of the manuscript
     if bib and (more := bib.get_cited_references()[in_manuscript:]):
+        b.heading("References", level=1, numbered=False)
         b.references_list(more)
 
     out_dir = paper_dir / "_output"

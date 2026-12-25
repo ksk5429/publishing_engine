@@ -149,7 +149,8 @@ _SPECIAL_SECTIONS = {
            rf"(\W+({_BESIDE}|{_INTERESTS}))*$"
            r"|^(author |financial )?disclosures?( statements?)?$"
            r"|^coi( statements?| disclosures?)?$|^interests? statements?$",
-    "references": r"^references$",
+    "references": r"^(references?( list| cited)?|list of references|(literature|works) cited|bibliograph(y|ie)"
+                  r"|r\u00e9f\u00e9rences( bibliographiques)?|literatur(verzeichnis)?|\u53c2\u8003\u6587\u732e|\ucc38\uace0 ?\ubb38\ud5cc)$",
 }
 
 
@@ -249,6 +250,20 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
             block.level = max(1, block.level - top + 1)
     blocks[:] = kept
     return taken
+
+
+def _place_of_references(blocks: list[Block]) -> tuple[Block | None, bool]:
+    """The block below which the reference list stands, and whether the authors gave the list a heading.
+
+    This is "::: {#refs}", else the heading "References", else None: the list is the end of the paper.
+    """
+    named = [block for block in blocks if len(block.text) < 100 and _special_section(block.text) == "references"]
+    marker = next((idx for idx, block in enumerate(blocks) if block.type == "references"), None)
+    if marker is None:
+        heading = next((block for block in named if block.type == "heading"), None)
+        return heading, bool(heading)
+    before = [block.type for block in blocks[:marker] if block.type != "page_break"]
+    return blocks[marker], bool(named) or before[-1:] == ["heading"]
 
 
 def _number_blocks(blocks: list[Block]) -> dict[str, dict[str, str]]:
@@ -470,21 +485,23 @@ def render_one(paper_name: str, include_figures: bool = True,
         """What stands in a section without a text of its own: the entry of the header, else a placeholder."""
         return inline(_header_statement(meta, kind)) or SHARED_BLOCKS[kind]
 
-    def references() -> None:
+    def references(has_heading: bool) -> None:
         # FIX 2: render bibliography from .bib
-        if bib:
-            b.references_list(bib.get_cited_references() or bib.get_all_references())
-        else:
+        refs = bib.get_cited_references() if bib else []
+        if refs and not has_heading:
             b.heading("References", level=1, numbered=False)
+        elif bib and not refs and has_heading:  # the paper cites nothing
+            refs = bib.get_all_references()
+        b.references_list(refs)
+
+    place, has_heading = _place_of_references(blocks)
 
     for idx, block in enumerate(blocks):
         if block.type == "heading":
             kind = _special_section(block.text)
             special.update(_kinds(block.text))
-            empty = next((below.type for below in blocks[idx + 1:] if below.type != "page_break"), "heading") == "heading"
-            if kind == "references":
-                references()
-            elif kind and empty:
+            below = (other.type for other in blocks[idx + 1:] if other.type not in ("page_break", "references"))
+            if kind and kind != "references" and next(below, "heading") == "heading":  # an empty section
                 getattr(b, kind)(statement(kind))
             else:  # the manuscript's own text follows
                 b.heading(inline(block.text), level=block.level,
@@ -537,14 +554,17 @@ def render_one(paper_name: str, include_figures: bool = True,
         elif block.type == "page_break" and 0 < idx < len(blocks) - 1:
             b.page_break()
 
+        if block is place:
+            references(has_heading)
+
     # Add end-matter if not already added by heading detection
     for kind in ("credit", "coi"):
         if kind not in special:
             getattr(b, kind)(statement(kind))
             if statement(kind) == SHARED_BLOCKS[kind]:
                 log.warning("not in the manuscript, the document has a placeholder: %s", SHARED_BLOCKS[kind])
-    if "references" not in special and bib and bib.get_cited_references():
-        references()
+    if not place:
+        references(has_heading=False)
     for cid in revision_marks or {}:
         if cid not in marks.found:
             log.warning("revision_marks.py: no phrase of %s is in the text", cid)

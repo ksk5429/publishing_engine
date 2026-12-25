@@ -1,5 +1,7 @@
 __pycache__/
 *.pyc
+*.egg-info/
+build/
 **/_output/*
 !sample/_output/manuscript_*.docx
 *.tmp

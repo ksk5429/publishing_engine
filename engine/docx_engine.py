@@ -620,7 +620,6 @@ class DocxBuilder:
         self.paragraph(text, indent=False)
 
     def references_list(self, refs: list[str]):
-        self.heading("References", level=1, numbered=False)
         for ref in refs:
             p = self.doc.add_paragraph()
             p.paragraph_format.left_indent = Inches(0.5)
