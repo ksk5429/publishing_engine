@@ -83,13 +83,15 @@ def authors_from_meta(meta: dict) -> list[dict]:
     listed = [a if isinstance(a, dict) else {"name": a}
               for a in as_list(meta.get("author") or meta.get("authors"))]
     given = [as_list(a.get("affiliation")) + as_list(a.get("affiliations")) for a in listed]
-    by_id = {str(place[key]): place
-             for places in (as_list(meta.get("affiliations")), as_list(meta.get("affiliation")), *given)
-             for place in places if isinstance(place, dict) for key in ("id", "index") if key in place}
+    known = [place for places in (as_list(meta.get("affiliations")), as_list(meta.get("affiliation")), *given)
+             for place in places if isinstance(place, dict)]
+    # A second author can have the id alone: the longest entry with this id has the name
+    by_id = {str(place[key]): place for place in sorted(known, key=len) for key in ("id", "index") if key in place}
 
     def named(place) -> list:
         """The affiliations that an entry names, else the entry itself."""
-        keys = [str(place.get("ref"))] if isinstance(place, dict) else re.split(r"\s*,\s*", str(place))
+        keys = ([str(place.get("ref", place.get("id")))] if isinstance(place, dict)
+                else re.split(r"\s*,\s*", str(place)))
         return [by_id[key] for key in keys] if all(key in by_id for key in keys) else [place]
 
     def one_line(place) -> str:

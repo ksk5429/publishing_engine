@@ -895,7 +895,7 @@ affiliations:
     text = _render("Text.", header="""title: Mini
 authors:
   - {name: Ann One, affiliation: "1, 2"}
-  - {name: Bo Two, affiliation: 2}
+  - {name: Bo Two, affiliation: [{id: 2}]}
   - {name: Cy Three, affiliation: "Lab 1, Example City"}
 affiliations:
   - {name: Example Lab, index: 1}
