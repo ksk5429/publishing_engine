@@ -1358,6 +1358,27 @@ def test_values_stay_as_they_are_typed():
         assert 'Submission of "Mini"' in text and "In 2026 at {place}." in text and "EditorJournal X" in text, text
 
 
+def test_every_sentence_of_a_reviewer_is_kept_or_named():
+    """Only a line without other words is a heading, and an ID may have a full stop behind it."""
+    import tempfile
+    from unittest import TestCase
+    from render_response import parse_comments
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "Reviewers_Comments.txt"
+        path.write_text("COMMENTS ON THE PAPER\n\nReviewer #1: The paper is good.\nMore of it.\nR1.1: One, as\n"
+                        "Reviewer 2 also says, unclear.\nR1.2. Two.\nR1.3a - Three\nR1.4\nFour, see R1.1.\nTable 1.2 is new.\n"
+                        "Reviewer #2 (Comments to the Author):\nR2.1: One.\nREVIEWER 3: Major comments\nR3.1) One.\nR3.1: Two.\n",
+                        encoding="utf-8")
+        with TestCase().assertLogs("response", "WARNING") as logs:
+            items = parse_comments(path)
+    assert [(item["reviewer"][-1], item["id"], item["comment"]) for item in items] == [
+        ("1", "R1.1", "One, as Reviewer 2 also says, unclear."), ("1", "R1.2", "Two."), ("1", "R1.3a", "Three"),
+        ("1", "R1.4", "Four, see R1.1. Table 1.2 is new."), ("2", "R2.1", "One."), ("3", "R3.1", "One."),
+        ("3", "R3.1", "Two.")], items
+    assert "Reviewer #1: The paper is good. (and 1 more lines)" in logs.output[0], logs.output
+    assert "several comments have the ID R3.1" in logs.output[1] and len(logs.output) == 2, logs.output
+
+
 def test_files_that_are_not_utf8_are_named():
     """A text from an e-mail, saved by an editor of Windows with a typographic apostrophe."""
     import tempfile

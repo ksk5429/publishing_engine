@@ -72,41 +72,50 @@ def _add_left_border(cell, color="1565C0", sz="18"):
     tc_pr.append(borders)
 
 
+# A line such as "Reviewer #1", "Reviewer 2 (Comments to the Author):" or "Reviewer #1: Major comments"
+_REVIEWER = re.compile(r"Reviewer\s*#?\s*\d+(?!\w)(.*)", re.IGNORECASE)
+_BESIDE_REVIEWER = re.compile(r"[\s:.\u2013\u2014-]*\(?((general|major|minor|specific|main|further|additional)\s)*"
+                              r"((comments?|remarks?|reports?|review)(\s(to|for)\s(the\s)?(authors?|editors?))?)?[\s:.)]*",
+                              re.IGNORECASE)
+# The ID of a comment, with or without a sign behind it: "R1.2:", "R1.2.", "R1.2 -" or "R1.2a"
+_COMMENT_ID = re.compile(r"(R(\d+)\.\d+[a-z]?)(?!\w|\.\d)[\s:.)\u2013\u2014-]*(.*)")
+
+
 def parse_comments(txt_path: Path) -> list[dict]:
-    """Parse reviewer comments from a text file into structured items."""
-    text = read_text(txt_path)
-    items = []
-    current_reviewer = ""
+    """Parse reviewer comments from a text file into structured items.
+
+    The number of the reviewer is that in the ID of the comment.
+    """
+    items: list[dict] = []
     comment = None  # the one that the next line goes on with
+    begun = False  # what stands above the first reviewer is a title
     left_out = []
 
-    for line in text.split("\n"):
+    for line in read_text(txt_path).split("\n"):
         line = line.strip()
         if not line or line.startswith("="):
             continue
-        # Detect reviewer header
-        m = re.match(r"Reviewer\s*#?(\d+)", line, re.IGNORECASE)
-        if m:
-            current_reviewer = f"Reviewer #{m.group(1)}"
+        beside = _REVIEWER.match(line)
+        begun = begun or bool(beside)
+        if beside and _BESIDE_REVIEWER.fullmatch(beside[1]):
             comment = None
-            continue
-        # Detect comment ID
-        m = re.match(r"(R\d+\.\d+)[:\s]+(.*)", line)
-        if m:
-            comment = {
-                "reviewer": current_reviewer,
-                "id": m.group(1),
-                "comment": m.group(2).strip(),
-            }
+        elif m := _COMMENT_ID.match(line):
+            comment = {"reviewer": f"Reviewer #{m[2]}", "id": m[1], "comment": m[3]}
             items.append(comment)
-        elif comment:
-            comment["comment"] += " " + line
-        elif current_reviewer:
+        elif beside and beside[1].lstrip().startswith(":"):  # "Reviewer #1: The paper is good."
+            comment = None
+            left_out.append(line)
+        elif comment:  # also a sentence that begins with "Reviewer 2 also says"
+            comment["comment"] = f"{comment['comment']} {line}".strip()
+        elif begun:
             left_out.append(line)
 
     if left_out or not items:
-        log.warning('%s: text without the ID of a comment, such as "R1.1:", is left out: %s',
-                    txt_path.name, (left_out or ["all of it"])[0])
+        log.warning('%s: text without the ID of a comment, such as "R1.1:", is left out: %s%s', txt_path.name,
+                    (left_out or ["all of it"])[0], f" (and {len(left_out) - 1} more lines)" if left_out[1:] else "")
+    ids = [item["id"] for item in items]
+    if twice := sorted({cid for cid in ids if ids.count(cid) > 1}):
+        log.warning("%s: several comments have the ID %s, they get the same answer", txt_path.name, ", ".join(twice))
     return items
 
 
