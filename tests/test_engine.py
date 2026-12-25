@@ -606,6 +606,13 @@ $$ {#eq-long-name}
     assert any(line.startswith("[Fig. 2. The result.") for line in text)
 
 
+def test_sections_that_begin_with_two_signs():
+    """Their numbers are 1, 2, 3, not 0.1, 0.2, 0.3."""
+    text = _render("## One\n\nSee @sec-three.\n\n### Two\n\nText\n\n## Three {#sec-three}\n\nText")
+    assert [line for line in text if line[-3:] in ("One", "Two", "ree")] == ["1. One", "1.1. Two", "2. Three"]
+    assert "See Section 2." in text
+
+
 def test_table_captions():
     """As in Pandoc: a caption stands above or below its table and may go over several lines."""
     import tempfile
@@ -1123,6 +1130,7 @@ def run_all():
         test_revised_text_is_marked,
         test_phrases_can_be_copied_from_the_source,
         test_numbers_and_cross_references,
+        test_sections_that_begin_with_two_signs,
         test_table_captions,
         test_figures_stand_alone,
         test_text_beside_other_blocks,

@@ -132,7 +132,7 @@ bibliography: references.bib
 ---
 ```
 
-Labels are written as in Quarto: `{#fig-setup}`, `{#tbl-params}`, `{#eq-energy}`, `{#sec-methods}`. The caption of a table is a line such as `: Soil layers. {#tbl-params}` above or below it.
+Labels are written as in Quarto: `{#fig-setup}`, `{#tbl-params}`, `{#eq-energy}`, `{#sec-methods}`. The caption of a table is a line such as `: Soil layers. {#tbl-params}` above or below it. Sections can begin with `#` or, in the whole paper, with `##`.
 
 ## Limits
 

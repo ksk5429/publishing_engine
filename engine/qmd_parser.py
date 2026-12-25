@@ -268,6 +268,12 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
         for text in (block.text, *block.headers, *(cell for row in block.rows for cell in row)):
             if picture := re.search(r"!\[.*?\]\(.{0,60}", LITERAL.sub("", text)):
                 log.warning("a picture that does not stand alone is printed as text: %s", picture[0])
+    # A paper whose sections all begin with "##" has them on the first level
+    headings = [block for block in blocks if block.type == "heading"]
+    top = min((block.level for block in headings), default=1)
+    for block in headings:
+        block.level -= top - 1
+
     return meta, blocks
 
 
