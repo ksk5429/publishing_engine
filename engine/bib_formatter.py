@@ -144,7 +144,12 @@ def _full_name(person) -> str:
 
 
 def _whole(person) -> Person:
-    """A name that biblatex writes in parts: "family=Vries, given=Jan, prefix=de, useprefix=true"."""
+    """A name that biblatex writes in parts: "family=Vries, given=Jan, prefix=de, useprefix=true".
+
+    One without a family name, as in "{, R Core Team}", is a whole.
+    """
+    if not person.prelast_names + person.last_names:
+        return Person("{" + str(person) + "}")
     parts = dict(re.findall(r"([\w-]+)=(.*?)(?=,? [\w-]+=|$)", str(person)))
     if "family" not in parts:
         return person
@@ -157,8 +162,8 @@ def _whole(person) -> Person:
 def _authors(entry) -> list[Person]:
     """The authors of a source. If it names none: its editors, else the institution behind it."""
     for role in ("author", "editor"):
-        if entry.persons.get(role):
-            return [_whole(person) for person in entry.persons[role]]
+        if persons := [_whole(person) for person in entry.persons.get(role, []) if str(person)]:
+            return persons
     body = entry.fields.get("institution") or entry.fields.get("organization")
     return [Person("{" + body + "}")] if body else []
 

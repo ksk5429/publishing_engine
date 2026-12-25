@@ -58,11 +58,11 @@ log = logging.getLogger("render_paper")
 
 
 # Text in which nothing is Markdown: a formula, a code span, an environment of LaTeX, a table in HTML, a sign such
-# as "&mu;", a sign or a space behind a backslash, and a web address, where an "@" is no citation. "\," is the thin
-# space of LaTeX, as in "5\,kN". An address may have brackets in it, as in ".../Spin_(physics)"
+# as "&mu;", a sign or a space behind a backslash, the stars of "0.45^***^", and a web address, where an "@" is no
+# citation. "\," is the thin space of LaTeX, as in "5\,kN". An address may have brackets in it, as in ".../Spin_(physics)"
 _NOT_IN_ADDRESS = r"\s<>()\[\]{}\\*$`\"|\u2014\u3000-\u303f\uff00-\uffef"
 _LITERAL = re.compile(LITERAL.pattern + r"|\\begin\{(?P<env>\w+\*?)\}.*?\\end\{(?P=env)\}|<table\b.*?</table>"
-                      r"|(?P<entity>&(?:#\d+|#[xX][\da-fA-F]+|[A-Za-z][A-Za-z\d]*);)|\\(?P<sign>[^\w\s]|[_ ])"
+                      r"|(?P<entity>&(?:#\d+|#[xX][\da-fA-F]+|[A-Za-z][A-Za-z\d]*);)|\\(?P<sign>[^\w\s]|[_ ])|\^[\w,]*\*+[\w,]*\^"
                       rf"|https?://(?:(?![;,]@)[^{_NOT_IN_ADDRESS}]|\([^\s()]*\))*"
                       rf"(?:[^{_NOT_IN_ADDRESS}.,;:!?_]|\([^\s()]*\))")
 _SPAN = re.compile(rf"(?<!!)\[([^\[\]]*)\]({ATTRIBUTES})")  # words with attributes, such as [mice]{.pkg}
@@ -489,7 +489,7 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
     for idx, block in enumerate(blocks):  # what stands below the next heading is no text of this one, if that heading is taken out
         block.empty = _is_empty(blocks, idx)
     taken: dict[str, list[str]] = {"abstract": [], "highlights": [], "ai_disclosure": []}
-    kept, kind = [], ""
+    kept, kind, box = [], "", 0  # the number of a box that is left out
     for block in blocks:
         if block.type == "heading" and not block.in_box:
             if kind in ("abstract", "highlights") and not taken[kind]:
@@ -499,7 +499,7 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
                 log.warning('a second section "%s" stays in the paper', block.text)
                 kind = ""
         elif block.in_box and (kind in ("abstract", "highlights") or kind == "ai_disclosure" and not _ON_AI.fullmatch(block.text)
-                               and (taken[kind] or _begins_statement(f"{block.text}: "))):
+                               and (taken[kind] and block.in_box != box or _begins_statement(f"{block.text}: "))):
             log.warning('the box "%s" stays in the paper, with the text below it: it ends the section "%s"', block.text, kind.replace("_", " "))
             kind = ""
         elif block.type == "references" or kind == "ai_disclosure" and _begins_statement(block.text) \
@@ -511,6 +511,7 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
             taken[kind].append(block.text or block.caption or block.type)
         elif block.in_box:  # any other one ends the section
             log.warning('the box "%s" is left out, it belongs to the section that declares the use of generative AI', block.text)
+            box = block.in_box
         elif block.text and block.type != "heading":  # an abstract can have numbered points
             in_front = f"{block.label} " if kind == "abstract" and block.label not in ("", "\u2022") else ""
             taken[kind].append(in_front + block.text)
@@ -520,7 +521,9 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
             log.warning('the %s below the heading "%s" stands behind the title page: %s', block.type, kind,
                         (block.caption or block.latex)[:60])
             kept.append(block)
-    named = {m["label"] for block in kept for m in _REFERENCE.finditer(block.text)}
+    # A file name can stand for the label of a figure, unless another one has it
+    named = ({m["label"] for block in kept for m in _REFERENCE.finditer(block.text) if m["kind"].lower() == "fig"}
+             - {block.label for block in kept if block.type == "figure"})
     top = min((block.level for block in kept if block.type == "heading" and not block.kinds), default=1)
     for block in kept:
         if block.type == "heading":
@@ -536,9 +539,9 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
 
 # A number that the authors typed in front of a heading or a caption: "2.1 Site", "**Figure 3:** The pile", "Table S2.1. *E. coli*"
 _TYPED_HEADING = re.compile(r"([\s*_]*)(\d{1,2}(?:\.\d{1,2})*)([.):]?)\s+(?=\S)")
-_TYPED_CAPTION = re.compile(r"([*_]*)(?:(?:suppl?(?:ement(?:ary|al)?)?\.?|supporting|appendix|extended data|SI)\s+)?(?:fig(?:ure)?|tab(?:le)?|\uadf8\ub9bc|\ud45c)\.?\s*"
-                            r"((?:[A-Z]{1,2}[.-]?)?\d{1,3}(?:[.-]\d{1,3})*[a-z]?)(\1)?"
-                            r"(?:\s*[.:|](?!\d)(\1)?|\s+[\u2013\u2014-]\s|\s*$|(?<=[\d*])(?=\s+(?-i:[^\W\d_a-z]|\()))\s*", re.IGNORECASE)
+_TYPED_CAPTION = re.compile(r"([*_]+)?(?:(?:suppl?(?:ement(?:ary|al)?)?\.?|supporting|appendix|extended data|SI)\s+)?(?:fig(?:ure)?|tab(?:le)?|\uadf8\ub9bc|\ud45c)\.?\s*"
+                            r"((?:[A-Z]{1,2}[.-]?)?\d{1,3}(?:[.-]\d{1,3})*[a-z]?)(\1|(?(1)[*_]*))"
+                            r"(?:\s*[.:|](?!\d)(\1|(?(1)[*_]*))|\s+[\u2013\u2014-]\s|\s*$|(?<=[\d*_])(?=\s+(?-i:[^\W\d_a-z]|\()))\s*", re.IGNORECASE)
 
 
 def drop_typed_numbers(blocks: list[Block]) -> None:
@@ -561,7 +564,8 @@ def drop_typed_numbers(blocks: list[Block]) -> None:
                 continue
             block.text = m[1] + block.text[m.end():]
         elif m := _TYPED_CAPTION.match(block.caption) if block.type != "equation" else None:
-            block.caption = ("" if m[3] or m[4] else m[1]) + block.caption[m.end():]
+            closed = (m[3] + (m[4] or ""))[::-1]  # "***Figure 1.** The pile*": of three stars one goes on
+            block.caption = (m[1] or "").removesuffix(closed) + block.caption[m.end():]
         else:
             continue
         if m[2] != number:

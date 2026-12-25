@@ -418,7 +418,12 @@ def test_sources_without_an_author():
             ("(Doe, 2020)", "Doe, J. (Ed.) (2020). A book."),
         "@techreport{k, title = {A rule}, institution = {Office of Soils, Rocks \\& {Sand}}, year = {2020}}":
             ("(Office of Soils, Rocks & Sand, 2020)", "Office of Soils, Rocks & Sand (2020). A rule."),
-        "@misc{k, title = {No author}}": ("(?, ?)", "(?). No author.")}
+        "@misc{k, title = {No author}}": ("(?, ?)", "(?). No author."),
+        # A name without a family name is a whole one, and nothing in front of "and" is no author
+        "@misc{k, title = {R}, author = {, R Core Team}, year = {2022}}": ("(R Core Team, 2022)", "R Core Team (2022). R."),
+        "@misc{k, title = {C}, author = {, and Van Calster, Ben and Roe, Max}, year = {2019}}":
+            ("(Van Calster and Roe, 2019)", "Van Calster, B., Roe, M. (2019). C."),
+        "@misc{k, title = {C}, author = {,}, institution = {Office}, year = {2019}}": ("(Office, 2019)", "Office (2019). C.")}
     with tempfile.TemporaryDirectory() as tmp:
         bib_path = Path(tmp) / "refs.bib"
         for entry, (citation, reference) in entries.items():
@@ -665,14 +670,17 @@ def test_affiliations_in_unusual_forms():
     """The form of an entry says whether it is an id. An affiliation that is not in the header is named."""
     for places, named, expected, message in (
             ("[Lab A, Lab B]", ["2", "'1,2'"], [["Lab B"], ["Lab A", "Lab B"]], ""),
-            ("[Lab A, Lab B]", ["~", "~"], [[], []], "no author names one of the affiliations in the header: Lab A"),
-            ("[{name: Lab A}, {name: Lab B}]", ["~"] * 2, [[], []], "no author names one of the affiliations in the header: Lab A"),
+            ("[Lab A, Lab B]", ["~", "~"], [[], []], "not printed, because no author names them: 2 affiliations of the header, the first one is Lab A"),
+            ("[{name: Lab A}, {name: Lab B}]", ["~"] * 2, [[], []], "because no author names them: 2 affiliations"),
+            ("[Lab A, Lab B, Lab C]", ["3", "1"], [["Lab C"], ["Lab A"]], "1 affiliations of the header, the first one is Lab B"),
+            ("[{id: a, name: Lab A}, {id: b, name: Lab B, city: Town}]", ["{ref: a, department: Dep}", "Lab C"], [["Dep, Lab A"], ["Lab C"]], "the first one is Lab B, Town"),
             ("[{id: 'a,b', name: Lab AB}, {id: a, name: Lab A}]", ["'a,b'", "a"], [["Lab AB"], ["Lab A"]], ""),
-            ("[{id: a, name: Lab A}]", ["'a, Lab in Town'", "'x, y'"], [["a, Lab in Town"], ["x, y"]], ""),
+            ("[{id: a, name: Lab A}]", ["'a, Lab in Town'", "'x, y'"], [["a, Lab in Town"], ["x, y"]], "the first one is Lab A"),
             ("[{id: a, name: Lab A}]", ["{ref: b}", "{country: Korea}"], [[], ["Korea"]], "an affiliation of A B is not in the header: b"),
             ("[{id: a, name: Lab A}]", ["{ref: b, city: Town}", "a"], [["Town"], ["Lab A"]], "an affiliation of A B is not in the header: b"),
             ("[{id: a, name: Lab A}]", ["{ref: a, city: Town, floor: 3}", "a"], [["Lab A, Town"], ["Lab A"]], "not printed: floor: 3"),
-            ("[{id: u, name: Uni X}, {id: u, city: Town}]", ["{ref: u}", "{ref: u, department: Dep}"], [["Uni X"], ["Dep, Uni X"]], ""),
+            ("[{id: a, name: Lab A, city: Oslo}]", ["{ref: a, address: Road 1}", "{ref: a, city: Town}"], [["Lab A, Road 1, Oslo"], ["Lab A, Town"]], ""),
+            ("[{id: u, name: Uni X}, {id: u, city: Town}]", ["{ref: u}", "{ref: u, department: Dep}"], [["Uni X"], ["Dep, Uni X"]], "the first one is Town"),
             ("~", ["{id: 1, city: Town}", "1"], [["Town"], ["Town"]], "")):
         authors = ", ".join(f"{{name: {name}, affiliation: {place}}}" for name, place in zip(("A B", "C D"), named))
         found, log = _authors(f"author: [{authors}]\naffiliations: {places}")
@@ -1459,6 +1467,46 @@ def _parts(body, header="title: Mini", **files):
     return [line for line in text[start:text.index("CRediT Authorship Contribution Statement")] if line]
 
 
+def test_a_block_with_the_label_of_a_figure_or_a_table():
+    """As in Quarto the last paragraph of "::: {#fig-a}" is the caption. Pictures without captions are one figure."""
+    import tempfile
+    from render_figures_tables import render_figures_tables
+    a, b, table = "![](a.png)", "![](x.png)", "| A |\n|---|\n| 1 |"
+    for kind, inside, printed in (
+            ("fig", f"{a}\n\nThe **pile**\nin sand.", ["[Fig. 1 placeholder: a.png]", "Fig. 1. The pile in sand.", "Fig. 1"]),
+            ("fig", f"{a}\n\nA note.\n\nThe pile.", ["[Fig. 1 placeholder: a.png]", "Fig. 1. The pile.", "A note.", "Fig. 1"]),
+            ("fig", f"::: {{layout-ncol=2}}\n{b}\n\n{a}\n:::\n\nTwo piles.", ["[placeholder: x.png]", "[Fig. 1 placeholder: a.png]", "Fig. 1. Two piles.", "Fig. 1"]),
+            # Captions and labels of their own stay, and a text in front of a picture is none
+            ("fig", "![Own](a.png)", ["[Fig. 1 placeholder: a.png]", "Fig. 1. Own", "Fig. 1"]),
+            ("fig", "![Own](a.png)\n\nMore.", ["[Fig. 1 placeholder: a.png]", "Fig. 1. Own", "More.", "Fig. 1"]),
+            ("fig", "![](a.png){#fig-b}\n\nMore.", ["[Fig. 1 placeholder: a.png]", "Fig. 1. ", "More.", "Fig. ?"]),
+            ("fig", "![One](a.png)\n\n![Two](b.png)\n\nBoth.", ["[Fig. 1 placeholder: a.png]", "Fig. 1. One", "[Fig. 2 placeholder: b.png]", "Fig. 2. Two", "Both.", "Fig. ?"]),
+            ("fig", "![](a.png){#fig-b}\n\n![](c.png)\n\nBoth.", ["[Fig. 1 placeholder: a.png]", "Fig. 1. ", "[placeholder: c.png]", "Both.", "Fig. ?"]),
+            ("fig", f"{a}\n\nOne.\n\n{b}\n\nTwo.\n\nBoth.", ["[placeholder: a.png]", "One.", "[Fig. 1 placeholder: x.png]", "Fig. 1. ", "Two.", "Both.", "Fig. 1"]),
+            ("fig", f"The pile.\n\n{a}", ["The pile.", "[Fig. 1 placeholder: a.png]", "Fig. 1. ", "Fig. 1"]),
+            ("fig", "Only a text.", ["Only a text.", "Fig. ?"]),
+            # and neither is the end of a block inside
+            ("fig", f"{a}\n\nThe pile.\n\n::: {{.notes}}\nn = 5.\n:::", ["[Fig. 1 placeholder: a.png]", "Fig. 1. ", "The pile.", "n = 5.", "Fig. 1"]),
+            ("fig", f"{a}\n\nThe pile.\n\n<div>\n\nn = 5.\n\n</div>", ["[Fig. 1 placeholder: a.png]", "Fig. 1. ", "The pile.", "<div>", "n = 5.", "</div>", "Fig. 1"]),
+            ("fig", f"<center>\n\n{a}\n\n</center>\nThe pile.", ["<center>", "[Fig. 1 placeholder: a.png]", "Fig. 1. </center> The pile.", "Fig. 1"]),
+            ("tbl", f"{table}\n\nThe loads. {{.hover .sm}}", ["Table 1. The loads.", "A", "1", "Table 1"]),
+            ("tbl", f"{table}\n\n: Own\n\nA note.", ["Table 1. Own", "A", "1", "A note.", "Table 1"]),
+            ("tbl", f"{table}\n\n{table}\n\nAll loads.", ["Table 1. All loads.", "A", "1", "A", "1", "Table 1"])):
+        body = f"Above.\n\n::: {{#{kind}-x}}\n{inside}\n:::\n\n@{kind}-x"
+        assert _parts(body) == ["Above.", *printed], (inside, _parts(body))
+    # What stands behind the block belongs to the next table
+    text = _parts(f"::: {{#tbl-x}}\n{table}\n\n{table}\n\nAll loads.\n:::\n\n: Next\n\n{table}")
+    assert text == ["Table 1. All loads.", "A", "1", "A", "1", "Table 2. Next", "A", "1"], text
+    # The numbers of Quarto count a block without a picture. The log names it
+    text, log = _log(f"::: {{#fig-x}}\nIt follows.\n:::\n\n::: {{#tbl-y}}\n{a}\n:::\n\n::: {{#fig-z}}\n![One](a.png)\n\n![Two](b.png)\n:::")
+    assert "Fig. 2. Two" in text and "3 blocks with a label have no number" in log and ": fig-x, tbl-y, fig-z\n" in log, (text, log)
+    text, log = _log(f"::: {{#fig-x .column-page}}\n{a}\n\nThe pile.\n:::\n\n::: {{.column-page}}\nA text.\n:::\n\n::: {{#fig-y}}\n![Two](b.png){{#fig-y}}\n:::")
+    assert "Fig. 1. The pile." in text and "have no number" not in log, (text, log)
+    with tempfile.TemporaryDirectory() as tmp:
+        text = _read(render_figures_tables(str(_mini_paper(tmp, f"---\ntitle: Mini\n---\n\n::: {{#fig-a}}\n{a}\n\nThe pile.\n:::\n"))))
+    assert "Fig. 1. The pile." in text, text
+
+
 def test_cross_references_in_every_form():
     """As in Quarto "[-@fig-a]" is the number alone. So is a reference behind a word of its own."""
     paper = ("# Aim\n\n## Site {#sec-site}\n\n![One](a.png){#fig-a}\n\n![Two](b.png){#fig-b.1}\n\n$$ E = m $$ {#eq-e}\n\n"
@@ -1487,15 +1535,15 @@ def test_pictures_and_tables_without_a_caption_have_no_number():
     from render_figures_tables import render_figures_tables
     body = ("![](logo.png)\n\n![The map](b.png){#fig-map}\n\n![](fig_map.png)\n\n![](fig_soil.png)\n\n| A |\n|---|\n| 1 |\n\n"
             "| B |\n|---|\n| 2 |\n\n: Loads {#tbl-loads}\n\nSee @fig-map, @fig-soil and @tbl-loads.")
-    expected = ["[placeholder: logo.png]", "[Fig. 1 placeholder: b.png]", "Fig. 1. The map", "[Fig. 2 placeholder: fig_map.png]",
-                "Fig. 2. ", "[Fig. 3 placeholder: fig_soil.png]", "Fig. 3. ", "A", "1", "Table 1. Loads", "B", "2",
-                "See Fig. 1, Fig. 3 and Table 1."]
+    expected = ["[placeholder: logo.png]", "[Fig. 1 placeholder: b.png]", "Fig. 1. The map", "[placeholder: fig_map.png]",
+                "[Fig. 2 placeholder: fig_soil.png]", "Fig. 2. ", "A", "1", "Table 1. Loads", "B", "2",
+                "See Fig. 1, Fig. 2 and Table 1."]
     text = _parts(body)
     assert text == expected, text
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         text = _read(render_figures_tables(str(_mini_paper(tmp, f"---\ntitle: Mini\n---\n\n{body}\n"))))
-    assert [line for line in text if line][-12:] == expected[:-1], text
+    assert [line for line in text if line][-11:] == expected[:-1], text
 
 
 def test_numbers_that_the_authors_typed():
@@ -1508,6 +1556,7 @@ def test_numbers_that_the_authors_typed():
     assert '3 numbers' in log and '"4." is 2, "Figure 6." is 1, "Table S1:" is 1' in log, log
     # Stars of the title, a number in parts, and one without a sign behind it
     for typed, printed in (("Table S1. *E. coli* in sand", "E. coli in sand"), ("**Table S1**: **Soil** layers", "Soil layers"), ("__Table 7.__ Loads", "Loads"), ("**Table 2.** *E. coli*", "E. coli"),
+                           ("***Table 2.** Loads in sand*", "Loads in sand"), ("**_Table 2_**: Loads", "Loads"), ("Table 1* Loads", "Table 1* Loads"),
                            ("Table S2.1: Loads", "Loads"), ("Supplementary Table A.3. Loads", "Loads"), ("Suppl. Table SI-1 | Loads", "Loads"), ("Table 2-1: Loads", "Loads"),
                            ("Table 12 Average loads", "Average loads"), ("**Table 5.1** Loads", "Loads"), ("Table 1 (a) Loads", "(a) Loads"), ("Table 3D Loads", "Table 3D Loads"),
                            ("Table 3 cm piles", "Table 3 cm piles"), ("Table 1.5 m piles", "Table 1.5 m piles")):
@@ -1542,6 +1591,8 @@ def test_signs_and_environments_outside_of_formulas():
             (r"\begin{tabular}{l}a_1 * b_2 * \\ **c** & $x$\end{tabular}", r"\begin{tabular}{l}a_1 * b_2 * \\ **c** & $x$\end{tabular}"),
             ("<table><tr><td>0.5** _a_</td></tr></table>", "<table><tr><td>0.5** _a_</td></tr></table>"),
             ("**Limits: ** We drove **12 piles ** in **sand**, A ** B", "Limits: We drove 12 piles in sand, A ** B"),
+            ("Wages rise (0.45^***^), hours fall (0.12^**^). ^*^ p < 0.1, ^a,*^ p < 0.05, ^*b*^ p < 0.01",
+             "Wages rise (0.45^***^), hours fall (0.12^**^). ^*^ p < 0.1, ^a,*^ p < 0.05, ^b^ p < 0.01"),
             ("Mail a@_b_c and _this_.", "Mail a@_b_c and this."),
             ("Fill in ___, ___, and ___ or ____ and ______: ___this___ is _a_b_ and __c__.",
              "Fill in ___, ___, and ___ or ____ and ______: this is a_b and c."),
@@ -2096,8 +2147,17 @@ def test_the_title_of_a_box_begins_no_section():
     assert 'the box "Appendix A: Interviews" stays in the paper, with the text below it: it ends the section "ai disclosure"' in log, log
     for title, stays in (("The prompts that we used (2)", False), ("Chat with ChatGPT", False), ("Data and prompt availability", True), ("Ethics statement on AI", True), ("Tools", True)):
         assert (title in _render("# Aim\n\nA.\n\n" + ai % title)) == stays, title
+    # Its first heading counts for the whole box, also for tabs, and the statement goes on below it. A next box has a title of its own
+    for box in ("::: {.callout-note title=\"Prompts used in this study\"}\n### Editing\n\nD.\n\n:::: {.small}\n### Coding\n\nE.\n::::\n:::",
+                "::: {.panel-tabset}\n## Prompt A\n\nD.\n\n## Prompt B\n\nE.\n:::"):
+        text, log = _log(f"# Aim\n\nA.\n\n# Declaration of generative AI\n\nWe used it.\n\n{box}\n\nWe read it all.\n\n::: {{.callout-note title=\"Interviews\"}}\nF.\n:::")
+        assert text[text.index("A."):][:3] == ["A.", "Interviews", "F."] and log.count("is left out, it belongs to") in (2, 3), (text, log)
+    text = _render("# Aim\n\nA.\n\n# Declaration of generative AI\n\n::: {.callout-note title=\"Declarations\"}\n## Tools\n\nB.\n\n## Conflict of interest\n\nNone.\n:::")
+    assert text[text.index("A."):][:3] == ["A.", "Conflict of interest", "None."] and "Declaration of Competing Interests" not in text, text
     text, log = _log("# Aim\n\nA.\n\n# Declaration of generative AI\n\n::: {.callout-note title=\"Declaration\"}\nWe used it.\n:::")
     assert not {"Declaration", "We used it."} & {*text} and 'the box "Declaration" is left out' in log, (text, log)
+    text, log = _log("# Aim\n\nA.\n\n# Declaration of generative AI\n\n::: {.callout-note title=\"Data availability\"}\nAt Zenodo.\n:::")
+    assert "At Zenodo." in text and 'the box "Data availability" stays in the paper' in log, (text, log)
     text = _render("# Aim\n\nA.\n\n# Declaration of generative AI\n\n::: {.callout-note title=\"Conflict of interest\"}\nNone.\n:::")
     assert text[text.index("Conflict of interest") + 1] == "None." and "Declaration of Competing Interests" not in text, text
     # Its title can be that of a statement
@@ -2560,6 +2620,13 @@ def test_the_corresponding_author_is_the_one_that_is_named():
             ("author: [Jane Doe, Jim Doe]\ncorrespondence: doe@x.org", ["Jane Doe, Jim Doe"], "the corresponding one: doe@x.org"),
             ("author: [Jane Doe, Bin Li]\ncorrespondence: li@x.org", ["Jane Doe, Bin Li *", "* Corresponding author: li@x.org"], ""),
             ("author: [J. Doe, Jane Roe]\ncorrespondence: j@x.org", ["J. Doe, Jane Roe"], "the corresponding one: j@x.org"),
+            ("author: [Mary Adams, Hao Ma]\ncorrespondence: ma3210@x.org", ["Mary Adams, Hao Ma"], "the corresponding one: ma3210@x.org"),
+            ("author: [Jane Doe, Eve M. Roe]\ncorrespondence: me@x.org", ["Jane Doe, Eve M. Roe"], "the corresponding one: me@x.org"),
+            # It can be made of the first of two family names
+            ("author: [Juan Carlos Martinez Lopez, Julia Perez Martinez]\ncorrespondence: juan.martinez@x.org",
+             ["Juan Carlos Martinez Lopez *, Julia Perez Martinez", "* Corresponding author: juan.martinez@x.org"], ""),
+            ("author: [Juan Martinez Lopez, Julia Perez Martinez]\ncorrespondence: jmartinez@x.org",
+             ["Juan Martinez Lopez, Julia Perez Martinez"], "the corresponding one: jmartinez@x.org"),
             ("author: [Jane Doe and Bo Roe, Max Miller]\ncorrespondence: roe@x.org", ["Jane Doe and Bo Roe, Max Miller"], "the corresponding one: roe@x.org"),
             ("author: ['???', Jane Doe]\ncorrespondence: office@x.org", ["???, Jane Doe"], "the corresponding one: office@x.org"),
             ("author: [Jane Doe, Richard Roe]\ncorrespondence: Jane Doe; Roe", ["Jane Doe *, Richard Roe"], "not in the document: Jane Doe; Roe"),
@@ -2938,6 +3005,22 @@ def test_the_head_of_a_cover_letter():
             ("Dear Editor,\n\nSubject: Our paper\n\nOne.", [today, "Dear Editor,", "Subject: Our paper", "One."]),
             ("Dear Editor,\n\nWe sent it to you on the\n12 May 2026.", [today, re_mini, "Dear Editor,", "We sent it to you on the 12 May 2026."]),
             ("Dear Editor,\n\nOne.\n\n**Date:** 12 May 2026", [re_mini, "Dear Editor,", "One.", "**Date:** 12 May 2026"]),
+            # The date can be the first line, but not a part of the text or of the subject
+            ("20 December 2026\nPat Roe\nLab A\n\nOne.", ["Dear Editor,", re_mini, "20 December 2026\nPat Roe\nLab A", "One."]),
+            ("Thank you for the review of our manuscript, which we received on\n12 October 2026.\n\nTwo.",
+             [today, "Dear Editor,", re_mini, "Thank you for the review of our manuscript, which we received on 12 October 2026.", "Two."]),
+            ("Subject: Our answer to the comments that we received on\n12 October 2026\n\nDear Editor,",
+             [today, "Subject: Our answer to the comments that we received on\n12 October 2026", "Dear Editor,"]),
+            ("Re: Manuscript 12\nDear Members of the Editorial Board\n\nOne.", [today, "Re: Manuscript 12\nDear Members of the Editorial Board", "One."]),
+            # Without a salutation it stands above the first text, below the letter, or alone
+            *((f"{above}\n\nWe submit our manuscript.", ["Dear Editor,", re_mini, above, "We submit our manuscript."]) for above in (
+                "Pat Roe\nUniversity of X\n20 December 2026", "Cover letter\n20 December 2026", "From: Pat Roe\nDate: 20 December 2026")),
+            ("Manuscript: Scour around piles in sand under waves and currents, results of forty flume tests\nDate: 20 December 2026\n\nOne.",
+             ["Dear Editor,", re_mini, "Manuscript: Scour around piles in sand under waves and currents, results of forty flume tests\nDate: 20 December 2026", "One."]),
+            ("We submit our manuscript.\n\nFirst version\n20 December 2026\n\nOne.", [today, "Dear Editor,", re_mini, "We submit our manuscript.", "First version\n20 December 2026", "One."]),
+            ("Dear Editor,\n\nFirst version\n20 December 2026\n\nOne.", [today, re_mini, "Dear Editor,", "First version\n20 December 2026", "One."]),
+            ("To the Editor-in-Chief,\n\nWe hope that the paper fits to the\nEsteemed Journal, as the first one did.",
+             [today, re_mini, "To the Editor-in-Chief,", "We hope that the paper fits to the Esteemed Journal, as the first one did."]),
             # The address can begin like a salutation
             ("To the Editor-in-Chief,\nJournal X\n\n20 December 2026\n\nDear Dr. Smith,\n\nOne.",
              ["To the Editor-in-Chief,\nJournal X", "20 December 2026", re_mini, "Dear Dr. Smith,", "One."]),
@@ -2957,12 +3040,13 @@ def test_the_head_of_a_cover_letter():
         assert [p.text for p in found if p.runs[0].bold] == [line for line in head if line in (re_mini, "Our Mini", "On scour")] + ["Pat Tester"], letter
     # The date can stand in the signature. The log names it, because no other one is printed
     from unittest import TestCase
-    with tempfile.TemporaryDirectory() as tmp, TestCase().assertLogs("coverletter", "INFO") as logs:
-        paper = _mini_paper(tmp, "---\ntitle: Mini\nauthor: Pat Tester\n---\n\nText.\n")
-        (paper / "cover_letter.md").write_text("Dear Editor,\n\nOne.\n\nSincerely,\n\nPat Tester\nOslo, 20 December 2026", encoding="utf-8")
-        found = [p.text for p in Document(str(render_coverletter(str(paper)))).paragraphs if p.text]
-    assert found == [re_mini, "Dear Editor,", "One.", "Sincerely,", "Pat Tester\nOslo, 20 December 2026"], found
-    assert "the letter has a date of its own: Oslo, 20 December 2026" in "".join(logs.output), logs.output
+    for letter in ("Dear Editor,\n\nOne.\n\nSincerely,\n\nPat Tester\nOslo, 20 December 2026", "Dear Editor,\n\nWe submit it to you.\n\nOslo, 20 December 2026\nPat Tester"):
+        with tempfile.TemporaryDirectory() as tmp, TestCase().assertLogs("coverletter", "INFO") as logs:
+            paper = _mini_paper(tmp, "---\ntitle: Mini\nauthor: Pat Tester\n---\n\nText.\n")
+            (paper / "cover_letter.md").write_text(letter, encoding="utf-8")
+            found = [p.text for p in Document(str(render_coverletter(str(paper)))).paragraphs if p.text]
+        assert found == [re_mini, *letter.split("\n\n")], found
+        assert "the letter has a date of its own: Oslo, 20 December 2026" in "".join(logs.output), logs.output
 
 
 def test_who_signs_a_cover_letter():
@@ -2988,6 +3072,8 @@ def test_who_signs_a_cover_letter():
                 ["Miss Ann Roe"], ["Ann Roe\u00b9, Max Doe\u00b2"], ["Looking forward to hearing from you,\nAnn Roe\nUniversity of X, Norway."],
                 ["Thank you,\nAnn Roe\nCorresponding author."], ["Ann Roe", "This letter was signed electronically.", "Suggested reviewers:", "- A. Miller, MIT"],
                 ["Signed electronically by Ann Roe"], ["Sincerely,", "Digitally signed by Max Doe"], ["Sincerely,", "Signed electronically\nAnn Roe, Lab"],
+                ["Sincerely,", "This letter was signed electronically by Ann Roe."], ["This letter was signed electronically by Ann Roe."],
+                ["Sincerely,", "Signed electronically on behalf of all authors by Dr. Ann Roe on 20 December 2026."],
                 # below a sentence without a blank line, and above a P.S. or a note
                 ["Thank you very much for considering our manuscript for publication in your journal.\nAnn Roe, PhD, University of Oslo, Norway."],
                 ["We thank you for your time and your help.\nAnn Roe, University of Oslo, Norway."], ["Thanks in advance,", "Ann Roe, Eng."], ["Thank you.\nRoe, Ann"],
@@ -3009,6 +3095,25 @@ def test_who_signs_a_cover_letter():
         assert _letter(letter, "[{name: P. S. Kumar}, {name: Max Doe, corresponding: true}]") == (letter.split("\n\n"), ""), letter
     for authors in ("''", "'Max Doe, Ann Roe'", "Max Doe and Ann Roe"):
         assert _letter("One.\n\nSincerely,\n\nAnn Roe", authors) == (["One.", "Sincerely,", "Ann Roe"], ""), authors
+    # Korean, Chinese and Japanese have no small letters, and the word that closes a letter can stand behind the name. A Korean sentence
+    # ends with a verb, and one that begins with a name has more words behind it than a title and a greeting
+    asian = "[{name: \uae40\ucca0\uc218}, {name: \u674e\u660e}, {name: \u5c71\u7530\u592a\u90ce}, {name: \uc774\uc601\ud76c, corresponding: true}]"
+    for end in (
+            "\uae40\ucca0\uc218 \ub4dc\ub9bc.", "\uac10\uc0ac\ud569\ub2c8\ub2e4. \uae40\ucca0\uc218 \uc62c\ub9bc.",
+            "\uae40\ucca0\uc218 \uc678 \uc800\uc790 \uc77c\ub3d9 \ub4dc\ub9bc\n\n* \uadf8\ub9bc\uc740 \ub530\ub85c \ubcf4\ub0c8\uc2b5\ub2c8\ub2e4.",
+            "\uad50\uc2e0\uc800\uc790 \uae40\ucca0\uc218\n\uc11c\uc6b8\ub300\ud559\uad50 \uac74\uc124\ud658\uacbd\uacf5\ud559\ubd80 \uad50\uc218.",
+            "\uae40\ucca0\uc218 \uc11c\uc6b8\ub300\ud559\uad50 \uac74\uc124\ud658\uacbd\uacf5\ud559\ubd80 \uad50\uc218\n\n\ucca8\ubd80: \ub17c\ubb38 \uc6d0\uace0 1\ubd80.",
+            "Sincerely, \uae40\ucca0\uc218", "\uac10\uc0ac\ud569\ub2c8\ub2e4.\n\n\uc800\uc790 \ub300\ud45c \uae40\ucca0\uc218", "\u674e\u660e \u656c\u4e0a\u3002",
+            "\u6b64\u81f4\n\u656c\u793c!\n\n\u674e\u660e\n\u6e05\u534e\u5927\u5b66\u571f\u6728\u6c34\u5229\u5b66\u9662\u3002",
+            "\u656c\u5177\n\n\u5c71\u7530\u592a\u90ce\n\n\u540c\u5c01\uff1a\u8ad6\u6587\u539f\u7a3f1\u90e8\u3002"):
+        assert _letter(f"One.\n\n{end}", asian) == (["One.", *end.split("\n\n")], ""), (end, _letter(f"One.\n\n{end}", asian))
+    for end in (
+            "\uae40\ucca0\uc218 \uad50\uc218\uac00 \uc774 \ub17c\ubb38\uc758 \ubaa8\ub4e0 \uc5f0\ub77d\uc744\n\ub2f4\ub2f9\ud569\ub2c8\ub2e4.",
+            "\ubaa8\ub4e0 \uc800\uc790, \uc989 \uae40\ucca0\uc218, \uc774\uc601\ud76c, \ubc15\ubbfc\uc218, \ucd5c\uc9c0\uc6b0\ub294 \ucd5c\uc885 \uc6d0\uace0\ub97c \uc77d\uace0\n\ub3d9\uc758\ud558\uc600\uc2b5\ub2c8\ub2e4.",
+            "\uac10\uc0ac\uc758 \ub9d0\uc500 \ub4dc\ub9bc.", "\uae40\ucca0\uc218 \uad50\uc218\n\n\uc704 \uc800\uc790\uac00 \ubaa8\ub4e0 \uc5f0\ub77d\uc744 \ub2f4\ub2f9\ud569\ub2c8\ub2e4.",
+            "\uc800\uc790\ub294 \u674e\u660e \u7b49\u3002\n\u5747\u5df2\u540c\u610f\u6295\u7a3f\u3002"):
+        text, log = _letter(f"One.\n\n{end}", asian)
+        assert text[-2:] == ["Sincerely,", "\uc774\uc601\ud76c"] and " ".join(text[1:-2]).split() == end.split(), (end, text)
     name = ["Max Doe", "max@x.org"]
     for body, printed in (
             ("One.\n\nBest regards,\n", ["One.", "Best regards,", *name]), ("One.\n\nYours faithfully", ["One.", "Yours faithfully", *name]),
@@ -3034,11 +3139,14 @@ def test_who_signs_a_cover_letter():
                 "Corresponding author: Ann Roe (ann@x.org)", "Please contact the corresponding author, Ann Roe, Lab A, University of X, Oslo, Norway (ann@x.org).",
                 "Please send any question to me, Ann Roe, Lab A, University of X, Oslo, Norway.",
                 "Correspondence should be addressed to the corresponding author,\nAnn Roe (ann@x.org).",
+                "Dr. Ann Roe, the corresponding author, can be reached at ann@x.org", "Ann Roe wrote the text and made the tests", "Ann Roe wrote this paper", "Ann Roe agrees.",
                 "Correspondence should be addressed to the corresponding author, Dr.\nAnn Roe (ann@x.org, +47 22 85 50 50).",
                 "All authors, Ann Roe and Max Doe, have read and approved the final version\nof the manuscript.")),
             ("One.\n\n- Ann Roe, Lab A", ["One.", "- Ann Roe, Lab A", "Sincerely,", *name]), ("One.\n\nAnn Roe: Writing", ["One.", "Ann Roe: Writing", "Sincerely,", *name]),
             ("One.\n\nSincerely,<br>\nAnn Roe<br/>Lab", ["One.", "Sincerely,\nAnn Roe\nLab"]),
             ("One.\n\nSincerely,\n\nEnclosures (2)", ["One.", "Sincerely,", *name, "Enclosures (2)"]),
+            ("One.\n\nSincerely,\n(signed electronically)\n\nEnclosures (2)", ["One.", "Sincerely,", *name, "(signed electronically)", "Enclosures (2)"]),
+            ("One.\n\nSincerely,\n\n[signed electronically]", ["One.", "Sincerely,", *name, "[signed electronically]"]),
             ("One.\n\nSincerely,\n\nAnn Roe\n\nDeclaration: all authors have seen the final version, agree with\nits submission and have no conflict of interest.",
              ["One.", "Sincerely,", "Ann Roe", "Declaration: all authors have seen the final version, agree with its submission and have no conflict of interest."]),
             ("Dear Dr. Roe,\n\nOne.", ["Dear Dr. Roe,", "One.", "Sincerely,", *name]),
@@ -3075,6 +3183,12 @@ def test_who_signs_a_cover_letter():
             ("The data are in the\nattachment.", ["The data are in the attachment.", "Sincerely,", *name]),
             ("We thank you\nvery sincerely\nfor it.", ["We thank you very sincerely for it.", "Sincerely,", *name])):
         assert _letter(body) == (printed, ""), (body, _letter(body))
+    # The last sentence is wrapped, whatever stands beside it: a long subject, or a title that the engine fills in
+    title = "Scour around monopiles in sand under combined waves and currents in forty flume tests"
+    for body in (f"Subject: Submission of {title}\n\nAll authors (Ann Roe, Max Doe, Bo Li and Kim Lee) have approved the\nmanuscript.",
+                 'Our manuscript is named "{title}".\nIt was written by our group, that is by Bo Li, Kim Lee, Ann Roe, and Max\nDoe at MIT.'):
+        text = _letter(body, title=title)[0]
+        assert text[-3:] == ["Sincerely,", *name], text
     # A field of the header can hold several lines, the closing one or the signature
     header = "---\nclosing: Kind regards,\nsignature: |\n  Ann Roe\n  Lab A\nreviewers:\n  - A. Miller, MIT\n  - B. Berg, ETH\n---\n\nOne.\n\n"
     text, log = _letter(header + "{reviewers}\n\n{signature}\n\nP.S. {closing}")
@@ -3155,12 +3269,26 @@ def test_the_lines_of_a_cover_letter():
             *((f"{lines}\n\nRegards,\nAnn Roe", [lines, "Regards,\nAnn Roe"]) for lines in (
                 "Prof. A. Miller, Department of Civil Engineering, University of X, Norway.\na.miller@x.org",
                 "- Prof. A. Miller (University of X)\nE-mail: a.miller@x.org\nexpert in scour and sediment transport",
+                "We suggest one reviewer for this paper.\nProf. A. Miller works at the University of X in Norway.\ne-mail: a.miller@x.org",
                 "Prof. A. Miller, MIT (scour and design of monopiles)\nDr. B. Berg, ETH Zurich (soil mechanics)", "A. Miller, \"Scour in Sand\"\nB. Berg, \"Waves on Piles\"",
                 "Article type: Research Article\nScour around monopiles in sand under combined waves and currents",
                 "Suggested reviewers:\nProf. Anna Miller, MIT, anna.miller@x.org, expert in scour and design of monopiles.\nDr. Ben Berg, ETH Zurich, ben.berg@x.org, expert in soil mechanics."
                 "\nProf. Carla Cole, NTNU, carla.cole@x.org, expert in wave loads on offshore structures.\nProf. Dan Dahl, DTU, dan.dahl@x.org, expert in monitoring of wind turbines.",
                 "**What is new**\nScour reduces the natural frequency of a monopile.", "## What is new\nScour reduces the natural frequency of a monopile.",
-                "Prof. A. Miller (University of X\nProf. B. Berg, University of Y", "Drawing of the pipe of 8\"\nHighlights")),
+                "Prof. A. Miller (University of X\nProf. B. Berg, University of Y", "Drawing of the pipe of 8\"\nHighlights",
+                # also behind a label, with a full stop, and in the points of a list
+                "Address: Department of Civil and Environmental Engineering\nUniversity of X, 2350 Long Road, Springfield, MI 48109, USA",
+                "Suggested reviewers: Prof. A. Miller, MIT Cambridge, a.miller@x.org\nProf. B. Berg, ETH Zurich, b.berg@x.org\nProf. C. Cole, NTNU Trondheim, c.cole@x.org",
+                "Department of Civil and Environmental Engineering, University of X\n2350 Long Road, Springfield, MI 48109, USA.\nE-mail: ann@x.org",
+                "1. Prof. A. Miller, Department of Civil Engineering, University of X, USA\na.miller@x.org.",
+                "1. Prof. A. Miller, MIT, a.miller@x.org\nexpertise: scour", "- B. Berg\naffiliation: ETH Zurich\nexpertise: waves")),
+            # A line of a point can begin with a year or with a letter of a list that stands in the text
+            ("- It extends the work on bridges that was published in your journal by Miller et al.\n  (2015) to monopiles.\n"
+             "- It gives three things: (a) a data set, (b) a model that needs no training, and\n  (c) a tool for engineers.\n\n"
+             "1. It was asked for in two recent reviews of the topic (Berg and Cole, 2019; Miller et al.,\n   2021) and in others from 2015 to\n   2020. It is new.\n\nRegards,\nAnn Roe",
+             ["- It extends the work on bridges that was published in your journal by Miller et al. (2015) to monopiles.",
+              "- It gives three things: (a) a data set, (b) a model that needs no training, and (c) a tool for engineers.",
+              "1. It was asked for in two recent reviews of the topic (Berg and Cole, 2019; Miller et al., 2021) and in others from 2015 to 2020. It is new.", "Regards,\nAnn Roe"]),
             ("Reviewer | Reason\nA. Miller | She is an expert in scour and in the design of monopiles.\nB. Berg | He is an expert in soil mechanics.\n\nRegards,\nAnn Roe",
              ["Reviewer | Reason\nA. Miller | She is an expert in scour and in the design of monopiles.\nB. Berg | He is an expert in soil mechanics.", "Regards,\nAnn Roe"]),
             # Above the salutation and below "Enclosures:" each line is one, but not in a long subject
@@ -3178,6 +3306,16 @@ def test_the_lines_of_a_cover_letter():
             *((f"Our points:\n{a} It is new to all of us.\n{b} It is true in all cases.\n\nRegards,\nAnn Roe",
                ["Our points:", f"{a} It is new to all of us.", f"{b} It is true in all cases.", "Regards,\nAnn Roe"])
               for a, b in (("(A)", "(B)"), ("A)", "B)"), ("a.", "b."), ("i.", "ii."), ("\u2013", "\u2013"), ("\u25aa", "\u25aa"), ("\u00b7", "\u00b7"), ("[x]", "[ ]"))),
+            ("1. It is new.\n2.\tIt is true.\n\nRegards,\nAnn Roe", ["1. It is new.", "2.\tIt is true.", "Regards,\nAnn Roe"]),
+            # A Korean address has long lines but no sentence, and the lines of a Chinese text cannot be joined with a space
+            *((f"{block}\n\nRegards,\nAnn Roe", [block, "Regards,\nAnn Roe"]) for block in (
+                "\uc11c\uc6b8\ub300\ud559\uad50 \uacf5\uacfc\ub300\ud559 \uac74\uc124\ud658\uacbd\uacf5\ud559\ubd80 \uc9c0\ubc18\uacf5\ud559\uc5f0\uad6c\uc2e4 \uae40\ucca0\uc218 \uad50\uc218\n\uc11c\uc6b8\ud2b9\ubcc4\uc2dc \uad00\uc545\uad6c \uad00\uc545\ub85c 1, 35\ub3d9 301\ud638 (\uc6b0\ud3b8\ubc88\ud638 08826).",
+                "\ud64d\uae38\ub3d9 \uad50\uc218, \ud55c\uad6d\uacfc\ud559\uae30\uc220\uc6d0 \uac74\uc124\ubc0f\ud658\uacbd\uacf5\ud559\uacfc, gildong@x.org\n\uae40\uc601\uc218 \uad50\uc218, \ubd80\uc0b0\ub300\ud559\uad50 \uc0ac\ud68c\ud658\uacbd\uc2dc\uc2a4\ud15c\uacf5\ud559\uacfc, yskim@x.org",
+                "\u901a\u8baf\u4f5c\u8005\uff1a\u674e\u660e\uff0c\u6e05\u534e\u5927\u5b66\u571f\u6728\u6c34\u5229\u5b66\u9662\u6c34\u5229\u6c34\u7535\u5de5\u7a0b\u7cfb\u6559\u6388\n\u901a\u8baf\u5730\u5740\uff1a\u5317\u4eac\u5e02\u6d77\u6dc0\u533a\u6e05\u534e\u56ed1\u53f7\u65b0\u6c34\u5229\u9986301\u5ba4\uff0c100084",
+                "\u738b\u4f1f\u6559\u6388\uff0c\u540c\u6d4e\u5927\u5b66\u571f\u6728\u5de5\u7a0b\u5b66\u9662\uff0c\u7814\u7a76 p-y \u66f2\u7ebf\n\u9648\u9759\u6559\u6388\uff0c\u6d59\u6c5f\u5927\u5b66\u5efa\u7b51\u5de5\u7a0b\u5b66\u9662\uff0c\u7814\u7a76 scour \u95ee\u9898\u3002",
+                "\u672c\u6587\u672a\u66fe\u5728\u5176\u4ed6\u520a\u7269\u4e0a\u53d1\u8868\u3002\n\u6240\u6709\u4f5c\u8005\u5747\u5df2\u9605\u8bfb\u5e76\u540c\u610f\u6295\u7a3f\u3002")),
+            ("\uc8fc\uc694 \ub0b4\uc6a9\uc740 \ub2e4\uc74c\uacfc \uac19\uc2b5\ub2c8\ub2e4.\n\u2460 \uc0c8\ub85c\uc6b4 \uc2e4\ud5d8\uc744 \ud558\uc600\uc2b5\ub2c8\ub2e4.\n\u2461 \uc790\ub8cc\ub97c \uacf5\uac1c\ud558\uc600\uc2b5\ub2c8\ub2e4.\n\nRegards,\nAnn Roe",
+             ["\uc8fc\uc694 \ub0b4\uc6a9\uc740 \ub2e4\uc74c\uacfc \uac19\uc2b5\ub2c8\ub2e4.", "\u2460 \uc0c8\ub85c\uc6b4 \uc2e4\ud5d8\uc744 \ud558\uc600\uc2b5\ub2c8\ub2e4.", "\u2461 \uc790\ub8cc\ub97c \uacf5\uac1c\ud558\uc600\uc2b5\ub2c8\ub2e4.", "Regards,\nAnn Roe"]),
             ("It is new to all of us\n\u2013 and to you \u2013 as far as we know it.\n\nIt is true in all of the cases that we know, i.\ne. in two of them.\n\nRegards,\nAnn Roe",  # no points
              ["It is new to all of us \u2013 and to you \u2013 as far as we know it.", "It is true in all of the cases that we know, i. e. in two of them.", "Regards,\nAnn Roe"]),
             ("One.\n**\u00a0**\n\nRegards,\nAnn Roe", ["One.\n**\u00a0**", "Regards,\nAnn Roe"]),
@@ -3208,6 +3346,8 @@ def test_the_lines_of_a_cover_letter():
                 "Corresponding author: Ann Roe, Lab A, University of Oslo, 0371 Oslo, Norway. E-mail:\nann@x.org",
                 "Corresponding author: Ann Roe, Lab A, University of Oslo,\n0371 Oslo, Norway. E-mail: ann@x.org",
                 "Correspondence should be addressed to the corresponding\nauthor, Dr. Ann Roe, Lab A, University of Oslo, Norway,\ne-mail: ann@x.org, phone: +47 22 85 50 50.",
+                "The paper has three aims, namely (1) to describe forty tests in a flume,\n(2) to compare them with the design codes, and\n(3) to give a new equation. None was reached before.",
+                "\uc800\ud76c \ub17c\ubb38\uc744 \uadc0 \ud559\uc220\uc9c0\uc5d0 \ud22c\uace0\ud569\ub2c8\ub2e4. \uc774 \ub17c\ubb38\uc740 \ubaa8\ub798 \uc9c0\ubc18\uc5d0 \uc124\uce58\ub41c\n\ubaa8\ub178\ud30c\uc77c \uc8fc\uc704\uc758 \uc138\uad74\uc744 \ub2e4\ub8f9\ub2c8\ub2e4. \uc774\uc804\uc5d0 \ubc1c\ud45c\ub41c \uc801\uc774\n\uc5c6\uc2b5\ub2c8\ub2e4.",
                 "Ref: Revised manuscript OE-D-26-01234R1 \"Scour around\nmonopiles in sand under combined waves and\ncurrents\"",
                 "Title: Scour around monopiles in sand under combined waves and currents:\nresults of 40 flume tests and a Bayesian model",
                 "Our new manuscript is called \"Scour Around Monopiles in Sand\nUnder Combined Waves and Currents: A Study of 40 Flume Tests\", and we\nwould like to submit it to your journal.",
@@ -3215,6 +3355,7 @@ def test_the_lines_of_a_cover_letter():
                 "The paper is for the Special Issue \"Advances in\nOffshore Wind Energy\", edited by Prof. A. Miller, Prof. B.\nBerg and Dr. C. Chen.",
                 "The paper is for the Special Issue \"Advances\nin Offshore Wind Energy\", edited by Prof. A. Miller, Prof.\nB. Berg and Dr. C. Chen.",
                 "Keywords: Scour, Monopile, Offshore Wind Turbine, Sediment\nTransport, Combined Waves and Currents, Natural Frequency,\nStructural Health Monitoring",
+                "Enclosures: Manuscript, Figures 1 to 6, Tables 1 to 3, Supplementary Material,\nGraphical Abstract",
                 "Funding came from the Research Council of Norway (NFR\n123456), Equinor ASA, the Carbon Trust, and the EU (H2020; Horizon\nEurope).",
                 "We submit the manuscript \u201cScour\nAround Monopiles in Sand\u201d to your journal.",
                 # and in a bracket or a quotation
@@ -3222,6 +3363,7 @@ def test_the_lines_of_a_cover_letter():
                 "Correspondence should be addressed to Dr. Ann Roe, Lab A, University of\nOslo, Long Road 1, 0371 Oslo, Norway (e-mail: ann@x.org, phone:\n+47 22 85 50 50).",
                 "Title: \"Scour Around Monopiles in Sand Under Combined Waves and Currents:\nResults of 40 Flume Tests and a Bayesian Model\"",
                 "Manuscript OE-D-26-01234R1, \"Scour Around Monopiles in\nSand Under Waves\"",
+                "We have corrected the text of our manuscript in Section\n2. The numbers of Table 1 are right now, and so are those in Section\n3. Nothing else was changed.",
                 "An earlier version of this manuscript was presented at the\n41st International Conference on Ocean, Offshore and\nArctic Engineering (OMAE 2022), Hamburg, Germany,\nJune 5-10, 2022.")),
             # The lines are measured as they are typed
             ("We submit our paper \"{title}\" to you. In it we compare\n40 tests on model piles in the wave flume of the\nUniversity of Oslo with others.\n\nRegards,\nAnn Roe",

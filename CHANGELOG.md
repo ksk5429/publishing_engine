@@ -14,7 +14,7 @@ The documents change: render your papers again and read them before you send the
 - The reference list stands at `::: {#refs}`, else below its heading, which keeps its words: "Bibliography", "Works cited" or "参考文献". The supplement ends with a list of the sources that only it cites
 - `width=` and `height=` of a picture, and PDF pictures with the package PyMuPDF
 - Hidden blocks and blocks for other formats, such as `::: {.content-visible when-format="html"}`, are left out, and `when-meta=` follows the header
-- The log names what is lost, not read or printed as typed: figures that only code would draw, notes in square brackets, links, footnotes, inline code, shortcodes, LaTeX and HTML in the text, unknown commands in formulas, pictures that cannot be read, tables of other forms, unknown names in a YAML file, faults in a `.bib` file with the entry in which they are, two sources that look the same, and lines of a reviewer without an ID
+- The log names what is lost, not read or printed as typed: figures that only code would draw, blocks such as `::: {#fig-pile}` that have no number, notes in square brackets, links, footnotes, inline code, shortcodes, LaTeX and HTML in the text, unknown commands in formulas, pictures that cannot be read, tables of other forms, affiliations that no author names, unknown names in a YAML file, faults in a `.bib` file with the entry in which they are, two sources that look the same, and lines of a reviewer without an ID
 
 ### Fixed: what the engine says in the name of the authors
 - It no longer states that they have no competing interests. A paper without such a statement gets a placeholder in square brackets, as it does for CRediT
@@ -37,14 +37,14 @@ The documents change: render your papers again and read them before you send the
 - The hint how to fill the table of contents disappears when Word fills it
 - The lines of a text in a cover letter are joined as in Markdown. Those of an address, a list, a table and a signature stay lines
 - Comments (`<!-- -->`) and code between `~~~` or four backticks are not printed, nor is a line `---` or the `\` of a line break
-- Code spans, web addresses, `\%` and `\&`, the stars in "5 * 3 * 2" and "0.51***", signs such as `&mu;`, spans such as `[mice]{.pkg}` and underlined headings are printed as Pandoc reads them
+- Code spans, web addresses, `\%` and `\&`, the stars in "5 * 3 * 2", "0.51***" and "0.45^***^", signs such as `&mu;`, spans such as `[mice]{.pkg}` and underlined headings are printed as Pandoc reads them
 
 ### Fixed: citations and cross-references
 - `@doe2020` in a sentence is Doe (2020), `[@doe2020; @roe2021]` is (Doe, 2020; Roe, 2021) or [1, 2], `[@doe2020; @fig-a]` is (Doe, 2020; Fig. 1), and "see", a page, a hyphen in a key and `-@doe2020` are read. Before, each source had brackets of its own
 - References to figures, tables, equations and sections get the right number, also as `[-@fig-a]`, `Figure @fig-a`, `\ref{fig-a}` and with letters directly behind them
 - Numbered citations count in the order of the text, also inside a bracket, and `figures_and_tables.docx` and the supplement show the numbers of the manuscript
 - LaTeX in a `.bib` file, such as `{DNV}`, `M{\"u}ller` and `Garc{\'{\i}}a`, is not printed as typed
-- References have all initials of an author, "van der", "Jr." and "et al.", whole Korean, Chinese and Japanese names, volume and pages of a book, and the publisher, institution or school. A source without an author has its editors or its institution
+- References have all initials of an author, "van der", "Jr." and "et al.", whole Korean, Chinese and Japanese names, volume and pages of a book, and the publisher, institution or school. A source without an author has its editors or its institution, and a name such as `{, R Core Team}` is printed as a whole
 - Two entries whose keys differ only in capital letters are two sources. Of two entries with one key the last one counts, as in Quarto, and the log names the key if the sources differ. An entry in a comment (`%`, `@comment{...}`) is none
 - A paper without a "References" heading gets its list, and one that cites nothing gets none of the entries of its `.bib` file
 
@@ -61,6 +61,7 @@ The documents change: render your papers again and read them before you send the
 
 ### Fixed: figures and tables
 - The caption of a table stands above or below it, also with a blank line between them, and a caption may go over several lines
+- A picture in `::: {#fig-pile}` and a table in `::: {#tbl-params}` have this label, and the last paragraph of the block is the caption, as in Quarto. Several pictures there without captions are one figure
 - A `|` inside a formula or a code span does not end a table cell, an empty cell keeps its place, and a line that begins with `|` is a table only above `|---|---|`
 - The nomenclature has no table number, so tables are numbered as in the text and in `figures_and_tables.docx`. A picture or a table without a caption and a label has none either
 - A picture and a table stay on one page with their captions, no picture is larger than the page, and `figures_and_tables.docx` and the supplement have no empty page. `figures_and_tables.docx` has no table of contents, which would be empty, and its page header shows the title of the paper instead of the name of the folder

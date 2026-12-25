@@ -98,7 +98,7 @@ class Block:
     label: str = ""
     latex: str = ""
     numbered: bool = True
-    in_box: bool = False  # the title of a callout, a tab or a theorem: no section
+    in_box: int = 0  # the number of the callout, the tabs or the theorem that a heading stands in: no section
     empty: bool = False  # a heading without a text below it
     kinds: list[str] = field(default_factory=list)  # the special sections that a heading names, see render_paper.py
 
@@ -317,6 +317,8 @@ def _is_made_of(address: str, name: str, alone: bool, nearly: int) -> bool:
         return re.sub(r"[^a-z]", "", unicodedata.normalize("NFKD", text).lower().translate(_PLAIN))
 
     given, family = _given_and_family(name)
+    if given[1:] and re.match(r"[^\W\d_a-z][^\W\d_]{2}", given[-1]) and _is_made_of(address, " ".join(given), alone, nearly):
+        return True  # juan.perez@ for Juan Perez Garcia, but not "me@" for Eve M. Roe
     families = {plain(family)}
     while given and given[-1].islower():  # "van der Berg"
         family = given.pop() + family
@@ -325,7 +327,8 @@ def _is_made_of(address: str, name: str, alone: bool, nearly: int) -> bool:
     initials = "".join(word[0] for word in first if word)
     fronts = {first[0], "".join(first), first[0][:1], initials, first[0] + initials[1:]} - {""}
     local = plain(address.split("@")[0])
-    if alone and len(local) > 1 and local in {first[0], "".join(first), *families}:
+    # "li@" is a name, and "ma3210@" the initials of anybody
+    if alone and len(local) > 1 + bool(re.search(r"\d", address.split("@")[0])) and local in {first[0], "".join(first), *families}:
         return True
     if nearly:
         parts = {*map(plain, re.split(r"[._+]", address.split("@")[0]))} - {""}
@@ -470,12 +473,8 @@ def authors_from_meta(meta: dict) -> list[dict]:
     beside = [{part: value for key, value in a.items() if value and (part := _part(key)) in (
         "department", "city", "region", "state", "postal-code", "country")} for a in listed]
     given = [places or ([place] if place else []) for places, place in zip(given, beside)]
-    if shared and not any(given):
-        if len(shared) == 1 or len(listed) == 1:
-            given = [shared] * len(listed)
-        else:
-            log.warning("no author names one of the affiliations in the header: %s",
-                        _one_line(shared[0]) if isinstance(shared[0], dict) else shared[0])
+    if not any(given) and 1 in (len(shared), len(listed)):
+        given = [shared] * len(listed)
     by_id: dict[str, list[dict]] = {}  # the affiliations with this id. A second author can have the id alone
     places = [place for places in (shared, *given) for place in places if isinstance(place, dict) and _one_line(place)]
     for place in sorted(places, key=lambda place: not _has_name(place)):  # "ref: uni" with a department is no other one
@@ -485,6 +484,7 @@ def authors_from_meta(meta: dict) -> list[dict]:
                 known.append(place)
     if not by_id:  # then "affiliation: 2" is the second one
         by_id = {str(i): [place if isinstance(place, dict) else {"name": place}] for i, place in enumerate(shared, 1)}
+    wanted = {"*"}  # the ids that authors have. The star is no affiliation
 
     def named(place) -> list[dict]:
         """The affiliations that an entry names by their ids, else the entry itself."""
@@ -500,6 +500,7 @@ def authors_from_meta(meta: dict) -> list[dict]:
             if not (all(key in by_id or len(key) < 3 for key in keys) and any(key in by_id for key in keys)
                     or all(key.isdigit() for key in keys)):
                 return [{"name": place}]
+        wanted.update(keys)
         for key in keys:
             if len(by_id.get(key, [])) > 1:
                 log.warning('several affiliations have the id "%s", the first one is printed: %s', key,
@@ -541,6 +542,12 @@ def authors_from_meta(meta: dict) -> list[dict]:
                         "email": email, "corresponding": corresponding, "roles": roles})
         if any("*" in place and {"name": place} not in entries for place in places):
             starred.append(authors[-1])
+    printed = [line for a in authors for line in a["affiliation"]]
+    known = [place for key in wanted for place in by_id.get(key, [])]
+    if left_out := [line for place in shared if (line := _one_line(place) if isinstance(place, dict) else place)
+                    and place not in known and not any(line in other for other in printed)]:
+        log.warning("not printed, because no author names them: %d affiliations of the header, the first one is %s",
+                    len(left_out), left_out[0])
     # The star can mean something else: the header says it, or several authors have it who are not all to be written to
     meaning = "; ".join(map(_one_line, by_id.get("*", [])))
     in_doubt = not meaning and len(starred) > 1 and (len(starred) == len(authors) or not all(a["email"] for a in starred))
@@ -589,6 +596,27 @@ def _figures(text: str) -> list[Block]:
                            label=_label(m[3] or "", "fig")))
         end = m.end()
     return found if text[end:] in ("", "\\") else []
+
+
+def _name_inside(blocks: list[Block], begin: int, parted: int, attributes: str) -> str:
+    """Give the label and the caption of "::: {#fig-pile}" or "::: {#tbl-soil}" to what stands in it, and return a label
+    that nothing in it can have.
+
+    As in Quarto the last paragraph is the caption, but not the end of a block inside it (`parted`, or a line "</div>"). Pictures
+    without captions are one figure, and the last one has its number.
+    """
+    for kind, prefix, place in (("figure", "fig", -1), ("table", "tbl", 0)):
+        if not (label := _label(attributes, prefix)):
+            continue
+        inside = [block for block in blocks[begin:] if block.type == kind]
+        if not inside or inside[place].label or len(inside) > 1 and any(other.caption or other.label for other in inside):
+            return "" if label in [other.label for other in inside] else f"{prefix}-{label}"
+        block, last = inside[place], blocks[-1]
+        block.label = label
+        if (not block.caption and last.type == "paragraph" and parted < len(blocks) and not re.fullmatch(r"</\w+>", last.text)
+                and (len(inside) == 1 or kind == "table" or blocks[-2] is block)):
+            block.caption = re.sub(rf"\s*{ATTRIBUTES}$", "", blocks.pop().text)
+    return ""
 
 
 def _is_open(text: str) -> bool:
@@ -901,6 +929,9 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     counts: dict[int, tuple[str, int]] = {}  # for each indentation in a list the sign and the number of the last item
     blank = True  # whether the line above is blank or ends another block
     open_blocks: list[str] = []  # the first lines of the blocks ":::" that the line stands in
+    begins: list[int] = []  # and the number of blocks in front of each
+    unnamed: list[str] = []  # their labels that no figure and no table has
+    boxes = 0
     drawn: list[str] = []  # the figures and tables that code would make
     typed: list[str] = []  # the first lines of code blocks that are texts
 
@@ -937,7 +968,6 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             table_lines, above = [], ("", "")
 
         if stripped.startswith((_CODE, ":::")):
-            parted = len(blocks)
             blank = True
 
         # Blank line
@@ -957,7 +987,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
         if m := _HEADING.fullmatch(line):
             attributes = m[3] or ""
             if m[2]:
-                in_box = any(map(_NO_SECTIONS.search, open_blocks))
+                in_box = boxes if any(map(_NO_SECTIONS.search, open_blocks)) else 0
                 numbered = not re.search(r"\.unnumbered\b|\{\s*-|\s-[\s}]", attributes) and not in_box
                 blocks.append(Block(type="heading", text=m[2], level=len(m[1]), numbered=numbered, in_box=in_box,
                                     label=_label(attributes, "sec")))
@@ -967,6 +997,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
 
         if stripped.startswith(_CODE):
             (typed if stripped[1:2] == _CODE else drawn).extend(filter(None, [stripped.lstrip(_CODE)]))
+            parted = len(blocks)
             i += 1
             continue
 
@@ -1047,12 +1078,17 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
                 i += 1
         if fence := re.match(r":{3,}\s*(.*?)[\s:]*$", stripped):
             if fence[1]:
+                boxes += not any(map(_NO_SECTIONS.search, open_blocks))  # what stands in a box belongs to it
                 open_blocks.append(fence[1])
+                begins.append(len(blocks))
                 if title := re.search(r"\.callout-.*?\btitle\s*=\s*(?:\"([^\"]+)\"|'([^']+)')", fence[1]):
-                    blocks.append(Block(type="heading", text=title[1] or title[2], level=4, numbered=False, in_box=True))
+                    blocks.append(Block(type="heading", text=title[1] or title[2], level=4, numbered=False, in_box=boxes))
             elif open_blocks:
-                if _NO_SECTIONS.search(open_blocks.pop()) and blocks and blocks[-1].in_box:
+                attributes = open_blocks.pop()
+                unnamed += filter(None, [_name_inside(blocks, begins.pop(), parted, attributes)])
+                if _NO_SECTIONS.search(attributes) and blocks and blocks[-1].in_box:
                     blocks[-1].empty = True
+            parted = len(blocks)
         if refs or fence:
             i += 1
             continue
@@ -1082,6 +1118,9 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     if drawn:
         log.warning("left out with the code that makes them: %d figures or tables, the first one is %s. "
                     "Save them as files and put these into the text", len(drawn), drawn[0])
+    if unnamed:
+        log.warning("%d blocks with a label have no number, so the next numbers differ from Quarto. They hold no picture (#fig-) or no "
+                    "table (#tbl-) that can be read, one with a label of its own, or several with captions: %s", len(unnamed), ", ".join(unnamed))
     if typed:
         log.warning("left out: %d code blocks without a program that runs them, the first one begins with %s",
                     len(typed), typed[0][:80])

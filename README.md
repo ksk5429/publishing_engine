@@ -1,6 +1,6 @@
 # Publishing Engine
 
-> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works: today the 186 tests pass, and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016. 611 of 694 public manuscripts written for Quarto render as well; for the others the engine names the reason, mostly an included file that was not at hand.
+> **Status, 25 December 2026:** paused since April 2026. A new engine is being built and is not public yet. This engine still works: today the 187 tests pass, and all seven documents render from `sample/`, with and without `--validate`. An AI agent opened and read them in Word 2016. 568 of 587 public manuscripts written for Quarto render as well; for the others the engine names the reason, mostly an included file that was not at hand.
 > Checked by an AI agent on Windows with Python 3.10 to 3.15; not checked by a person.
 
 Python-based manuscript rendering pipeline for generating publication-quality DOCX files for SCI journal submission. No Quarto or LaTeX dependency -- builds Word documents entirely from Python.
@@ -104,7 +104,7 @@ publishing_engine/
 ├── sample/                      # Demo manuscript with all its files: invented authors, synthetic data
 │   └── make_figures.py          # Draws the three sample figures from synthetic numbers
 ├── tests/
-│   └── test_engine.py           # 186 tests
+│   └── test_engine.py           # 187 tests
 ├── requirements.txt
 └── README.md
 ```
@@ -135,7 +135,7 @@ bibliography: references.bib
 
 Values stay as they are typed: `2.50`, `no` and `2020-01-31` need no quotes. A text with `: ` or ` #` in it needs them, and so does a comma inside `[ ]`. A text with a backslash stands in single quotes. All files are UTF-8.
 
-Labels are written as in Quarto: `{#fig-setup}`, `{#tbl-params}`, `{#eq-energy}`, `{#sec-methods}`. The caption of a table is a line such as `: Soil layers. {#tbl-params}` above or below it. Sections can begin with `#` or, in the whole paper, with `##`.
+Labels are written as in Quarto: `{#fig-setup}`, `{#tbl-params}`, `{#eq-energy}`, `{#sec-methods}`, also in the first line of a block: `::: {#fig-setup}`. The caption of a table is a line such as `: Soil layers. {#tbl-params}` above or below it. Sections can begin with `#` or, in the whole paper, with `##`.
 
 | In the source | In the document |
 |---|---|
@@ -166,7 +166,7 @@ The log names texts, figures and tables that are left out, what cannot be read, 
 - A picture is as wide as the text, or as `width=` and `height=` say, and never larger than the page. One that is not alone in its paragraph stays as it is typed, and one that is stored in the text itself (`data:image/png;base64,`) is not shown.
 - Pictures and tables without a caption and a label have no number.
 - Only tables of the form `| a | b |` with a line `|---|---|` are read. The rows of other forms, also those without a `|` at both ends, stay as text, and the log names them.
-- Other lines with `:::` are left out: a figure made of several pictures has no number of its own, and a table or a picture loses a label that stands there, as in `::: {#tbl-params}`.
+- The last paragraph of a block such as `::: {#fig-pile}` or `::: {#tbl-params}` is the caption of the picture or the table in it, as in Quarto, also one in square brackets. Several pictures in it are one figure if none has a caption or a label of its own, else each has a number and the figure as a whole has none. A block `#fig-` without a picture, or `#tbl-` without a table, has no number either, and the log names both. Other lines with `:::` are left out.
 - The tables of the supplement begin with Table 1 again.
 
 **Formulas**
@@ -185,14 +185,14 @@ The log names texts, figures and tables that are left out, what cannot be read, 
 - The sections on CRediT and on competing interests are known by their usual headings, such as "Author contributions" or "Declaration of interest", or by such words in bold in front of the text (`**Competing interests:** None.`). Entries of the header such as `author-contributions:` and `conflict-of-interest:` count as well. If there is none, the document has a placeholder in square brackets, and the renderer warns. It states nothing in the name of the authors.
 - These headings, "Abstract" and the parts of an abstract ("Background", "Methods") are known in English only. An abstract under another heading can stand behind `abstract:` in the header. It ends at the next section, at a page break or at a callout with a title, and "Introduction" behind its text is a section of the paper.
 - ORCID iDs and marks for authors who contributed equally are not printed.
-- A section that declares the use of generative AI is left out with its text, up to the next section or statement. A callout below it is left out as well if its title names nothing but the use of AI, such as "Prompts used in this study". The renderer warns about it: add it to the document if the journal asks for it.
+- A section that declares the use of generative AI is left out with its text, up to the next section, statement or callout with a title of its own. A callout whose title names nothing but the use of AI, such as "Prompts used in this study", belongs to it. The renderer warns about it: add it to the document if the journal asks for it.
 
 **Other documents**
 
 - The last line of the manuscript documents has the numbers of words, figures, tables, equations and pages (estimated). The title page, headings, captions and references count as well. If a limit of the header is passed, a line in red below it says so. Delete both before you send the document.
 - Above the text of `cover_letter.md` stand the date of today, `to:` (else "Dear Editor,") and `subject:` (else "Re:" and the title). If the letter has a salutation, a line "Subject: ..." or a line with nothing but a date itself, this is not put there a second time.
 - What stands below a closing line of the letter, such as "Kind regards,", is the signature, whoever signs. If there is nothing, the corresponding author signs there. A letter without a closing line is signed if the name of an author stands in a line of its own below the last sentence, else the corresponding author signs at its end. "Corresponding author: Jane Doe" and "Name: Jane Doe" are no signatures there. The log says who signs.
-- The lines of a text in the letter are joined. Those of an address, a table, a signature and a list with signs such as `-`, `1.` or `(a)` stay lines, and so do those above the salutation. A `\` at the end of a line keeps it in any case.
+- The lines of a text in the letter are joined, but not in Chinese or Japanese, where no space stands between two words. Those of an address, a table, a signature and a list with signs such as `-`, `1.` or `(a)` stay lines, and so do those above the salutation. A `\` at the end of a line keeps it in any case.
 - The answers to the reviewers, the cover letter, the keywords and the page header are plain text: `$f_1$` and `*` stay as they are typed. The title and the nomenclature show formulas, but `*` and `\%` stay.
 - Phrases in `revision_marks.py` are found as they are printed or as they stand in the source. In a formula only the source counts: write `\pi_6`, not `π₆`. The renderer warns about a comment without a match. Only the abstract, paragraphs and list items are marked, and a formula in them is red, but not a tracked change.
 - `revision_marks.py` is run as Python code. Do not render a folder from somebody else without reading that file.
