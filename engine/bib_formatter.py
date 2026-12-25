@@ -31,7 +31,7 @@ _SIGNS = {"textquoteright": "\u2019", "textquoteleft": "\u2018",
 # already. Unicode writes them behind the letter
 _ACCENTS = dict(zip("'`^~\"=.uvHrdbck", "\u0301\u0300\u0302\u0303\u0308\u0304\u0307\u0306\u030c\u030b"
                                         "\u030a\u0323\u0331\u0327\u0328"))
-_ACCENT = re.compile(r"\\(['`^~\"=.]|[uvHrdbck](?![A-Za-z]))[\s{]*(\\j\b|[^\W\d_])")
+_ACCENT = re.compile(r"\\+(['`^~\"=.]|[uvHrdbck](?![A-Za-z]))[\s{]*(\\j\b|[^\W\d_])")
 
 # A citation key as in Pandoc: "Doe2020", "doe-2020", "DBLP:conf/x". Not a key: the
 # cross-references of Quarto (@fig-x), and an "@" inside a word, as in an e-mail address.
