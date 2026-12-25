@@ -1996,6 +1996,7 @@ def test_what_the_header_says_elsewhere():
     """The credit of a picture is no contribution, and "Highlights:" with a capital is no entry that Quarto knows."""
     text, log = _log("Text.", header="title: Mini\ncover: {image: pile.jpg, credit: Photo by Jane Roe}\nHighlights: [A, B]")
     assert "Jane Roe" not in "".join(text) and "Jane Roe" not in log and "not in the document: highlights" in log, (text, log)
+    assert "not in the document: author: credit" in _log("Text.", header="title: Mini\nauthor: [{name: Ann, credit: [software]}]")[1]
 
 
 def test_a_study_on_the_use_of_ai():
@@ -2338,6 +2339,10 @@ def test_the_corresponding_author_is_the_one_that_is_named():
             ("author: Ann One and Bo Two\nemail: a@x.org", ["Ann One and Bo Two"], "not in the document: a@x.org"),
             ("author: [{name: Ann One, corresponding: true, email: a@x.org}]\ncorrespondence: office@x.org",
              ["Ann One *", "* Corresponding author: a@x.org"], "not in the document: office@x.org"),
+            ("author: Ann One\ncorrespondence: a@x.org", ["Ann One *", "* Corresponding author: a@x.org"], ""),
+            ("author: [Ann One, Bo Two]\ncorresponding-authors: [Ann One, Bo Two]", ["Ann One *, Bo Two *", "* Corresponding authors"], ""),
+            ("author: [Ann One, Bo Two]\ncorresponding-author: Bo Two\ncorresponding-author-email: b@x.org",
+             ["Ann One, Bo Two *", "* Corresponding author: b@x.org"], ""),
             ("author: [Ann One, Cy Three, Bo Two]\ncorrespondence: 'Ann One (a@x.org), Bo Two (b@x.org)'",
              ["Ann One *, Cy Three, Bo Two *", "* Corresponding authors: a@x.org, b@x.org"], ""),
             ("author: ['Ann One, PhD', 'Bo Two, MD']\ncorresponding-author: B. Two", ["Ann One, PhD, Bo Two, MD *", "* Corresponding author"], "")):
@@ -2357,11 +2362,15 @@ def test_a_star_with_another_meaning():
     equal, email = "  - {id: '*', name: Equal contribution}", ", email: %s@x.org"
     for given, note, line, message in (
             (("", "", email % "c"), equal, "Ann a, Bo a, Cy a,*", "*: Equal contribution"), (("", "", email % "c"), "", "Ann a, Bo a, Cy a,*", "*: Ann, Bo"),
-            ((email % "a", email % "b", ""), "", "Ann a,*, Bo a,*, Cy a", ""),
+            ((email % "a", email % "b", ""), "", "Ann a,*, Bo a,*, Cy a", ""), (("", email % "b", email % "c"), "", "Ann a, Bo a, Cy a", "*: Ann, Bo"),
+            (("", email % "b", email % "c"), equal, "Ann a, Bo a,*, Cy a", "*: Equal contribution"),
             ((email % "a", "", ""), "  - {id: '*', name: Corresponding authors}", "Ann a,*, Bo a,*, Cy a", "")):
         text, log = _log("Text.", header=header % given + note)
-        assert text[2:4] == [line, "a Lab"], (given, note, text[:5])
+        assert text[2:4] == [line, "a Lab"] and ("*" in line) == ("* Corresponding" in "".join(text)), (given, note, text[:5])
         assert message in log and ("not printed" in log) == bool(message), (given, note, log)
+    text = _render("Text.", header=header.replace("affil-id: '1,*'%s}\n  - {name: Cy", "affil-id: 1%s}\n  - {name: Cy") % ("", "", "")
+                   + "  - {id: '*', name: 'Corresponding author, a@x.org'}")
+    assert text[2:5] == ["Ann a,*, Bo a, Cy a", "a Lab", "* Corresponding author: a@x.org"], text[:6]
 
 
 def test_a_job_is_no_role():
@@ -2838,6 +2847,7 @@ def test_lines_between_the_comments():
             ("R1.1: A\n\nMinor comments:\n1. B", ["A"], "is left out: 1. B"), ("R1.1: A\nReview #2:\nB\nR2.1: C", ["A", "C"], "is left out: B"),
             ("Reviewer: 2\nComments to the Author:\nR2.1: A\n\nEditor\nComments to the Author:\nB", ["A Editor"], '"Editor" to R2.1'),
             ("R1.1:\nComment:\nA", ["Comment: A"], '"Comment:" to R1.1'),
+            ("R1.1: A\nQuestion to the authors:\nB?\nR1.2: C", ["A Question to the authors: B?", "C"], '"Question to the authors:" to R1.1'),
             ("Reviewer 2\nR2.1: A\nResponse to Reviewer 1, comment 3:\nB\nR2.2: C", ["A Response to Reviewer 1, comment 3: B", "C"], "to R2.1")):
         import tempfile
         from render_response import log, parse_comments

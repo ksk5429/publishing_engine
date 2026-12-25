@@ -343,7 +343,7 @@ def _header_texts(entry: dict, above: str = "") -> list[tuple[str, str, str]]:
         name = str(given).lower()
         plain = re.sub(r"[\W_]", "", name)
         kind = next((kind for kind, pattern in _IN_HEADER.items() if re.fullmatch(pattern, plain)), "")
-        if above and re.fullmatch(r"credit|grants?|sponsors?|conflicts?", plain):  # cover: {credit: Photo by Jane Roe}
+        if above and above != "author: " and re.fullmatch(r"credit|grants?|sponsors?|conflicts?", plain):  # cover: {credit: Photo by Jane Roe}
             kind = ""
         if re.fullmatch(r"declarations?|disclosures?", plain) and re.search(_INTERESTS, as_text(value), re.IGNORECASE) \
                 and not isinstance(value, dict):

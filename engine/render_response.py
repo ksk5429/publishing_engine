@@ -131,7 +131,7 @@ def _ends_comment(title: str, below: list[str]) -> bool:
     above it, and is one if lines without an ID follow."""
     first = next((line for line in below if not _is_title(line)), "")
     return bool(not first or _COMMENT_ID.match(first) or _reviewer(first) or re.search(
-        r"\b(comments?|remarks?|reviews?|reports?|major|minor|general|specific|editors?|reviewers?|referees?|authors?)\b", title, re.IGNORECASE))
+        r"\b(comments?|remarks?|reviews?|reports?|major|minor|general|specific|editors?|reviewers?|referees?)\b", title, re.IGNORECASE))
 
 
 def parse_comments(txt_path: Path) -> tuple[list[dict], list[str]]:

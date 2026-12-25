@@ -172,7 +172,7 @@ _JOB = re.compile(r"\b(prof(essor)?|engineer|manager|editor|director|student|can
                   r"|expert|intern|founder|owner|member|department|institute|university|school|faculty|ph\.?d|m\.?sc|dr)s?\b"
                   r"|\blead\W*$", re.IGNORECASE)
 # The entry of the header or of an author that names the corresponding one, without the signs in its name
-CORRESPONDING = re.compile(r"(is)?correspond(ing|ence)(author)?")
+CORRESPONDING = re.compile(r"(is)?correspond(ing|ence)(authors?)?(e?mails?)?")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
@@ -273,11 +273,12 @@ def ways_to_name(name: str) -> tuple[str, str, str]:
     return tuple(rf"(?<!\w)(?:{pattern})(?!\w)" for pattern in (whole, initial, family))
 
 
-def _mark_corresponding(meta: dict, authors: list[dict], starred: list[dict]) -> None:
+def _mark_corresponding(meta: dict, authors: list[dict], others: list[dict], is_one: bool, star: str) -> None:
     """Mark the corresponding authors if no entry at an author does: those that an entry of the header names, such as
-    `corresponding-author: Jane Doe`, those with a star as in "affiliation: 1,*", else the first one with an address.
+    `corresponding-author: Jane Doe`, or the `others` if it has no such entry.
 
-    An address in such an entry belongs to the one whose name stands in front of it.
+    An address in such an entry belongs to the one whose name stands in front of it. `is_one`: the paper has one author.
+    `star`: what the header says about the star.
     """
     said = " ".join(_line(value) for name, value in meta.items()
                     if CORRESPONDING.fullmatch(re.sub(r"[\W_]", "", str(name)).lower()))
@@ -286,17 +287,17 @@ def _mark_corresponding(meta: dict, authors: list[dict], starred: list[dict]) ->
         def named(way: int) -> list[dict]:
             return [a for a in authors if re.search(ways_to_name(a["name"])[way], said, re.IGNORECASE)]
 
-        found = starred or [a for a in authors if a["email"] and a["corresponding"] is None][:1]
+        found = others
         if said:
             addresses = [address.lower() for address in _EMAIL.findall(said)]
             found = [a for a in authors if a in named(0) or a in named(1) or a["email"].lower() in addresses]
-            if not found and len(named(2)) == 1:
-                found = named(2)
+            if not found and (len(named(2)) == 1 or is_one and addresses):
+                found = named(2) or authors
             if not found:
                 log.warning("nobody has the star, the header does not say which of the authors is the corresponding one: %s", said)
         for a in found:
             a["corresponding"] = True
-    for address in (*_EMAIL.finditer(said), *_EMAIL.finditer(_line(meta.get("email")))):
+    for address in (m for text in (said, star, _line(meta.get("email"))) for m in _EMAIL.finditer(text)):
         if address[0].lower() in (known.lower() for a in authors for known in _EMAIL.findall(a["email"])):
             continue
         without = [a for a in authors if a["corresponding"] and not a["email"]]
@@ -357,7 +358,7 @@ def authors_from_meta(meta: dict) -> list[dict]:
                             "; ".join(map(_one_line, by_id[key])))
         return [{**(by_id[key][0] if key in by_id else {"ref": key}), **own} for key in keys]
 
-    authors, starred = [], []
+    authors, starred, is_one = [], [], False
     unknown: dict[str, list[str]] = {}  # entries that are not printed
 
     def leave_out(entries) -> None:
@@ -394,11 +395,15 @@ def authors_from_meta(meta: dict) -> list[dict]:
             starred.append(authors[-1])
     # The star can mean something else: the header says it, or several authors have it who are not all to be written to
     meaning = "; ".join(map(_one_line, by_id.get("*", [])))
-    if starred and (not re.search("correspond", meaning, re.IGNORECASE) if meaning else
-                    len(starred) > 1 and (len(starred) == len(authors) or not all(a["email"] for a in starred))):
+    in_doubt = not meaning and len(starred) > 1 and (len(starred) == len(authors) or not all(a["email"] for a in starred))
+    if in_doubt or starred and meaning and not re.search("correspond", meaning, re.IGNORECASE):
         leave_out([("*", meaning or ", ".join(a["name"] for a in starred))])
         starred = []
-    _mark_corresponding(meta, authors, [a for a in starred if a["corresponding"] is None])
+    others = [a for a in starred if a["corresponding"] is None]
+    if not starred:  # the first author with an address, in doubt only if no other one has an address
+        others = [a for a in authors if a["email"] and a["corresponding"] is None]
+        others = [] if in_doubt and len(others) > 1 else others[:1]
+    _mark_corresponding(meta, authors, others, is_one, meaning if starred else "")
     has_credit = any(_CREDIT_ROLE.search(role) for a in authors for role in a["roles"])
     for a in authors:
         if not has_credit:
