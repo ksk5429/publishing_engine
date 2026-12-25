@@ -129,7 +129,7 @@ def split_frontmatter(path: Path) -> tuple[dict, str]:
     try:
         # "\n" stands for the first line, so that an error message names the line of the file
         return yaml.safe_load("\n" + header.group(1)) or {}, text[header.end():]
-    except yaml.YAMLError as e:
+    except (yaml.YAMLError, ValueError) as e:  # a ValueError is a date such as 2023-02-29
         raise ValueError(f"The YAML header of {path} is not valid: {e}") from e
 
 

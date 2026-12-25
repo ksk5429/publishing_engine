@@ -339,12 +339,13 @@ def test_yaml_header():
     """A "---" inside the title does not end the header, and a broken header is an error."""
     text = _render("Text.", header='title: "Frames --- a short test"\nauthor: Jane Doe')
     assert text[0] == "Frames --- a short test" and text[2] == "Jane Doe", text[:3]
-    try:
-        _render("Text.", header="title: a: b")
-    except ValueError as e:
-        assert "YAML header" in str(e) and "line 2" in str(e)
-    else:
-        raise AssertionError("no error for a broken header")
+    for header, reason in (("title: a: b", "line 2"), ("date: 2023-02-29", "is not valid: day")):
+        try:
+            _render("Text.", header=header)
+        except ValueError as e:
+            assert "YAML header" in str(e) and reason in str(e), str(e)
+        else:
+            raise AssertionError(f"no error for the header {header}")
 
 
 def test_header_entries_in_all_forms():
