@@ -807,15 +807,60 @@ def test_own_statements_replace_the_defaults():
     assert not set(SHARED_BLOCKS.values()) & set(text)
 
 
+def test_nothing_is_stated_in_the_name_of_the_authors():
+    """Every text that the engine adds by itself is a placeholder in square brackets."""
+    from render_paper import SHARED_BLOCKS
+    text = _render("Text.")
+    for kind in ("credit", "coi", "acknowledgements"):
+        assert SHARED_BLOCKS[kind][0] + SHARED_BLOCKS[kind][-1] == "[]", kind
+        assert (SHARED_BLOCKS[kind] in text) == (kind != "acknowledgements"), text
+
+
+def test_statements_without_a_heading():
+    """Every usual form of a statement on competing interests is found, and none in other sentences."""
+    from render_paper import SHARED_BLOCKS
+    own = "Pat Tester is paid by Acme."
+    for statement in (f"**Funding:** None.\n**Competing interests:** {own}", f"**Competing interests**. {own}",
+                      f"**Conflicts of interest**\n\n{own}", f"**Conflict of interest** {own}", f"*Competing interests.* {own}",
+                      f"[**Competing Interests Statement:**]{{.underline}} {own}", f"Competing interests: {own}",
+                      f"**Data.** None. **Conflicts of interest.** {own}", f"- Competing interests\n\n{own}",
+                      f"{own} The other authors declare no potential conflict of interest.",
+                      f"**Author contributions, funding, and competing interests:** {own}"):
+        assert SHARED_BLOCKS["coi"] not in _render(f"# Declarations\n\n{statement}"), statement
+    for text in ("**Competing interests** are common.", "We study **conflicts of interest** here.", "It is a *coi* test.",
+                 "**Conflict of land-use interests.** Farmers and shepherds disagree.",
+                 "We asked for conflicts of interest: many had one.", "# Disclosure of interest rate risk\n\nBanks disclose.",
+                 "# Conflicting interests of farmers\n\nText."):
+        assert SHARED_BLOCKS["coi"] in _render(text), text
+    assert "1. Disclosure of interest rate risk" in _render("# Disclosure of interest rate risk\n\nBanks disclose.")
+    text = _render("Text.\n\n# Competing interests", header="title: Mini\nauthor-note:\n  disclosures:\n"
+                   "    conflict of interest: Pat Tester is paid by *Acme*.")
+    assert text.count("Pat Tester is paid by Acme.") == 1 and SHARED_BLOCKS["coi"] not in text, text
+
+
+def test_a_statement_below_the_one_on_ai_stays():
+    """The section on the use of generative AI is left out, but not the bold statements that follow in it."""
+    from unittest import TestCase
+    from render_paper import SHARED_BLOCKS
+    with TestCase().assertLogs("render_paper", "WARNING") as logs:
+        text = _render("Text.\n\n# Declaration of generative AI use\n\nWe used X.\n\n**Competing interests:** Shares.\n\n"
+                       "And a second sentence.")
+    assert "Competing interests: Shares." in text and "And a second sentence." in text and "We used X." not in text
+    assert SHARED_BLOCKS["coi"] not in text and any("We used X." in line for line in logs.output), logs.output
+
+
 def test_usual_headings_of_the_statements_are_known():
-    """A paper that declares an interest must not end with the sentence that there is none."""
+    """A paper that declares an interest must not end with a placeholder for it."""
     from render_paper import SHARED_BLOCKS
     for kind, headings in {
         "credit": ("CRediT", "CRediT contribution statement", "Author contributions", "Authors' contributions",
                    "Author\u2019s contribution", "Contributions of the authors", "Contributorship statement"),
         "coi": ("Competing interests", "Conflict-of-interest statement", "Declaration of interest",
                 "Declaration of financial interests", "Disclosure statement", "Disclosures",
-                "Disclosure of interest", "Disclosure of interests", "COI statement", "Interest statement"),
+                "Disclosure of interest", "Disclosure of interests", "COI statement", "Interest statement",
+                "Funding & Conflicts of Interest", "Conflicts of interest/Competing interests",
+                "Conflicts of Interest and Financial Disclosures", "Potential conflicts of interest",
+                "Disclosure statement and competing interests", "Declaration of conflicting interest"),
     }.items():
         for heading in headings:
             text = _render(f"# {heading}\n\nOwn text.")

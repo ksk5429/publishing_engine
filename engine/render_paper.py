@@ -35,8 +35,8 @@ SHARED_BLOCKS = {
         "conceptualisation, methodology, software, writing \u2014 original draft.]"
     ),
     "coi": (
-        "The authors declare no competing financial or personal interests that could "
-        "have influenced the work reported in this manuscript."
+        "[Declaration of competing interests: name the financial and personal relationships that "
+        "could have influenced this work, or state that there are none.]"
     ),
     "ai_disclosure": (
         "During the preparation of this work, the authors used generative AI "
@@ -128,6 +128,10 @@ def _resolve_crossrefs(text: str, maps: dict[str, dict[str, str]]) -> str:
     return text
 
 
+# "Competing interests" and the words that can stand beside it in the name of a statement
+_INTERESTS = r"(competing|conflicting|conflicts?[ -]of)[ -]((and|or|financial|personal|potential|commercial)[ -])*interests?"
+_BESIDE = (r"(declarations?|statements?|disclosures?|potential|non|financial|personal|funding|support|authors?\W?s?"
+           r"|contributions?|ethic\w*|approval|consent|data|availability|acknowledge?ments?|none|of|on|for|all|the|any|and|&)")
 # Sections that have no number: those of the title page and those at the end of a paper. The
 # patterns are whole phrases: "Competing failure modes" is an ordinary section.
 _SPECIAL_SECTIONS = {
@@ -140,18 +144,65 @@ _SPECIAL_SECTIONS = {
     "credit": r"^credit( contributions?)?( statements?| roles?| taxonomy)?$|\bcredit author"
               r"|\bauthor(ship|s?\W?s?) contribution|\bcontributions? (of|by) (the |all )?authors"
               r"|^contributorship",
-    "coi": r"\b(competing|conflicts?|conflicting)[ -].*interest"
-           r"|\b(declarations?|statements?|disclosures?) of (\w+ )?interest"
+    "coi": rf"^({_BESIDE}\W+)*({_INTERESTS}|(declarations?|statements?|disclosures?) of (\w+ )?interests?)"
+           rf"(\W+({_BESIDE}|{_INTERESTS}))*$"
            r"|^(author |financial )?disclosures?( statements?)?$"
-           r"|^coi( statements?)?$|^interests? statements?$",
+           r"|^coi( statements?| disclosures?)?$|^interests? statements?$",
     "references": r"^references$",
 }
 
 
+def _kinds(heading: str) -> list[str]:
+    """The kinds of a section without a number. "Contributions of the authors and competing interests" has two."""
+    return [kind for kind, pattern in _SPECIAL_SECTIONS.items()
+            if re.search(pattern, heading.strip(" *_.:"), re.IGNORECASE)]
+
+
 def _special_section(heading: str) -> str:
-    """Return the kind of a section without a number, such as "credit", else ""."""
-    return next((kind for kind, pattern in _SPECIAL_SECTIONS.items()
-                 if re.search(pattern, heading.strip(" *_.:"), re.IGNORECASE)), "")
+    """Return the first kind of a section without a number, such as "credit", else ""."""
+    return next(iter(_kinds(heading)), "")
+
+
+_MARKED = re.compile(r"(\*{1,3}|_{1,3})(?=\S)(.+?)(?<=\S)\1")  # words in bold or italics
+_DECLARED = re.compile(rf"\b(authors?|we|I|declares?)\b.*\bno (\w+ )?{_INTERESTS}\b", re.IGNORECASE)
+
+
+def _statements(text: str) -> set[str]:
+    """The statements "credit" and "coi" that a paragraph makes, known by their names in front of the text.
+
+    A name stands in bold or italics, "**Competing interests:** None.", also behind another statement of the
+    paragraph, or in front of a colon, or alone. "The authors declare no competing interests" needs no name.
+    """
+    names = [text, *re.findall(r"^([^:*_]+):\s", text)]
+    for m in _MARKED.finditer(text):
+        before, after = text[:m.start()].strip(" ["), text[m.end():].lstrip(" ]")
+        sign = m[2][-1] if m[2][-1] in ":." else after[:1]
+        bold = len(m[1]) > 1
+        if not before and (sign in (":", ".") or bold and not after[:1].islower()) \
+                or bold and (sign == ":" or sign == "." and before.endswith((".", ":", ";"))):
+            names.append(m[2])
+    kinds = {kind for name in names if len(name) < 100 for kind in _kinds(name)}
+    return kinds & {"credit", "coi"} | ({"coi"} if _DECLARED.search(text) else set())
+
+
+def _begins_statement(text: str) -> bool:
+    """Whether a paragraph begins with the name of an author's statement in bold, such as "**Funding:**"."""
+    name = _MARKED.match(text.lstrip("["))
+    return bool(name) and len(name[1]) > 1 and (
+        bool(_kinds(name[2])) or bool(re.search(r"\b(fund|financ|support|availab|ethic|consent)", name[2], re.IGNORECASE)))
+
+
+def _header_statement(meta: dict, kind: str) -> str:
+    """The text of an entry such as `conflict-of-interest:`, also below `author-note:` as in apaquarto."""
+    for key, value in meta.items():
+        if isinstance(value, dict):
+            if found := _header_statement(value, kind):
+                return found
+        elif value and re.fullmatch({"coi": r"(declarationof)?(conflicts?of|conflicting|competing)interests?",
+                                     "credit": r"authors?contributions?"}.get(kind, "(?!)"),
+                                    re.sub(r"[\W_]", "", str(key)).lower()):
+            return str(value)
+    return ""
 
 
 def _has_number(block: Block) -> bool:
@@ -170,6 +221,8 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
             if kind in ("abstract", "highlights") and not taken[kind]:
                 log.warning('no text directly below the heading "%s", what follows stays in the paper', kind)
             kind = _special_section(block.text)
+        elif kind == "ai_disclosure" and _begins_statement(block.text):
+            kind = ""  # another statement below the one on the use of AI
         if kind not in taken:
             kept.append(block)
         elif block.text and block.type != "heading":
@@ -277,8 +330,8 @@ def render_one(paper_name: str, include_figures: bool = True,
             log.warning("%s: the YAML header is used, not the section in the text", kind)
     if own["ai_disclosure"]:
         # The author's choice: no AI disclosure section in the output
-        log.warning("the section that declares the use of generative AI is left out; "
-                    "add it to the document if the journal asks for it")
+        log.warning('the section that declares the use of generative AI is left out: "%s..."; '
+                    "add it to the document if the journal asks for it", own["ai_disclosure"][0][:80])
     inline = inline_formatter(meta, own, blocks, bib)
     abstract_source = meta.get("abstract") or " ".join(own["abstract"])
     abstract = inline(abstract_source)
@@ -341,6 +394,10 @@ def render_one(paper_name: str, include_figures: bool = True,
 
     special: set[str] = set()  # the special sections that the manuscript has
 
+    def statement(kind: str) -> str:
+        """What stands in a section without a text of its own: the entry of the header, else a placeholder."""
+        return inline(_header_statement(meta, kind)) or SHARED_BLOCKS[kind]
+
     def references() -> None:
         # FIX 2: render bibliography from .bib
         if bib:
@@ -351,12 +408,12 @@ def render_one(paper_name: str, include_figures: bool = True,
     for idx, block in enumerate(blocks):
         if block.type == "heading":
             kind = _special_section(block.text)
-            special.add(kind)
+            special.update(_kinds(block.text))
             empty = idx + 1 == len(blocks) or blocks[idx + 1].type == "heading"
             if kind == "references":
                 references()
             elif kind and empty:
-                getattr(b, kind)(SHARED_BLOCKS[kind])
+                getattr(b, kind)(statement(kind))
             else:  # the manuscript's own text follows
                 b.heading(inline(block.text), level=block.level,
                           numbered=block.numbered and not kind)
@@ -365,10 +422,10 @@ def render_one(paper_name: str, include_figures: bool = True,
             text = block.text
             if block.type == "paragraph" and _is_note(text):
                 continue
-            # A statement can also begin with its name in bold: "**Competing interests:** None."
-            name = re.match(r"([*_]{1,3})(.+?)\1(:?)", text)
-            if name and (name[3] or name[2].endswith((":", "."))):
-                special.update({_special_section(name[2])} & {"credit", "coi"})
+            for kind in _statements(text) - special:
+                special.add(kind)
+                log.info("taken as the authors' %s: %s", {
+                    "credit": "contributions", "coi": "statement on competing interests"}[kind], text[:100])
             # FIX 4: resolve citations + cross-references
             text = inline(text)
             if text:
@@ -407,8 +464,9 @@ def render_one(paper_name: str, include_figures: bool = True,
     # Add end-matter if not already added by heading detection
     for kind in ("credit", "coi"):
         if kind not in special:
-            getattr(b, kind)(SHARED_BLOCKS[kind])
-            log.warning("no section for it in the manuscript, check the text: %s", SHARED_BLOCKS[kind])
+            getattr(b, kind)(statement(kind))
+            if statement(kind) == SHARED_BLOCKS[kind]:
+                log.warning("not in the manuscript, the document has a placeholder: %s", SHARED_BLOCKS[kind])
     if "references" not in special and bib and bib.get_cited_references():
         references()
     for cid in revision_marks or {}:
