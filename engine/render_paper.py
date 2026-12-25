@@ -141,8 +141,9 @@ _SPECIAL_SECTIONS = {
               r"|\bauthor(ship|s?\W?s?) contribution|\bcontributions? (of|by) (the |all )?authors"
               r"|^contributorship",
     "coi": r"\b(competing|conflicts?|conflicting)[ -].*interest"
-           r"|\b(declarations?|statements?) of (\w+ )?interest"
-           r"|^(author |financial )?disclosures?( statements?)?$",
+           r"|\b(declarations?|statements?|disclosures?) of (\w+ )?interest"
+           r"|^(author |financial )?disclosures?( statements?)?$"
+           r"|^coi( statements?)?$|^interests? statements?$",
     "references": r"^references$",
 }
 
@@ -150,7 +151,7 @@ _SPECIAL_SECTIONS = {
 def _special_section(heading: str) -> str:
     """Return the kind of a section without a number, such as "credit", else ""."""
     return next((kind for kind, pattern in _SPECIAL_SECTIONS.items()
-                 if re.search(pattern, heading.strip(), re.IGNORECASE)), "")
+                 if re.search(pattern, heading.strip(" *_.:"), re.IGNORECASE)), "")
 
 
 def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
@@ -348,6 +349,10 @@ def render_one(paper_name: str, include_figures: bool = True,
             text = block.text
             if block.type == "paragraph" and _is_note(text):
                 continue
+            # A statement can also begin with its name in bold: "**Competing interests:** None."
+            name = re.match(r"([*_]{1,3})(.+?)\1(:?)", text)
+            if name and (name[3] or name[2].endswith((":", "."))):
+                special.update({_special_section(name[2])} & {"credit", "coi"})
             # FIX 4: resolve citations + cross-references
             text = inline(text)
             if text:

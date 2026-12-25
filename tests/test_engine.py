@@ -767,13 +767,20 @@ def test_usual_headings_of_the_statements_are_known():
         "credit": ("CRediT", "CRediT contribution statement", "Author contributions", "Authors' contributions",
                    "Author\u2019s contribution", "Contributions of the authors", "Contributorship statement"),
         "coi": ("Competing interests", "Conflict-of-interest statement", "Declaration of interest",
-                "Declaration of financial interests", "Disclosure statement", "Disclosures"),
+                "Declaration of financial interests", "Disclosure statement", "Disclosures",
+                "Disclosure of interest", "Disclosure of interests", "COI statement", "Interest statement"),
     }.items():
         for heading in headings:
             text = _render(f"# {heading}\n\nOwn text.")
             assert heading in text and SHARED_BLOCKS[kind] not in text, heading
-    for heading in ("Region of interest", "Contribution to knowledge", "Disclosure of defects"):
+        # The name of the statement in bold, in a heading or in front of the text
+        for start in ("# **{}**\n\n", "**{}:** ", "**{}**: ", "***{}.*** "):
+            text = _render(start.format(heading) + "Own text.")
+            assert "".join(text).count("Own text.") == 1 and SHARED_BLOCKS[kind] not in text, (start, text)
+    for heading in ("Region of interest", "Contribution to knowledge", "Disclosure of defects", "Interest"):
         assert f"1. {heading}" in _render(f"# {heading}\n\nText."), heading
+    text = _render("**References:** see below.\n\n**Competing interests** are common.")
+    assert SHARED_BLOCKS["credit"] in text and SHARED_BLOCKS["coi"] in text, text
 
 
 def test_only_special_sections_are_special():
