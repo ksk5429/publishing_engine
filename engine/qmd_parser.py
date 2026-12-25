@@ -59,6 +59,7 @@ class Block:
     label: str = ""
     latex: str = ""
     numbered: bool = True
+    kinds: list[str] = field(default_factory=list)  # the special sections that a heading names, see render_paper.py
 
 
 def as_list(value) -> list:
@@ -343,7 +344,7 @@ def _paragraph(first: Block, lines: list[str], i: int, in_list: bool) -> tuple[l
 
 
 # Signs that no document can hold. They come with a text that was copied out of a PDF
-_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f]")
 
 
 def read_text(path: Path) -> str:
@@ -352,6 +353,7 @@ def read_text(path: Path) -> str:
         text = Path(path).read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as e:
         raise ValueError(f"{path} is not saved as UTF-8. Save it again with this encoding ({e})") from e
+    text = re.sub(r"[\x0b\x0c]", " ", text)  # a line break of Word, or the end of a page
     if found := _CONTROL.search(text):
         log.warning("%s: control characters are left out, the first one is in line %d", path,
                     text.count("\n", 0, found.start()) + 1)
@@ -401,7 +403,7 @@ def read_yaml(text: str, source: str):
         raise ValueError(f"{source} is not valid: {e}") from e
     for token in values:
         line = token.start_mark.line + 1
-        if _CONTROL.search(token.value):
+        if re.search(r"[\x00-\x08\x0b-\x1f]", token.value):
             raise ValueError(f"{source}, line {line}: a backslash has a meaning of its own in double quotes, "
                              f"write single quotes")
         if not token.style and (cut := re.match(r"[ ]+(#\d.*)", text[token.end_mark.index:])):
@@ -483,7 +485,9 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             more, i = _more_header(lines, i)
             if more:
                 log.info("read as entries of the header: %s", ", ".join(map(str, more)))
-                meta.update(more)
+                if "nocite" in more and "nocite" in meta:
+                    meta["nocite"] = f"{as_text(meta['nocite'])} {as_text(more['nocite'])}"
+                meta = {**more, **meta}  # what the paper begins with has the last word
                 continue
         if blank and _RULE.fullmatch(stripped) and not "".join(lines[i + 1:i + 2]).strip():
             stripped = ""  # nothing of it is printed

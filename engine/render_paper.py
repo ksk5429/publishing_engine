@@ -129,40 +129,101 @@ def _resolve_crossrefs(text: str, maps: dict[str, dict[str, str]]) -> str:
     return text
 
 
-# "Competing interests" and the words that can stand beside it in the name of a statement
-_INTERESTS = r"(competing|conflicting|conflicts?[ -]of)[ -]((and|or|financial|personal|potential|commercial)[ -])*interests?"
-_BESIDE = (r"(declarations?|statements?|disclosures?|potential|non|financial|personal|funding|support|authors?\W?s?"
-           r"|contributions?|ethic\w*|approval|consent|data|availability|acknowledge?ments?|none|of|on|for|all|the|any|and|&)")
-# Sections that have no number: those of the title page and those at the end of a paper. The
-# patterns are whole phrases: "Competing failure modes" is an ordinary section.
+_INTERESTS = r"(competing|conflicting|conflicts?[ -]of)[ -]((and|or|non|financial|personal|potential|commercial)[ -]+)*interests?"
+# The words that can stand beside the names of a statement: "Funding and conflicts of interest"
+_BESIDE = re.compile(
+    r"(declarations?|statements?|disclosures?|potential|no|non|none|financial|personal|funding|support|sources?|role"
+    r"|authors?|s|authorship|contributorship|contributions?|credit|taxonomy|roles?|ethic\w*|approval|consent|data|code"
+    r"|materials?|availability|acknowledge?ments?|interests?|icmje|coi|of|on|by|for|from|among|regarding|about"
+    r"|concerning|all|the|any|and|or|use|usage|generative|ai|assisted|assistance|technolog\w+|tools?)", re.IGNORECASE)
+_AI = r"(generative ai|ai-assisted)( writing)?( technolog\w+| tools?)?"
+# Sections that have no number: those of the title page and those at the end of a paper
 _SPECIAL_SECTIONS = {
     "abstract": r"^abstract$",
     "highlights": r"^highlights$",
-    "acknowledgements": r"\backnowledge?ment",
-    "ai_disclosure": r"(declaration|statement|disclosure) .*(generative ai|ai-assisted)"
-                     r"|(generative ai|ai-assisted) .*(declaration|statement|disclosure)"
-                     r"|^use of (generative ai|ai-assisted)( and ai-assisted)?( technolog\w+| tools)?$",
-    "credit": r"^credit( contributions?)?( statements?| roles?| taxonomy)?$|\bcredit author"
-              r"|\bauthor(ship|s?\W?s?) contribution|\bcontributions? (of|by) (the |all )?authors"
-              r"|^contributorship",
-    "coi": rf"^({_BESIDE}\W+)*({_INTERESTS}|(declarations?|statements?|disclosures?) of (\w+ )?interests?)"
-           rf"(\W+({_BESIDE}|{_INTERESTS}))*$"
-           r"|^(author |financial )?disclosures?( statements?)?$"
-           r"|^coi( statements?| disclosures?)?$|^interests? statements?$",
+    "acknowledgements": r"\backnowledge?ments?\b",
+    "ai_disclosure": rf"^(?=.*\b(declaration|statement|disclosure|use)\b)((declaration|statement|disclosure|use) (of|on|about) (the )?"
+                     rf"(use of )?)?{_AI}( and {_AI})*( use)?( (in|for|during) .*\b(writing|manuscript)\b.*)?"
+                     r"( (declaration|statement|disclosure))?$",
+    "credit": r"\bcredit\b.*\b(contributions?|statement|roles?|taxonomy|author)\b|\bauthor(ship|s?\W?s?) (contributions?|credit)\b"
+              r"|\bcontributions? (of|by) (the |all )?authors|\bcontributorship\b",
+    "coi": rf"\b({_INTERESTS}|(declarations?|statements?|disclosures?) of (\w+ )?interests?|interests? statements?)\b"
+           r"|^(author |financial )?disclosures? statements?$|^author disclosures?$|^coi( statements?| disclosures?)?$",
     "references": r"^(references?( list| cited)?|list of references|(literature|works) cited|bibliograph(y|ie)"
                   r"|r\u00e9f\u00e9rences( bibliographiques)?|literatur(verzeichnis)?|\u53c2\u8003\u6587\u732e|\ucc38\uace0 ?\ubb38\ud5cc)$",
 }
+_STATEMENTS = ("acknowledgements", "credit", "coi")
+# Names that can also be an ordinary section, such as "Credit" in economics. They count behind the ordinary
+# sections, and so does each heading there that holds the words of a statement
+_AT_THE_END = {"credit": r"^(credit|contributions?|contributors)$", "coi": r"^(financial )?disclosures?$"}
+_HOLDS_THE_WORDS = {"acknowledgements": r"\backnowledge?ment", "credit": r"\bauthor(ship|s?\W?s?) contribution",
+                    "coi": rf"\b{_INTERESTS}\b"}
+# Other sections behind the ordinary ones
+_BACK_MATTER = re.compile(
+    r"\b(appendi\w+|annex\w*|supplement\w*|supporting|fund\w*|financial support|grants?|availability|accessibility|ethic\w*"
+    r"|consent|approval|declarations?|statements?|disclosures?|notes?|abbreviations|nomenclature|glossary|orcids?|session"
+    r"|licen[cs]e|copyright|about the authors?|correspond\w+|lead contact|tables?|figures?|software|registration"
+    r"|colophon|word count|open practices?|generative ai|ai use|use of ai)\b", re.IGNORECASE)
 
 
-def _kinds(heading: str) -> list[str]:
-    """The kinds of a section without a number. "Contributions of the authors and competing interests" has two."""
-    return [kind for kind, pattern in _SPECIAL_SECTIONS.items()
-            if re.search(pattern, heading.strip(" *_.:"), re.IGNORECASE)]
+def _name(heading: str) -> str:
+    """The words of a heading without a number that is typed in front, brackets, notes and signs."""
+    name = re.sub(r"<[^<>]*>|\[\^[^\]]*\]|\([^()]*\)|\s#+\s*$", " ", heading)
+    name = re.sub(r"^[\s*_]*(\d+(\.\d+)*[.):]?|[IVX]+[.):]|[A-Z][.):])\s+", "", name)
+    return re.sub(r"\s+", " ", name).strip(" *_.:")
 
 
-def _special_section(heading: str) -> str:
-    """Return the first kind of a section without a number, such as "credit", else ""."""
-    return next(iter(_kinds(heading)), "")
+def _kinds(heading: str, names: dict[str, str] | None = None) -> list[str]:
+    """The kinds of a section without a number. "Contributions of the authors and competing interests" has two.
+
+    A statement is known by its whole name: "Competing failure modes" and "Selective acknowledgements" are
+    ordinary sections. With `names`, only these patterns are looked for.
+    """
+    name = _name(heading)
+    kinds = [kind for kind, pattern in (names or _SPECIAL_SECTIONS).items() if re.search(pattern, name, re.IGNORECASE)]
+    if names is None and {*kinds} & {*_STATEMENTS}:
+        words = re.findall(r"[^\W_]+", re.sub(_INTERESTS, " ", name, flags=re.IGNORECASE))
+        if not all(map(_BESIDE.fullmatch, words)):
+            kinds = [kind for kind in kinds if kind not in _STATEMENTS]
+    return kinds
+
+
+def _main_part(blocks: list[Block]) -> range:
+    """The place of the ordinary sections, from the first heading to the last one.
+
+    What stands behind the references is an appendix, and a heading belongs to the higher one above it.
+    """
+    found, back = [], 9  # `back` is the level of the section at the end that the next headings can belong to
+    for i, block in enumerate(blocks):
+        if block.type != "heading" or block.level > back:
+            continue
+        kinds = _kinds(block.text)
+        if kinds == ["references"] and found:
+            break
+        back = 9
+        if {*kinds, *_kinds(block.text, _AT_THE_END), *_kinds(block.text, _HOLDS_THE_WORDS)} & {*_STATEMENTS} \
+                or _BACK_MATTER.search(block.text):
+            back = block.level
+        elif not kinds:
+            found.append(i)
+    return range(found[0], found[-1] + 1) if found else range(0)
+
+
+def _name_sections(blocks: list[Block]) -> None:
+    """Write to each heading which special sections it names, in view of its place in the paper."""
+    main, above = _main_part(blocks), 9
+    for i, block in enumerate(blocks):
+        if block.type != "heading":
+            continue
+        block.kinds = _kinds(block.text)
+        if i >= main.stop:
+            block.kinds = block.kinds or _kinds(block.text, _AT_THE_END)
+        if main and i >= main.stop:
+            block.kinds = block.kinds or _kinds(block.text, _HOLDS_THE_WORDS)
+            if block.level > above:  # "Funding" below "Acknowledgements", which has no number
+                block.numbered = False
+            else:
+                above = block.level if {*block.kinds} & {*_STATEMENTS} else 9
 
 
 _MARKED = re.compile(r"(\*{1,3}|_{1,3})(?=\S)(.+?)(?<=\S)\1")  # words in bold or italics
@@ -183,28 +244,62 @@ def _statements(text: str) -> set[str]:
         if not before and (sign in (":", ".") or bold and not after[:1].islower()) \
                 or bold and (sign == ":" or sign == "." and before.endswith((".", ":", ";"))):
             names.append(m[2])
-    kinds = {kind for name in names if len(name) < 100 for kind in _kinds(name)}
+    kinds = {kind for name in names if len(name) < 100 for kind in (*_kinds(name), *_kinds(name, _AT_THE_END))}
     return kinds & {"credit", "coi"} | ({"coi"} if _DECLARED.search(text) else set())
 
 
 def _begins_statement(text: str) -> bool:
-    """Whether a paragraph begins with the name of an author's statement in bold, such as "**Funding:**"."""
-    name = _MARKED.match(text.lstrip("["))
-    return bool(name) and len(name[1]) > 1 and (
-        bool(_kinds(name[2])) or bool(re.search(r"\b(fund|financ|support|availab|ethic|consent)", name[2], re.IGNORECASE)))
+    """Whether a paragraph begins with the name of an author's statement, such as "**Funding:**" or "Funding:"."""
+    name = _MARKED.match(text.lstrip("[")) or re.match(r"()([^:*_]{3,60}):\s", text)
+    return bool(_statements(text)) or bool(name) and (bool(_kinds(name[2])) or bool(re.search(
+        r"\b(fund|financ|support|availab|ethic|consent|data|code|software|supplement|regist|preregist|author|correspond"
+        r"|abbreviation|licen[cs]e)", name[2], re.IGNORECASE)))
 
 
-def _header_statement(meta: dict, kind: str) -> str:
-    """The text of an entry such as `conflict-of-interest:`, also below `author-note:` as in apaquarto."""
-    for key, value in meta.items():
-        if isinstance(value, dict):
-            if found := _header_statement(value, kind):
-                return found
-        elif value and re.fullmatch({"coi": r"(declarationof)?(conflicts?of|conflicting|competing)interests?",
-                                     "credit": r"authors?contributions?"}.get(kind, "(?!)"),
-                                    re.sub(r"[\W_]", "", str(key)).lower()):
-            return as_text(value)
-    return ""
+# The entries of the header that hold a statement of the authors, without the signs in their names
+_IN_HEADER = {
+    "acknowledgements": r"acknowledge?ments?|gratitude|funding(statement|information)?|financialsupport",
+    "credit": r"(credit)?(authors?|authorship)?contributions?(statement)?|credit(authors?)?statement",
+    "coi": r"(declarationof)?(conflicts?of|conflicting|competing)interests?(statement|disclosure)?|declarationofinterests?|coi(statement)?",
+}
+_OTHER_TEXTS = re.compile(r"thank|fund|financ|support|acknowledg|gratitude|contribut|interest|declar|disclos|ethic|consent"
+                          r"|availab|sharing|agreement|statement|registration|related.report|note$|significance|correspond")
+
+
+def _header_texts(entry: dict, above: str = "") -> list[tuple[str, str, str]]:
+    """The statements of the authors in the header, also those below `author-note:` as in apaquarto.
+
+    Return for each of them its kind, "" if the document has no place for it, its name and its text.
+    """
+    found = []
+    for name, value in entry.items():
+        name = str(name).lower()
+        plain = re.sub(r"[\W_]", "", name)
+        kind = next((kind for kind, pattern in _IN_HEADER.items() if re.fullmatch(pattern, plain)), "")
+        if re.fullmatch(r"declarations?|disclosures?", plain) and re.search(_INTERESTS, as_text(value), re.IGNORECASE) \
+                and not isinstance(value, dict):
+            kind = "coi"
+        if isinstance(value, dict) and "statement" in value:  # funding: {statement: ...}
+            value = value["statement"]
+        if not value or as_text(value).lower() in ("true", "false") or name in ("format", "params", "execute"):
+            continue
+        if isinstance(value, str):  # without pictures and the lines ":::". Nothing but a link is no statement
+            value = re.sub(r"(?m)^\s*:::.*$|!\[[^\]]*\]\([^)]*\)(\{[^}]*\})?", "", value)
+            kind = kind if re.search(r"\w{2}", re.sub(r"\[\]\([^)]*\)", "", value)) else ""
+        if kind and above.startswith("author") and kind != "acknowledgements" and not above.startswith("author-note"):
+            found.append(("", above + name, as_text(value)))  # it says something about this author only
+        elif kind:
+            lines = [line.strip() for line in as_text(value).splitlines() if line.strip()]
+            if not isinstance(value, str):  # a line for each author
+                lines = [line if line.endswith((".", ";", "?", "!")) else f"{line}." for line in lines]
+            found.append((kind, above + name, " ".join(lines)))
+        elif isinstance(value, dict) or isinstance(value, list) and all(isinstance(part, dict) for part in value):
+            for part in as_list(value):
+                found += _header_texts(part, f"{name}: ")
+        elif _OTHER_TEXTS.search(name) and not re.search(r"prefix|suppress|title", name) and " " in as_text(value).strip() \
+                and not re.match(r"\W*corresponding author\b", as_text(value), re.IGNORECASE):
+            found.append(("", above + name, as_text(value)))
+    return found
 
 
 def _limits(meta: dict) -> dict[str, int]:
@@ -223,27 +318,37 @@ def _limits(meta: dict) -> dict[str, int]:
 
 
 def _has_number(block: Block) -> bool:
-    return block.type == "heading" and block.numbered and not _special_section(block.text)
+    return block.type == "heading" and block.numbered and not block.kinds
 
 
 def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
-    """Take the sections out that the body does not show, and return their paragraphs.
+    """Find the special sections. Take those out that the body does not show, and return their paragraphs.
 
     If all sections with a number begin with "##", they move to the first level: 1, not 0.1.
     """
+    _name_sections(blocks)
     taken: dict[str, list[str]] = {"abstract": [], "highlights": [], "ai_disclosure": []}
     kept, kind = [], ""
     for block in blocks:
         if block.type == "heading":
             if kind in ("abstract", "highlights") and not taken[kind]:
                 log.warning('no text directly below the heading "%s", what follows stays in the paper', kind)
-            kind = _special_section(block.text)
-        elif kind == "ai_disclosure" and _begins_statement(block.text):
+            kind = block.kinds[0] if len(block.kinds) == 1 else ""
+            if kind in ("abstract", "highlights") and taken[kind]:
+                log.warning('a second section "%s" stays in the paper', block.text)
+                kind = ""
+        elif block.type == "references" or kind == "ai_disclosure" and _begins_statement(block.text):
             kind = ""  # another statement below the one on the use of AI
         if kind not in taken:
             kept.append(block)
+        elif kind == "ai_disclosure" and block.type != "heading":
+            taken[kind].append(block.text or block.caption or block.type)
         elif block.text and block.type != "heading":
             taken[kind].append(block.text)
+        elif block.type in ("figure", "table", "equation"):
+            log.warning('the %s below the heading "%s" stands behind the title page: %s', block.type, kind,
+                        (block.caption or block.latex)[:60])
+            kept.append(block)
     top = min((block.level for block in kept if _has_number(block)), default=1)
     for block in kept:
         if block.type == "heading":
@@ -257,7 +362,8 @@ def _place_of_references(blocks: list[Block]) -> tuple[Block | None, bool]:
 
     This is "::: {#refs}", else the heading "References", else None: the list is the end of the paper.
     """
-    named = [block for block in blocks if len(block.text) < 100 and _special_section(block.text) == "references"]
+    named = [block for block in blocks if block.kinds == ["references"]
+             or block.type != "heading" and len(block.text) < 100 and _kinds(block.text) == ["references"]]
     marker = next((idx for idx, block in enumerate(blocks) if block.type == "references"), None)
     if marker is None:
         heading = next((block for block in named if block.type == "heading"), None)
@@ -327,6 +433,10 @@ def inline_formatter(meta: dict, own: dict[str, list[str]], blocks: list[Block],
         # show its numbers, and its reference list names the sources of an appendix behind it, too
         for text in _printed(meta, own, blocks):
             _clean_markdown(text, bib)
+        # Sources that the header names without a citation in the text, "@*" for all of them
+        if "@*" in (named := as_text(meta.get("nocite"))):
+            named = " ".join(f"@{key}" for key in bib.db.entries)
+        bib.resolve_citations(named)
     return lambda text: _clean_markdown(as_text(text), bib, maps)
 
 
@@ -388,7 +498,10 @@ class _Marks:
             dollars = bool(FORMULA.search(form))
             # "@doe2020" does not find "@doe2020b", nor "@fig-pile" the label "@fig-pile-top"
             end = r"(?![\w-]|[:./+]\w)" if re.search(r"@\w[\w:./+-]*$", form) else ""
-            patterns.append((dollars, re.compile(re.escape(_comparable(form, dollars)) + end)))
+            start = ""
+            if re.fullmatch(r"\w{1,3}", form):  # "AI" is no part of "again", but "CI" finds "CIs"
+                start, end = r"(?<!\w)", r"s?(?!\w)"
+            patterns.append((dollars, re.compile(start + re.escape(_comparable(form, dollars)) + end)))
         return patterns
 
     def stand_in(self, text: str, source: str) -> bool:
@@ -421,7 +534,10 @@ def render_one(paper_name: str, include_figures: bool = True,
     bib = load_bib(paper_dir, meta)
 
     title = title_from_meta(meta, paper_dir.name)
-    authors = authors_from_meta(meta) or [{"name": "[Author names]", "affiliation": "[Affiliation]"}]
+    authors = authors_from_meta(meta)
+    if not authors:
+        log.warning('no "author:" in the header, the title page has a placeholder')
+        authors = [{"name": "[Author names]", "affiliation": "[Affiliation]"}]
 
     # FIX 1: abstract and highlights — try YAML first, then the section in the body
     own = take_sections(blocks)
@@ -430,8 +546,9 @@ def render_one(paper_name: str, include_figures: bool = True,
             log.warning("%s: the YAML header is used, not the section in the text", kind)
     if own["ai_disclosure"]:
         # The author's choice: no AI disclosure section in the output
-        log.warning('the section that declares the use of generative AI is left out: "%s..."; '
-                    "add it to the document if the journal asks for it", own["ai_disclosure"][0][:80])
+        log.warning('the section that declares the use of generative AI is left out: "%s..."%s; '
+                    "add it to the document if the journal asks for it", own["ai_disclosure"][0][:80],
+                    f' and {len(own["ai_disclosure"]) - 1} more paragraphs, pictures or tables' if own["ai_disclosure"][1:] else "")
     _warn_of_code(_printed(meta, own, blocks))
     inline = inline_formatter(meta, own, blocks, bib)
     abstract_source = meta.get("abstract") or " ".join(own["abstract"])
@@ -471,40 +588,51 @@ def render_one(paper_name: str, include_figures: bool = True,
         b.nomenclature(nomenclature)
         b.page_break()
 
-    special: set[str] = set()  # the special sections that the manuscript has
+    special: dict[str, str] = {}  # the statements that the document has: a "section", or a "text" in another one
+    in_header = _header_texts(meta)
 
     def statement(kind: str) -> str:
-        """What stands in a section without a text of its own: the entry of the header, else a placeholder."""
-        return inline(_header_statement(meta, kind)) or SHARED_BLOCKS[kind]
+        """What stands in a section without a text of its own: the entries of the header, else a placeholder."""
+        given = " ".join(text for its_kind, _, text in in_header if its_kind == kind)
+        if kind == "credit" and not given:
+            given = " ".join(f"{a['name']}: {a['roles']}." for a in authors if a.get("roles"))
+        if not given:
+            log.warning("not in the manuscript, the document has a placeholder: %s", SHARED_BLOCKS[kind])
+        return inline(given) or SHARED_BLOCKS[kind]
 
     def references(has_heading: bool) -> None:
         # FIX 2: render bibliography from .bib
         refs = bib.get_cited_references() if bib else []
         if refs and not has_heading:
             b.heading("References", level=1, numbered=False)
-        elif bib and not refs and has_heading:  # the paper cites nothing
+        elif bib and not refs and has_heading:
             refs = bib.get_all_references()
+            log.warning("the paper cites nothing, its reference list has all %d entries of the .bib file", len(refs))
         b.references_list(refs)
 
     place, has_heading = _place_of_references(blocks)
+    main, declared = _main_part(blocks), False  # `declared`: below a heading such as "Declarations"
 
     for idx, block in enumerate(blocks):
         if block.type == "heading":
-            kind = _special_section(block.text)
-            special.update(_kinds(block.text))
-            below = (other.type for other in blocks[idx + 1:] if other.type not in ("page_break", "references"))
-            if kind and kind != "references" and next(below, "heading") == "heading":  # an empty section
+            declared = bool(block.kinds or _BACK_MATTER.search(block.text))
+            below = next((other for other in blocks[idx + 1:] if other.type not in ("page_break", "references")), None)
+            empty = not below or below.type == "heading" and below.level <= block.level
+            kind = next((kind for kind in block.kinds if kind in _STATEMENTS), "")
+            if kind and empty:
                 getattr(b, kind)(statement(kind))
+                special[kind] = "text"
+                in_header = [entry for entry in in_header if entry[0] != kind]
             else:  # the manuscript's own text follows
-                b.heading(inline(block.text), level=block.level,
-                          numbered=block.numbered and not kind)
+                special.update(dict.fromkeys(block.kinds, "section"))
+                b.heading(inline(block.text), level=block.level, numbered=_has_number(block))
 
         elif block.type in ("paragraph", "list_item"):
             text = block.text
             if block.type == "paragraph" and _is_note(text):
                 continue
-            for kind in _statements(text) - special:
-                special.add(kind)
+            for kind in _statements(text) - {*special} if declared or idx not in main else ():
+                special[kind] = "text"
                 log.info("taken as the authors' %s: %s", {
                     "credit": "contributions", "coi": "statement on competing interests"}[kind], text[:100])
             # FIX 4: resolve citations + cross-references
@@ -550,11 +678,14 @@ def render_one(paper_name: str, include_figures: bool = True,
             references(has_heading)
 
     # Add end-matter if not already added by heading detection
-    for kind in ("credit", "coi"):
-        if kind not in special:
+    for kind in _STATEMENTS:
+        given = [entry for entry in in_header if entry[0] == kind]
+        if special.get(kind) == "section":
+            in_header = [("" if entry in given else entry[0], *entry[1:]) for entry in in_header]
+        elif given or kind not in special and kind != "acknowledgements":
             getattr(b, kind)(statement(kind))
-            if statement(kind) == SHARED_BLOCKS[kind]:
-                log.warning("not in the manuscript, the document has a placeholder: %s", SHARED_BLOCKS[kind])
+    if names := [name for kind, name, _ in in_header if not kind]:
+        log.warning("in the header, but not in the document: %s", ", ".join(names))
     if not place:
         references(has_heading=False)
     for cid in revision_marks or {}:

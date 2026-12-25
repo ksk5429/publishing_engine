@@ -386,6 +386,8 @@ def test_yaml_header():
             text = _render_file(f"{above}---\ntitle: Frames <!-- or\nPiles? -->\n---\n\nText.\n{more}\nMore.\n")
             assert text[0] == "Frames" and [t for t in text if t in ("Text.", "More.")] == ["Text.", "More."], text
             assert not any("---" in line or "@doe" in line for line in text), text
+    text = _render("One.\n\n---\ntitle: No\nauthor: Jane Doe\n---\n\nTwo.")
+    assert text[0] == "Mini" and "Jane Doe" in text and "title: No" not in "".join(text), text
     text = _render("One.\n\n---\nTwo, and no entry.\n---\n\nThree.\n\n---\n\nFour: yes.\n\n---\n")
     assert "--- Two, and no entry. ---" in text and "Four: yes." in text, text
     for header, reason in (("title: a: b", "line 2"), ("title Mini", 'not "title Mini"'), ("- title", 'not "title"'),
@@ -729,7 +731,8 @@ def test_a_phrase_marks_only_its_own_paragraph():
         paper = str(_mini_paper(tmp, "---\ntitle: Mini\n---\n\n" + "\n\n".join(body) + "\n"))
         for phrase, paragraphs in {"$E$": "1", "@doe2020": "1", "$5": "2", "\\$5": "2", "$\\Delta f$": "4", "\\delta f": "5",
                                    "@fig-pile": "6", "- 8 An item": "8", "* 9 and another": "9", "10. an end": "1",
-                                   "\n  The gap $\\delta f$\n  was small.\n": "5", "modulus $e$": ""}.items():
+                                   "\n  The gap $\\delta f$\n  was small.\n": "5", "modulus $e$": "", "ite": "", "GAP": "5",
+                                   "item": "8", "was": "145", "loa": ""}.items():
             doc = Document(str(render_one(paper, revision_marks={"R1": [phrase]})))
             texts = ["".join(t.text for t in ins.iter(qn("w:t"))) for ins in doc.element.body.iter(qn("w:ins"))]
             assert {text.strip("\u2022")[0] for text in texts if text.strip("\u2022")[:1].isdigit()} == set(paragraphs), (phrase, texts)
@@ -1136,8 +1139,82 @@ def test_statements_without_a_heading():
     assert text.count("Pat Tester is paid by Acme.") == 1 and SHARED_BLOCKS["coi"] not in text, text
 
 
+def _log(*args, **options):
+    """What _render logs as a warning, in one text."""
+    from unittest import TestCase
+    with TestCase().assertLogs(level="WARNING") as logs:
+        text = _render(*args, **options)
+    return text, "\n".join(record.getMessage() for record in logs.records)
+
+
+def test_statements_of_the_header_are_printed_or_named():
+    """A sentence or a section of the study does not replace them, and no entry of the authors is lost unseen."""
+    from render_paper import SHARED_BLOCKS
+    header = "title: Mini\nauthor: Pat Tester\nconflict-of-interest: Pat is paid by Acme.\nauthor-contributions: Pat wrote it."
+    text, log = _log("# Results\n\nThe authors of 12 of the 40 trials declared no conflict of interest.\n\n## Credit\n\nBank loans."
+                     "\n\n## Disclosure\n\n**Disclosure.** We told it.\n\n# Conclusion\n\nYes.", header=header)
+    assert "Pat is paid by Acme." in text and "Pat wrote it." in text and "1.1. Credit" in text and "1.2. Disclosure" in text, text
+    text, log = _log("Text.\n\n# Competing interests\n\nNone.", header=header)
+    assert "None." in text and "Pat is paid by Acme." not in text and "not in the document: conflict-of-interest" in log, log
+    for sentence, found in (("The authors declare no competing interests.", True), ("They had no conflicts of interest.", False)):
+        text = _render(f"# Results\n\nText.\n\n# Conclusion\n\nYes.\n\n{sentence}")
+        assert (SHARED_BLOCKS["coi"] not in text) == found, sentence
+    # Other names, a line for each author, a mapping with "statement:", and texts that have no place
+    text, log = _log("Text.", header="title: Mini\nauthor:\n  - {name: Pat Tester, acknowledgements: Pat thanks Ann.}\n"
+                     "funding:\n  statement: Grant 42 paid.\ndeclaration: Pat has no competing interests.\nthanks: We thank Bob.\n"
+                     "author-contributions:\n  Pat Tester: Writing, Software\n  Lee Second: Data.\nethics: Board 7 agreed.\n"
+                     "author-note: {disclosures: {data-sharing: It is at Zenodo., related-report: ~}}\nlinks-as-notes: true")
+    for line in ("Pat thanks Ann. Grant 42 paid.", "Pat has no competing interests.", "Pat Tester: Writing, Software. Lee Second: Data."):
+        assert line in text, (line, text)
+    assert log.endswith("in the header, but not in the document: thanks, ethics, disclosures: data-sharing"), log
+    text, log = _log("Text.", header="title: Mini\nauthor-note:\n  disclosures:\n    gratitude: |\n      ::: {.note}\n"
+                     "      We thank Bob.\n      :::\n      ![](a.png)\n    financial-support: '[![](b.png)](https://example.org)'")
+    assert "We thank Bob." in text and "example.org" not in "".join(text), text
+    # The roles of the authors as in Quarto
+    text, log = _log("Text.", header="title: Mini\nauthor:\n  - {name: Pat Tester, roles: [writing, {software: lead}]}\n"
+                     "  - {name: Lee Second, role: PhD student}\n  - {name: Kim Third, role: supervision}")
+    assert "Pat Tester: writing, software (lead). Kim Third: supervision." in text and SHARED_BLOCKS["credit"] not in text, text
+
+
+def test_a_section_with_headings_below_it_is_not_empty():
+    """Their text is the authors' statement. An empty section has a placeholder that the log names."""
+    from render_paper import SHARED_BLOCKS
+    text = _render("# Results\n\nText.\n\n# Acknowledgements\n\n## Funding\n\nGrant 42.\n\n# Author contributions\n\n## Pat\n\nAll.\n\n"
+                   "# Declaration of interests\n\n## Financial interests\n\nPaid by Acme.\n\n# Appendix\n\n## Tests\n\nMore.")
+    start = text.index("1. Results")
+    assert [line for line in text[start:] if line][:14] == [
+        "1. Results", "Text.", "Acknowledgements", "Funding", "Grant 42.", "Author contributions", "Pat", "All.",
+        "Declaration of interests", "Financial interests", "Paid by Acme.", "2. Appendix", "2.1. Tests", "More."], text
+    text, log = _log("# Results\n\nText.\n\n# Author contributions\n\n# Competing interests\n\n# Acknowledgements")
+    for kind in ("credit", "coi", "acknowledgements"):
+        assert text.count(SHARED_BLOCKS[kind]) == 1 and log.count(SHARED_BLOCKS[kind]) == 1, (kind, log)
+
+
+def test_what_stands_below_the_title_page_is_not_lost():
+    """A picture, a formula and a table below "Abstract", and the abstracts of the chapters of a thesis."""
+    text, log = _log("# Abstract\n\nWe show\n\n$$ E = m $$\n\nall.\n\n![Graphical.](a.png){#fig-ga}\n\n| a |\n|---|\n| 1 |\n\n"
+                     "# Study 1\n\nSee @fig-ga.\n\n## Abstract\n\nSand.\n\n## Method\n\nText.")
+    for line in ("We show all.", "E=m", "[Fig. 1. Graphical. \u2014 see companion figures document]", "Table 1.",
+                 "1. Study 1", "See Fig. 1.", "Abstract", "Sand.", "1.1. Method"):
+        assert line in text, (line, text)
+    assert "Graphical." in log and "E = m" in log and 'second section "Abstract"' in log, log
+    _, log = _log("Text.", header="abstract: A.")
+    assert 'no "title:"' in log and 'no "author:"' in log, log
+
+
+def test_sources_that_only_the_header_names():
+    """`nocite:` adds them to the list, behind those that the text cites. "@*" stands for all."""
+    from qmd_parser import as_text
+    bib = "\n".join(f"@book{{{key}{year}, author = {{{key.title()}, J}}, title = {{T}}, year = {{{year}}}}}"
+                    for key, year in (("ash", 2001), ("bly", 2002), ("cox", 2003)))
+    for named, listed in (("'@ash2001'", "bly ash"), ("'@*'", "bly ash cox"), ("|\n  @cox2003, @ash2001", "bly cox ash"), ("", "bly")):
+        text = _render_file(f"---\ntitle: Mini\nauthor: A\nnocite: {named}\n---\n\nText @bly2002.\n", references__bib=bib)
+        found = [line.split(",")[0].lower() for line in text if ", J. (200" in line]
+        assert found == listed.split(), (as_text(named), text)
+
+
 def test_a_statement_below_the_one_on_ai_stays():
-    """The section on the use of generative AI is left out, but not the bold statements that follow in it."""
+    """The section on the use of generative AI is left out, but not the other statements that follow in it."""
     from unittest import TestCase
     from render_paper import SHARED_BLOCKS
     with TestCase().assertLogs("render_paper", "WARNING") as logs:
@@ -1145,6 +1222,14 @@ def test_a_statement_below_the_one_on_ai_stays():
                        "And a second sentence.")
     assert "Competing interests: Shares." in text and "And a second sentence." in text and "We used X." not in text
     assert SHARED_BLOCKS["coi"] not in text and any("We used X." in line for line in logs.output), logs.output
+    for statement in ("Funding: Grant 42.", "Competing interests: None.", "**Code:** At Zenodo.", "*Ethics.* Board 7."):
+        text, log = _log(f"Text.\n\n# Generative AI disclosure\n\nWe used X.\n\n![A.](a.png)\n\n{statement}\n\nMore.")
+        assert statement.replace("*", "") in text and "More." in text and "We used X." not in text, (statement, text)
+        assert "and 1 more paragraphs" in log, log
+    text = _render("Text.\n\n# Declaration of competing interests and use of generative AI\n\nShares. We used X.")
+    assert "Shares. We used X." in text and SHARED_BLOCKS["coi"] not in text, text
+    text = _render("Text @doe2020.\n\n# Generative AI disclosure\n\nWe used X.\n\n::: {#refs}\n:::\n\n# Appendix\n\nSand.")
+    assert text.index("1. Appendix") > 0 and "We used X." not in text, text
 
 
 def test_usual_headings_of_the_statements_are_known():
@@ -1152,13 +1237,18 @@ def test_usual_headings_of_the_statements_are_known():
     from render_paper import SHARED_BLOCKS
     for kind, headings in {
         "credit": ("CRediT", "CRediT contribution statement", "Author contributions", "Authors' contributions",
-                   "Author\u2019s contribution", "Contributions of the authors", "Contributorship statement"),
+                   "Author\u2019s contribution", "Contributions of the authors", "Contributorship statement",
+                   "Author CRediT statement", "Author contributions (CRediT)", "Contributors"),
         "coi": ("Competing interests", "Conflict-of-interest statement", "Declaration of interest",
                 "Declaration of financial interests", "Disclosure statement", "Disclosures",
                 "Disclosure of interest", "Disclosure of interests", "COI statement", "Interest statement",
                 "Funding & Conflicts of Interest", "Conflicts of interest/Competing interests",
                 "Conflicts of Interest and Financial Disclosures", "Potential conflicts of interest",
-                "Disclosure statement and competing interests", "Declaration of conflicting interest"),
+                "Disclosure statement and competing interests", "Declaration of conflicting interest",
+                "7. Competing interests", "Conflict of Interest (COI)", "Conflicts of interest and source of funding",
+                "Statement regarding competing interests", "Competing Financial and Non-Financial Interests",
+                "Declaration of no competing interest", "Role of the funding source and conflict of interest",
+                "ICMJE disclosure of interest", "Conflict of interest among the authors", "Competing interests #"),
     }.items():
         for heading in headings:
             text = _render(f"# {heading}\n\nOwn text.")
@@ -1176,10 +1266,12 @@ def test_usual_headings_of_the_statements_are_known():
 def test_only_special_sections_are_special():
     """Highlights in the text go to the title page. Similar words do not make a section special."""
     from unittest import TestCase
-    headings = ("The use of generative AI in design", "Competing failure modes", "Credit risk")
+    headings = ("The use of generative AI in design", "Competing failure modes", "Credit risk", "Selective acknowledgements",
+                "Measuring author contributions", "Effects of generative AI disclosure on trust", "Credit", "Financial disclosure",
+                "Statement on generative AI use in schools", "Competing interests in water policy", "Results")
     text = _render("# Highlights\n\nOne point.\n\n" + "\n\n".join(f"# {h}\n\nText." for h in headings))
     assert text.count("\u2022  One point.") == 1
-    assert text.count("Text.") == 3
+    assert text.count("Text.") == len(headings)
     for number, heading in enumerate(headings, 1):
         assert f"{number}. {heading}" in text
     with TestCase().assertLogs("render_paper", "WARNING") as logs:
