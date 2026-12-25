@@ -120,6 +120,20 @@ def test_what_stands_in_a_bracket_with_a_citation():
         assert found == [by_author, by_number], (text, found)
 
 
+def test_a_source_and_a_figure_in_one_bracket():
+    """They stay in their bracket. One behind a raised sign is no footnote."""
+    bib = "@book{a, author={Doe, J.}, title={T}, year={2020}}\n@book{b, author={Roe, K.}, title={T}, year={2021}}"
+    for typed, by_author, by_number in (
+            ("[@a; @fig-x]", "(Doe, 2020; Fig. 1)", "[1; Fig. 1]"), ("[@a, @fig-x]", "(Doe, 2020, Fig. 1)", "[1, Fig. 1]"),
+            ("[@fig-x; @a; @b]", "(Fig. 1; Doe, 2020; Roe, 2021)", "[Fig. 1; 1; 2]"),
+            ("[@fig-x; @fig-x]", "Fig. 1; Fig. 1", "Fig. 1; Fig. 1"), ("5 m^3^[@a]", "5 m^3^(Doe, 2020)", "5 m^3^[1]"),
+            ("[see @fig-x; @zzz]", "(see Fig. 1; [zzz])", "[see Fig. 1; [zzz]]"),
+            ("[@a]^,^[@b]", "(Doe, 2020)^,^(Roe, 2021)", "[1]^,^[2]"), ("So^[see @a]", "So^[see Doe (2020)]", "So^[see [1]]")):
+        for style, printed in (("authoryear", by_author), ("numbered", by_number)):
+            text = _render(f"{typed}.\n\n![X](x.png){{#fig-x}}", header=f"title: Mini\ncitation_style: {style}", references__bib=bib)
+            assert f"{printed}." in text, (typed, style, text)
+
+
 def test_other_kinds_of_labels_are_no_sources():
     """A reference to a theorem or a listing got a line in the reference list, and a number."""
     text, log = _log("See @thm-main, @thm-main and [@lst-code], and @doe [@def-1].", header="title: Mini\ncitation_style: Numbered",
@@ -201,8 +215,20 @@ def test_faults_in_a_bib_file_are_named():
         assert bib.format_reference("a") == "van Dalen, J. (2020). Bearing."
         assert bib.format_reference("c") == "(?). U."
     text = "\n".join(record.getMessage() for record in logs.records)
-    assert "refs.bib: syntax error in line 3" in text and "in the entry b is not read" in text, text
-    assert "refs.bib: control characters are left out" in text and "repeated bibliography entry: c" in text and "commas" not in text, text
+    assert "refs.bib: syntax error in line 3" in text and "Look at the reference of b" in text, text
+    assert "refs.bib: control characters are left out" in text and "repeated bibliography entry: c, the first" in text, text
+    assert "commas" not in text, text
+    # A month without quotes is lost alone, and a missing brace is in the entry above the line in which it is missed
+    entry = "@misc{%s, author = {Doe, J.}, title = {T%s, month = %s, year = {2020}}\n"
+    for bib, message in ((entry % ("a", "}", "July"), "references.bib: undefined string in line 1: July, in the entry a"),
+                         ("\n" + entry % ("a", "", "{May}") + entry % ("b", "}", "{May}"),
+                          "references.bib: syntax error in line 3: '}' expected. Look at the reference of a, a part of it can be missing")):
+        assert message in _log("As @a says.", references__bib=bib)[1].splitlines(), (bib, _log("@a", references__bib=bib)[1])
+    # The same key in two files
+    header = "title: Mini\nbibliography: [a.bib, b.bib]"
+    text, log = _log("@a", header=header, a__bib="@misc{a, title={One}}", b__bib="@misc{a, title={Two}}")
+    assert "(?). One." in text and "b.bib: another source has the key a in a file before, that one is used" in log, (text, log)
+    assert "another source" not in _log("@a", header=header, a__bib="@misc{a, title={One}}", b__bib="@misc{a, title={One}}")[1]
 
 
 def test_what_the_header_says_about_the_bibliography():
@@ -215,6 +241,14 @@ def test_what_the_header_says_about_the_bibliography():
     assert "bib" not in _log("Text by a@b.org. See @thm-a.", "title: Mini\nauthor: A")[1]
     assert "no file references.bib for 2 citations, they are printed as typed, such as @doe" in _log("By @doe and [@roe].")[1]
     assert "no bibliography file" in _log("Text.", "title: Mini\nbibliography: no.bib")[1]
+
+
+def test_a_citation_style_file_is_named():
+    """`csl:` is not read, so that a paper with ieee.csl has no numbers. A folder is no bibliography file."""
+    bib, header = "@misc{a, title={One}}", "title: Mini\ncsl: ieee.csl"
+    assert "csl: ieee.csl is not read" in _log("@a", header=header, references__bib=bib)[1]
+    assert "csl" not in _log("@a", header=header + "\ncitation_style: numbered", references__bib=bib)[1] + _log("Text.", header=header)[1]
+    assert "no bibliography file" in _log("@a", header="title: Mini\nbibliography: ''\n".replace("''", "."), references__bib=bib)[1]
 
 
 def test_the_reference_list_of_a_paper_that_cites_nothing():
@@ -867,6 +901,20 @@ def test_rows_of_equations():
             assert _rows(rf"\begin{{{name}}} a = b \\ c = d \end{{{name}}}", converter)[0] == ["a=b", "c=d"], name
         assert _rows(r"\frac{a}{b} \\ \left\{ c \right\}", converter)[0] == ["ab", "c"]
         assert "".join(converter.latex_to_omml_para(r"\sum_{\substack{i \\ j}} x \\").itertext()) == "ijx"
+
+
+def test_columns_of_an_array():
+    """Their definition is never printed, also not in the forms of MathType and of packages such as arydshln."""
+    from unittest import TestCase
+    for converter in _with_both_converters():
+        for columns, sides in ((r"{*{20}{c}}", "center center"), ("[c]{cc}", "center center"), ("{r:l}", "right left"), ("{r | l}", "right left"),
+                               (r"{p{3cm}c}", "left center"), (r"{@{\hspace{1em}}l c}", "left center"), (r"{*{2}{r@{\,}}}", "right right"),
+                               (r"{w{c}{2cm}|r}", "center right"), (r"{>{\displaystyle}l<{\;}r}", "left right"), ("{*2r}", "right right")):
+            found = _rows(rf"\left[ {{\begin{{array}}{columns} a & b \\ c & d \end{{array}}}} \right]", converter)
+            assert found == (["ab", "cd"], sides), (columns, found)
+        with TestCase().assertLogs("math_renderer", "WARNING") as logs:
+            converter.latex_to_omml_para(r"\begin{array}{r@{\;=\;}l} a & b \end{array}")
+        assert "between the columns of an array: =" in logs.output[0], logs.output
 
 
 def _structure(el):
@@ -1539,7 +1587,7 @@ def test_only_tables_are_tables():
     with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
         text = _parts("+---+---+\n| a | b |\n+===+===+\n| 1 | 2 |\n+---+---+\n\n| c | d |\n|---+---|\n| 3 | - |\n| - | - |\n\n: T {#tbl-t}\n\n@tbl-t")
     assert text[-8:] == ["Table 1. T", "c", "d", "3", "-", "-", "-", "Table 1"], text
-    assert "| a | b |" in " ".join(text) and 'a table needs a line such as "|---|---|"' in logs.output[0], logs.output
+    assert "| a | b |" in " ".join(text) and 'a line such as "|---|---|"' in logs.output[0], logs.output
 
 
 def test_numbers_of_a_list():
@@ -1547,6 +1595,12 @@ def test_numbers_of_a_list():
     assert _parts("1. A\n1. B\n1. C\n\nText.\n\n1. D\n5. E\n5. F") == ["1. A", "2. B", "3. C", "Text.", "1. D", "5. E", "6. F"]
     assert _parts("1. A\n   1. B\n   1. C\n1. D\n   1. E\n1) F\n1) G") == ["1. A", "1. B", "2. C", "2. D", "1. E", "1) F", "2) G"]
     assert _parts("- $ cheap\n- $$ moderate\n- $$$ expensive") == ["\u2022 $ cheap", "\u2022 $$ moderate", "\u2022 $$$ expensive"]
+    # Code belongs to its item, and a note between two lists parts them
+    assert _parts("1. A\n\n   ```r\n   x\n   ```\n\n1. B\n1. C") == ["1. A", "2. B", "3. C"]
+    assert _parts("- A\n\n  ```r\n  x\n  ```\n\n  goes on\n- B") == ["\u2022 A", "goes on", "\u2022 B"]
+    assert _parts("1. A\n\n<!-- end of\nthe list -->\n\n1. B\n1. C\n\n<!-- note -->\n\nText\n<!-- 1. -->\ngoes on.\n\n<!-- a -->\n\n1. D") == [
+        "1. A", "1. B", "2. C", "Text goes on.", "1. D"]
+    assert _parts("| A |\n|---|\n| 1 |\n\n<!-- a -->\n\n1. B\n\n<!-- b -->\n\n- C") == ["Table 1. ", "A", "1", "1. B", "\u2022 C"][1:]
 
 
 def test_headings_of_every_form():
@@ -1642,6 +1696,49 @@ def test_line_breaks_are_not_printed():
         assert _parts(body) == expected, (body, _parts(body))
     text = _render("Text.", header="title: |\n  A\\\n  and B\nabstract: |\n  One\\\n  Two\\\n\n  Three\nhighlights:\n  - Four\\\n  - Five")
     assert [line for line in text if line][:1] == ["A and B"] and "One Two Three" in text and "\u2022  Four" in text, text
+
+
+def test_what_a_word_document_has_no_place_for():
+    """Notes in the form of a link, code for LaTeX inside a line, and the title of a callout, which is a text."""
+    text, log = _log("See the [guide][1], [1][2] and A[i][j].\n\n[1]: https://x.org \"Guide\"\n\n[//]: # (Reviewer 2 (again) will hate it)\n\n"
+                     "[comment]: <> \"hidden\"\nNext.\n\n```\n[//]: # (code)\n```\n\nThe text`\\cite{a}`{=latex} here, `code`.\n\n`\\newpage`{=latex}\n")
+    start = text.index("See the [guide][1], [1][2] and A[i][j].")
+    assert text[start:start + 4] == ["See the [guide][1], [1][2] and A[i][j].", '[1]: https://x.org "Guide"', "Next.", "The text here, code."], text
+    assert "2 links, the first one is [guide][1]" in log and "[//]: # (code)" in log and "hate" not in "".join(text) + log, log
+    assert _parts("# A\n\n::: {.callout-note title=\"The limits\"}\nIt is small.\n:::\n\n::: {.callout-tip appearance=\"simple\"}\nB\n:::\n\n## C") == [
+        "1. A", "The limits", "It is small.", "B", "1.1. C"]
+    assert _parts("::: {.callout-note collapse=true title='It''s'}\nA\n:::")[-1] == "A"
+
+
+def test_code_that_is_left_out_is_named():
+    """A block without braces holds a text, such as a search string, and mermaid and dot draw a figure."""
+    _, log = _log("The string:\n\n```\n\n(\"autis*\" OR \"ASD\")\nAND x\n```\n\n~~~r\nplot(1)\n~~~\n\n```\n```\n\n```{r}\nx\n```\n\n```{=html}\n<br>\n```")
+    assert 'left out: 2 code blocks without a program that runs them, the first one begins with ("autis*" OR "ASD")' in log, log
+    assert "code that makes them" not in log, log
+    _, log = _log("```{mermaid}\n%%| label: fig-flow\nflowchart LR\n```\n\n```{dot}\n//| fig-cap: A graph\ndigraph { A }\n```\n\n```{mermaid}\nx\n```")
+    assert "code that makes them: 3 figures or tables, the first one is fig-flow" in log and "without a program" not in log, log
+
+
+def test_tables_of_other_forms_are_named():
+    """Only a table with "|" at both ends of its rows is read. The others become a text, and the log says so."""
+    for body in ("Soil | Angle\n-----|------\nSand | 38", "  Soil     Angle\n  ------  ------\n  Sand        38", "a|b\n:-:|:-:\n1|2\n"):
+        assert 'printed as text: 1 tables or lines with "|"' in _log(body)[1], body
+    for body in ("The range 1 --- 2 --- 3 of `a --- --- b` and $a --- --- b$, x -|- y.", "A\n---\n\nB", "The bond C-|-C and a|b."):
+        assert "printed as text" not in _log(body)[1], body
+
+
+def test_formulas_in_two_dollar_signs_are_no_code():
+    """In a cell, a caption and the abstract "$$...$$" is a formula in the line: the log named its commands."""
+    text, log = _log("| A |\n|---|\n| $$ \\frac{a}{b} $$ |\n\n: With $$ \\sqrt{x} $$.", header="title: Mini\nabstract: We find $$ \\alpha $$.")
+    assert "We find \u03b1." in text and "typed" not in log, (text, log)
+
+
+def test_a_paragraph_of_many_lines_takes_no_time():
+    """Each line was looked through again with every line below it: 45 seconds for these."""
+    import time
+    begin = time.perf_counter()
+    assert _parts("The pile was driven into the sand.\n" * 5600)[0].count("pile") == 5600
+    assert time.perf_counter() - begin < 12
 
 
 def test_warnings_on_what_is_printed_as_typed():
@@ -1783,7 +1880,15 @@ def test_statements_in_unusual_forms():
             ({"author-note": {"coi": "None of us has any."}}, [("coi", "author-note: coi", "None of us has any.")]),
             ({"funding": "Paid by A\nand B.\n\nAnd C."}, [("acknowledgements", "funding", "Paid by A and B. And C.")]),
             ({"contributions": ["A wrote it", "B read it."]}, [("credit", "contributions", "A wrote it. B read it.")]),
-            ({"note": "Corresponding author: a at b"}, []), ({"note": "This is a preprint."}, [("", "note", "This is a preprint.")])):
+            ({"note": "Corresponding author: a at b"}, []), ({"note": "This is a preprint."}, [("", "note", "This is a preprint.")]),
+            ({"conflicts": "A owns B."}, [("coi", "conflicts", "A owns B.")]), ({"credit": "A: all."}, [("credit", "credit", "A: all.")]),
+            ({"grant": "DFG 12"}, [("acknowledgements", "grant", "DFG 12")]),
+            ({"funding": [{"statement": "Paid by A.", "source": "A"}, "By B"]}, [("acknowledgements", "funding", "Paid by A. By B.")]),
+            ({"plain-language-summary": "It is good."}, [("", "plain-language-summary", "It is good.")]),
+            ({"key-points": ["One point", "Two"]}, [("", "key-points", "One point\nTwo")]), ({"abstract": "It is good."}, []),
+            ({"notebook": "a file.ipynb"}, []), ({"correspondence": "A B, a@b.org"}, []),
+            ({"correspondence": "A B, Main Street 5, 12345 X, a@b.org"},
+             [("", "correspondence", "A B, Main Street 5, 12345 X, a@b.org")])):
         assert _header_texts(header) == expected, (header, _header_texts(header))
     # The roles say nothing on interests, and neither do the authors of other papers
     for text in (_render("Text.", header="title: Mini\nauthor: [{name: Pat Tester, roles: software}]"),
@@ -1791,6 +1896,36 @@ def test_statements_in_unusual_forms():
         assert SHARED_BLOCKS["coi"] in text, text
     text = _render("# Declarations\n\nCompeting interests: None.\n\n# Introduction\n\nText.\n\n# Conclusion\n\nYes.")
     assert SHARED_BLOCKS["coi"] not in text, text
+
+
+def test_an_abstract_with_headings():
+    """The parts of a structured abstract belong to it, but not the sections of the paper."""
+    parts = "\n\n## %s\n\nOne.\n\n## %s\n\nTwo.\n\n"
+    for body, abstract, sections in (
+            ("# Abstract\n\nFirst." + parts % ("Background", "Methods and results:") + "# Aim\n\nText.",
+             "First. Background: One. Methods and results: Two.", ["1. Aim"]),
+            ("# Abstract" + parts % ("Aims", "Results") + "## Aims\n\nText.\n\n## Results\n\nText.", "Aims: One. Results: Two.",
+             ["1. Aims", "2. Results"]),
+            ("# Abstract\n\nFirst." + parts % ("Methods", "Results") + "# Data availability\n\nNo.\n\n# References", "First.", ["0.1. Methods"]),
+            ("# Abstract\n\nFirst." + parts % ("Aims", "Results") + "# Highlights\n\n- A\n\n# Aim\n\nText.", "First. Aims: One. Results: Two.",
+             ["1. Aim"]),
+            ("# Abstract\n\nFirst." + parts % ("Aims", "Results") + "![A](a.png)\n\n# Aim", "First.", ["1. Aim"])):
+        text = _render(body)
+        assert text[text.index("Abstract") + 1] == abstract and {*sections} <= {*text}, (body, text)
+    text, log = _log("# Abstract\n\nFirst.\n\n## Introduction\n\nOne.\n\n# Aim\n\nText.")
+    assert "First." in text and 'the heading "Introduction" below the abstract begins a section' in log, (text, log)
+    text = _render("Text.", header="title: Mini\nabstract: |\n  ## Background\n\n  One.\n\n  ## Methods: ##\n\n  Two #1.")
+    assert "Background: One. Methods: Two #1." in text, text
+
+
+def test_a_study_on_the_use_of_ai():
+    """Below a section of the paper "Use of generative AI" is a part of the study, and behind it a statement."""
+    study = "# Results\n\n## Use of generative AI\n\nOf them 78% did.\n\n| A |\n|---|\n| 1 |\n\n: T {#tbl-t}\n\n# Discussion\n\nSee @tbl-t.\n\n"
+    text, log = _log(study + "# Use of generative AI\n\nWe used it.")
+    assert "1.1. Use of generative AI" in text and "See Table 1." in text and "We used it." not in text, text
+    assert 'the use of generative AI is left out: "We used it' in log, log
+    text = _render(study.replace("## Use of", "## Declaration of"))
+    assert "Of them 78% did." not in text, text
 
 
 def test_the_log_names_only_what_is_missing():
@@ -2070,7 +2205,7 @@ def test_affiliations_by_number_or_short_form():
               "affiliations:\n  - {id: 1, name: Lab A}\n  - {id: 2, name: Lab B}")
     with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
         text = _render("Text.", header=header)
-    assert text[2:6] == ["Ann One a,b, Bo Two b, Cy Three a, Di Four", "a Lab A", "b Lab B", ""], text[:7]
+    assert text[2:6] == ["Ann One a,b, Bo Two b,*, Cy Three a, Di Four", "a Lab A", "b Lab B", "* Corresponding author"], text[:7]
     assert ["Cy Three" in logs.output[0], "Di Four" in logs.output[1]] == [True, True] and len(logs.output) == 2
     text = _render("Text.", header="title: Mini\nauthor:\n  - Ann One: {institute: [lab, uni], correspondence: 'yes'}\n"
                    "  - Bo Two: {institute: uni, correspondence: 'no'}\n  - {given: Cy, family: Three}\n"
@@ -2091,6 +2226,39 @@ def test_affiliations_by_number_or_short_form():
         assert text[2:2 + len(lines)] == lines, text[:6]
     names = ", ".join(f"{{name: N{i}, affiliation: Lab {i}}}" for i in range(28))
     assert _render("Text.", header=f"title: Mini\nauthor: [{names}]")[2].endswith("N25 z, N26 aa, N27 bb")
+
+
+def test_the_corresponding_author_is_the_one_that_is_named():
+    """By an entry of the header or by a star, not only by `corresponding: true`."""
+    start = "title: Mini\nauthor:\n  - {name: Ann One, affiliation: 1, email: a@x.org}\n  - {name: Bo de Two, affiliation: '2%s'}\n"
+    start += "affiliations:\n  - {id: 1, name: Lab A}\n  - {id: 2, name: Lab B}\n"
+    for star, entry, names, address in (
+            ("", "", "Ann One a,*, Bo de Two b", ": a@x.org"), (",*", "", "Ann One a, Bo de Two b,*", ""),
+            ("", "corresponding-author: Bo de Two", "Ann One a, Bo de Two b,*", ""),
+            ("", "correspondence: 'B. Two, b@x.org'", "Ann One a, Bo de Two b,*", ": b@x.org"),
+            ("*", "corresponding_author: A@x.org", "Ann One a,*, Bo de Two b", ": a@x.org"),
+            ("", "corresponding: 'yes'", "Ann One a,*, Bo de Two b", ": a@x.org")):
+        text, log = _log("Text.", header=start % star + entry)
+        assert text[2] == names and f"* Corresponding author{address}" in text and "header" not in log, (star, entry, text[:7], log)
+    text, log = _log("Text.", header=start % "" + "corresponding-author: Cy Three")
+    assert text[2] == "Ann One a, Bo de Two b" and "nobody has the star" in log and "Cy Three" in log, (text[:6], log)
+    text = _render("Text.", header="title: Mini\nauthor: Ann One\nemail: a@x.org")
+    assert text[2:4] == ["Ann One *", "* Corresponding author: a@x.org"], text[:5]
+    _, log = _log("Text.", header="title: Mini\nauthor:\n  - {name: 'Ann^1^', equal-contributor: 'yes'}\n"
+                  "  - {name: Bo, equal-contributor: 'no', attributes: {deceased: 'true'}}")
+    for message in ("not printed: equal-contributor: yes; deceased: true", "signs in the names of the authors, the first one is Ann^1^"):
+        assert message in log, (message, log)
+
+
+def test_a_job_is_no_role():
+    """Only the words of the CRediT roles make a statement on the contributions."""
+    from qmd_parser import _roles
+    for role, printed in (("Professor of Data Analysis", ""), ("Software Engineer", ""), (["Editor-in-chief", "Lead"], ""),
+                          ("Writing \u2013 original draft", "Writing \u2013 original draft"), ("Software", "Software"),
+                          (["Data collection", "Formal analysis"], "Data collection, Formal analysis"),
+                          ([{"writing": "lead"}, {"project-administration": ""}], "writing (lead), project-administration"),
+                          ("Conceptualisation, reviewing & editing (equal)", "Conceptualisation, reviewing & editing (equal)")):
+        assert _roles({"role": role}) == printed, (role, _roles({"role": role}))
 
 
 def test_every_part_of_an_affiliation_is_printed_or_named():
@@ -2287,6 +2455,25 @@ def test_highlights_in_a_text():
         assert highlights_from_meta({"highlights": given}) == points, given
 
 
+def test_the_end_of_a_cover_letter():
+    """A letter with its own signature is not signed again. Two spaces at the end of a line are a line break."""
+    import tempfile
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from render_coverletter import render_coverletter
+    signed = ["", "", "Sincerely,", "", "Pat Tester", ""]
+    for letter, end in (("One  \nTwo \nThree\\\nFour", ["One\nTwo Three\nFour", *signed]), ("One.\n\nSincerely,\n\nPat", ["One.", "Sincerely,", "Pat"]),
+                        ("With best regards,\nPat\nLab", ["With best regards,\nPat\nLab"]), ("Yours faithfully  \n Pat\\\n Lab", ["Yours faithfully\nPat\nLab"]),
+                        ("We sincerely\nthank you.", ["We sincerely thank you.", *signed]), ("Regards,\\\n\nPat", ["Regards,", "Pat"])):
+        with tempfile.TemporaryDirectory() as tmp:
+            paper = _mini_paper(tmp, "---\ntitle: Mini\nauthor: Pat Tester\n---\n\nText.\n")
+            (paper / "cover_letter.md").write_text(letter, encoding="utf-8")
+            lines = Document(str(render_coverletter(str(paper)))).paragraphs[6:]
+        assert [line.text for line in lines] == end, (letter, [line.text for line in lines])
+        for line in lines:
+            assert not ("\n" in line.text and line.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY), "Word stretches such a line"
+
+
 def test_a_cover_letter_without_an_address():
     text = _render_file(_MINI_QMD, "render_coverletter", cover_letter__md="We submit it.\n\n---\n\n\n\nThank you.\n")
     assert "Dear Editor," in text and [line for line in text if line.startswith("Re: ")], text
@@ -2405,21 +2592,22 @@ def test_every_sentence_of_a_reviewer_is_kept_or_named():
                         "Reviewer #2 (Comments to the Author):\nR2.1: One.\nREVIEWER 3: Major comments\nR3.1) One.\nR3.1: Two.\n",
                         encoding="utf-8")
         with TestCase().assertLogs("response", "WARNING") as logs:
-            items = parse_comments(path)
+            items = parse_comments(path)[0]
 
         def read(text: str) -> tuple[list[str], str]:
             path.write_text(text, encoding="utf-8")
             with TestCase().assertLogs("response") as found:
                 log.info("-")  # assertLogs needs one message
-                comments = [item["comment"] for item in parse_comments(path)]
+                comments = [item["comment"] for item in parse_comments(path)[0]]
             return comments, "\n".join(found.output)
 
         for heading in ("Reviewer #2 (Public Review):", "Reviewer: 2", "Referee #2", "Reviewer B", "**Reviewer 2**",
                         "Reviewer #2 (Evidence, reproducibility and clarity (Required)):", "Reviewer 2 (Major revision)",
-                        "Reviewer 2, Dr. Doe", "Minor comments:", "Editor:"):
+                        "Reviewer 2, Dr. Doe", "Editor:", "Anonymous Referee #2", "Comments from Reviewer 2", "2nd Reviewer",
+                        "**Second reviewer:**", "Response to Reviewer 2 Comments"):
             comments, message = read(f"Reviewer 1\nR1.1: One.\n{heading}\nNot supported.\nR2.1: Two.\n")
             assert comments == ["One.", "Two."] and "Not supported." in message, (heading, comments, message)
-        for line in ("2nd Reviewer", "Comments from Reviewer 2", "Major points", "Comment 2: Why?", "R1-2: Why?"):
+        for line in ("The second reviewer", "Major points", "Comment 2: Why?", "R1-2: Why?"):
             comments, message = read(f"Reviewer 1\nR1.1: One.\n{line}\n")
             assert comments == [f"One. {line}"] and f'"{line}" to R1.1' in message, (line, comments, message)
         for comment in ("R1.2: Two", "R1.2 - Two", "(R1.2) Two", "[R1.2] Two", "**R1.2:** Two", "- r1.2: Two", "R 1.2: Two"):
@@ -2462,6 +2650,10 @@ def test_an_answer_finds_its_comment():
     text, log = _answers(comments, "R1.2a: Done.\nR1.3: {response: Yes, status: Partly, section: '2'}\n")
     assert promise in "".join(text) and not log, (text, log)
     assert text[text.index("R1.3"):][:4] == ["R1.3", "Two.", "Partly", "2"], text
+    for comments, responses in ((comments, "R1.2a: Done.\nR1.3: {response: TODO, status: Open}\n"), ("One.\n", ""),
+                                ("Reviewer 1: No controls!\nR1.1: One.\n", "R1.1: Done.\n")):
+        text, _ = _answers(comments, responses)
+        assert promise not in "".join(text) and "We thank the reviewers for their constructive comments." in text, (comments, text)
 
 
 def test_lines_between_the_comments():
@@ -2476,13 +2668,17 @@ def test_lines_between_the_comments():
             ("R1.1: A\nReviewer 2 also wrote\nR2.1: C", ["A", "C"], "is left out: Reviewer 2 also wrote"),
             ("R1.1: A\nReviewer 1 Comments to the Author\nR1.2: C", ["A", "C"], ""),
             ("R1.1: A\nReviewer 3 has one\nReviewer 2 too\nR3.1: C", ["A Reviewer 3 has one Reviewer 2 too", "C"], "to R1.1"),
-            ("Reviewer 2\nR1.1: A", ["A"], "R1.1 below Reviewer 2"), ("Reviewer X\nR1.1: A", ["A"], "")):
+            ("Reviewer 2\nR1.1: A", ["A"], "R1.1 below Reviewer 2"), ("Reviewer X\nR1.1: A", ["A"], ""),
+            ("R1.1: A\nSuggestions:\n- B\n- C\nR1.2: D", ["A Suggestions: - B - C", "D"], '"Suggestions:" to R1.1'),
+            ("R1.1: A\nMinor comments:\nR1.2: C", ["A", "C"], ""), ("R1.1: A\nMinor comments:\nGeneral\nReviewer 2\nR2.1: C", ["A", "C"], ""),
+            ("R1.1: A\nMinor comments:", ["A"], ""), ("R1.1: A\nThird referee\nToo long.\nR3.1: C", ["A", "C"], "is left out: Too long."),
+            ("R1.1: A\nComments from Reviewer 2 are wrong.\nR1.2: C", ["A Comments from Reviewer 2 are wrong.", "C"], "to R1.1")):
         import tempfile
         from render_response import log, parse_comments
         with tempfile.TemporaryDirectory() as tmp, TestCase().assertLogs("response", "WARNING") as logs:
             log.warning("assertLogs wants one")
             (Path(tmp) / "c.txt").write_text(comments, encoding="utf-8")
-            found = [item["comment"] for item in parse_comments(Path(tmp) / "c.txt")]
+            found = [item["comment"] for item in parse_comments(Path(tmp) / "c.txt")[0]]
         said = "\n".join(logs.output[1:])
         assert found == expected and (said.endswith(message) if message else not said), (comments, found, said)
 
@@ -2636,14 +2832,26 @@ def test_comments_without_an_id():
         path.write_text("Reviewer 1\nR1.1: Too\nshort.\nReviewer 2\nA good paper.\nR2.1: Too long.\n",
                         encoding="utf-8-sig")
         with TestCase().assertLogs("response", "WARNING") as logs:
-            items = parse_comments(path)
+            items = parse_comments(path)[0]
         assert [tuple(item.values()) for item in items] == [
             ("Reviewer #1", "R1.1", "Too short."), ("Reviewer #2", "R2.1", "Too long.")], items
         assert ["A good paper." in line for line in logs.output] == [True], logs.output
         path.write_text("Reviewer 1\n1. Why?\n", encoding="utf-8")
         with TestCase().assertLogs("response", "WARNING") as logs:
-            assert parse_comments(path) == []
+            assert parse_comments(path) == ([], ["1. Why?"])
         assert "1. Why?" in logs.output[0] and '"R1.1:"' in logs.output[0]
+
+
+def test_the_companion_document_says_what_it_holds():
+    """It does not say that it has all figures if code would draw them."""
+    from unittest import TestCase
+    table, figure, code = "| A |\n|---|\n| 1 |\n\n: T\n\n", "![B.](b.png)\n\n", "```{r}\n#| label: fig-a\nplot(1)\n```\n\n"
+    for body, words in ((table, "the tables"), (figure + code, "the figures"), (figure + table, "the figures and tables")):
+        text = _render_file(f"---\ntitle: Mini\n---\n\n{body}", "render_figures_tables")
+        assert [line for line in text if line.startswith(f"This companion document contains {words} of the manuscript,")], text
+    with TestCase().assertLogs("fig_tables", "WARNING") as logs:
+        text = _render_file(f"---\ntitle: Mini\n---\n\n{code}", "render_figures_tables")
+    assert "no figures and no tables" in logs.output[0] and "contains" not in "".join(text), (logs.output, text)
 
 
 def test_figures_and_tables_match_the_manuscript():

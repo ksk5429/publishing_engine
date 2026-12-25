@@ -73,8 +73,11 @@ def _add_left_border(cell, color="1565C0", sz="18"):
 
 
 # A line that begins with the number of a reviewer, as the journals write it: "Reviewer #1", "Referee: 2",
-# "**Reviewer B**" or "Reviewer 2 (Comments to the Author):"
-_REVIEWER = re.compile(r"[\s*_#]*(?:reviewer|referee)[\s:]*(?:#|no\.?\s)?\s*(\d+|(?-i:[A-Z]{1,3}))\b(.*)", re.IGNORECASE)
+# "**Reviewer B**", "Comments from Reviewer 2 (Major revision):" or "Second reviewer"
+_REVIEWER = re.compile(r"[\s*_#]*((?:[^\W\d_]+\s+){0,4}?)(?:reviewer|referee)[\s:]*(?:#|no\.?\s)?\s*(\d+|(?-i:[A-Z]{1,3}))\b(.*)",
+                       re.IGNORECASE)
+_WHICH_REVIEWER = re.compile(r"[\s*_#]*(?:(first|1st)|(second|2nd)|(third|3rd)|(fourth|4th))\s+(?=(?:reviewer|referee)\b)"
+                             r"\w+", re.IGNORECASE)
 # The ID of a comment, with or without a sign behind it: "R1.2:", "R1.2.", "R1.2 -", "R1.2a" or "(R1.2)". A minus
 # and the point of a number belong to the comment
 _COMMENT_ID = re.compile(r"[\s*_(\[-]*R ?(\d+)\.(\d+[a-z]?)(?!\w|\.\d)[*_)\]]*"
@@ -85,7 +88,7 @@ _NEW_BEGINNING = re.compile(r"[\W_]*(\w+\s){0,2}(reviewer|referee|editor)\b"
 _HEADING_WORDS = set("""general major minor specific main further additional other public confidential required optional
     anonymous comment comments remark remarks report reports review reviews revision suggestion suggestions recommendation
     recommendations evaluation evidence reproducibility clarity significance point points issue issues concern concerns
-    question questions accept reject to for from of on by with the and or s author authors editor editors reviewer reviewers
+    question questions accept reject response responses reply to for from of on by with the and or s author authors editor editors reviewer reviewers
     referee referees associate handling academic manuscript paper round""".split())
 
 
@@ -99,20 +102,34 @@ def _is_title(text: str) -> bool:
     return all(word.lower() in _HEADING_WORDS for word in re.findall(r"[^\W\d_]+", text))
 
 
+def _reviewer(line: str) -> tuple[str, str] | None:
+    """The number of a reviewer that a line begins with, and what stands behind it."""
+    if which := _WHICH_REVIEWER.match(line):
+        line = f"Reviewer {which.lastindex}{line[which.end():]}"
+    m = _REVIEWER.match(line)
+    return (m[2], m[3]) if m and _is_title(m[1]) else None
+
+
 def _is_heading(number: str, behind: str, above: dict | None, below: list[str]) -> bool:
     """Whether "Reviewer 2 ..." stands above the comments of a reviewer, or is a sentence of the comment above it."""
     if not above or behind.strip("*_ ").startswith(":") or (_is_title(behind) and not behind.endswith(".")):
         return True
     for line in below if above["reviewer"] != f"Reviewer #{number}" else ():  # the next ID tells
-        if (m := _COMMENT_ID.match(line)) or _REVIEWER.match(line):
+        if (m := _COMMENT_ID.match(line)) or _reviewer(line):
             return bool(m) and m[1] == number
     return False
 
 
-def parse_comments(txt_path: Path) -> list[dict]:
-    """Parse reviewer comments from a text file into structured items.
+def _ends_comment(title: str, below: list[str]) -> bool:
+    """Whether "Minor comments:" stands above other comments. "Suggestions:" above lines without an ID does not."""
+    first = next((line for line in below if not _is_title(line)), "")
+    return bool(not first or _COMMENT_ID.match(first) or _reviewer(first) or re.search(r"editor|reviewer|referee", title, re.IGNORECASE))
 
-    The number of the reviewer is that in the ID of the comment. The log names every line that belongs to no comment.
+
+def parse_comments(txt_path: Path) -> tuple[list[dict], list[str]]:
+    """Parse reviewer comments from a text file into structured items, and return the lines that belong to none.
+
+    The number of the reviewer is that in the ID of the comment. The log names the lines that are left out.
     """
     items: list[dict] = []
     comment = None  # the one that the next line goes on with
@@ -122,17 +139,17 @@ def parse_comments(txt_path: Path) -> list[dict]:
     lines = [line.strip() for line in text.split("\n") if re.search(r"[^\W_]", line)]
 
     for i, line in enumerate(lines):
-        reviewer = _REVIEWER.match(line)
-        if reviewer and _is_heading(*reviewer.groups(), comment, lines[i + 1:]):
-            comment, heading = None, reviewer[1]
-            if not _is_title(reviewer[2]):  # "Reviewer #1: The paper is good."
+        reviewer = _reviewer(line)
+        if reviewer and _is_heading(*reviewer, comment, lines[i + 1:]):
+            comment, heading = None, reviewer[0]
+            if not _is_title(reviewer[1]):  # "Reviewer #1: The paper is good."
                 left_out.append(line)
         elif m := _COMMENT_ID.match(line):
             comment = {"reviewer": f"Reviewer #{m[1]}", "id": _id(f"R{m[1]}.{m[2]}"), "comment": m[3]}
             items.append(comment)
             if heading.isdigit() and heading != m[1]:
                 differ.append(f"{comment['id']} below Reviewer {heading}")
-        elif _is_title(line) and (not comment or line.endswith(":")):  # "Minor comments:"
+        elif _is_title(line) and (not comment or line.endswith(":") and _ends_comment(line, lines[i + 1:])):
             comment = None
         elif comment:
             if _NEW_BEGINNING.match(line) or _is_title(line):
@@ -153,7 +170,7 @@ def parse_comments(txt_path: Path) -> list[dict]:
     ids = [item["id"] for item in items]
     if twice := sorted({cid for cid in ids if ids.count(cid) > 1}):
         log.warning("%s: several comments have the ID %s, they get the same answer", txt_path.name, ", ".join(twice))
-    return items
+    return items, left_out
 
 
 def load_responses(path: Path) -> dict:
@@ -181,7 +198,7 @@ def build_response(paper_dir: Path, responses: dict[str, dict] | None = None) ->
     if not comments_path.exists():
         raise FileNotFoundError(f"No Reviewers_Comments.txt in {paper_dir}")
 
-    items = parse_comments(comments_path)
+    items, left_out = parse_comments(comments_path)
     log.info("parsed %d reviewer comments from %s", len(items), comments_path.name)
 
     if responses is None:
@@ -192,6 +209,7 @@ def build_response(paper_dir: Path, responses: dict[str, dict] | None = None) ->
         log.warning("no response yet to %s", ", ".join(missing))
     if unknown := [i for i in responses if i not in ids]:
         log.warning("no reviewer comment with the ID %s", ", ".join(unknown))
+    is_open = [i for i in ids if responses.get(i, {}).get("status", "").lower() == "open"]
 
     doc = Document()
     style = doc.styles["Normal"]
@@ -220,7 +238,7 @@ def build_response(paper_dir: Path, responses: dict[str, dict] | None = None) ->
     p.paragraph_format.first_line_indent = Pt(0)
     r = p.add_run("We thank the reviewers for their constructive comments."
                   + (" Each comment is addressed below with our response and, where there is one, "
-                     "the change in the revised manuscript." if not missing else ""))
+                     "the change in the revised manuscript." if items and not (missing or is_open or left_out) else ""))
     r.font.name = BODY_FONT
     r.font.size = Pt(10)
     r.font.italic = True

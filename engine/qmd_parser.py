@@ -36,12 +36,16 @@ LINE_BREAK = re.compile(r"(?<!\\)((?:\\\\)*)\\[ \t]*(?=\n|$)")
 # The first line of a code block. Behind three backticks no other one can follow, else it is code inside a line.
 # Only the options of a chunk may hold one: ```{r, fig.cap="The `boys` data"}
 _FENCE = re.compile(r"(`{3,})(?:[^`\n]*|[ \t]*\{[A-Za-z].*\}[ \t]*)|(~{3,}).*")
-# A note, with its line if it has one of its own. In code "<!--" is no note
+# A note, with its line if it has one of its own. In code "<!--" is no note. A link without an address hides one,
+# "[//]: # (text)", and a note between two lists parts them
 _NOTE = re.compile(rf"(?P<code>^[ \t]*(?=(?:{_FENCE.pattern})$)(?P<fence>`{{3,}}|~{{3,}})(?s:.*?)"
                    r"(?:^[ \t]*(?P=fence)[`~]*[ \t]*$|\Z)"
                    r"|(?<!`)(?P<ticks>`+)(?!`)(?s:(?!\n[ \t]*\n).)+?(?<!`)(?P=ticks)(?!`))"
-                   r"|^[ \t]*<!--(?s:(?!-->).)*-->[ \t]*\n|<!--(?s:.*?)-->", re.MULTILINE)
+                   r"|(?<=\n\n)(?P<between><!--(?s:(?!-->).)*-->)[ \t]*\n(?=(?:[ \t]*\n)+\d+[.)][ \t])"
+                   r"|^[ \t]*<!--(?s:(?!-->).)*-->[ \t]*\n|<!--(?s:.*?)-->"
+                   r"|^ {0,3}\[[^\[\]\n]*\]:[ \t]*(?:#|<>)[ \t]*(?:\(.*\)|\".*\"|'.*')[ \t]*$", re.MULTILINE)
 _CODE = "\x01"  # begins the line that stands for a code block, in front of the figure or table that its code makes
+_END_OF_LIST = "\x02"
 # Blocks ":::" with headings that are no sections: callouts, tabs, theorems
 _NO_SECTIONS = re.compile(r"\.callout-|\.panel-tabset|#(?:thm|lem|cor|prp|cnj|def|exm|exr|rem|sol|nte|tip|wrn|imp|cau)-")
 # Attributes in braces, such as {#sec-a .unnumbered key="x"}. "{E. coli}" is a text
@@ -157,8 +161,14 @@ _IDS = ("id", "index", "number", "code")
 _BESIDE_PLACE = (*_IDS, "ref", "url", "affiliation-url", "ror", "isni", "grid", "ringgold", "attributes")
 # Entries that name an affiliation: "affiliation", "affiliations", "affil-id", "institute" and misspelt ones
 _PLACES = re.compile(r"affil(?!iated)[a-z]*(-ids?)?|institut(e|ion)s?")
-_CREDIT_ROLE = re.compile(r"conceptuali|curation|analys|acquisition|investigat|methodolog|administrat|resources"
-                          r"|software|supervis|validat|visuali|writing|draft|edit(ing)?\b|review", re.IGNORECASE)
+# A role of CRediT, also in other words for it. "Professor of Data Analysis" is a job
+_CREDIT_ROLE = re.compile(r"(?=.*[a-z])(?:conceptuali[sz](?:ation|ing)|data|curation|formal|analys[ei]s|funding|acquisition"
+                          r"|investigations?|methodology|project|administration|resources|software|supervision|validation"
+                          r"|visuali[sz]ation|writing|original|draft|preparation|review|reviewing|editing|revision|and"
+                          r"|\([^()]*\)|[\W_])+", re.IGNORECASE)
+# The entry of the header or of an author that names the corresponding one, without the signs in its name
+CORRESPONDING = re.compile(r"(is)?correspond(ing|ence)(author)?")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 def _line(value) -> str:
@@ -223,7 +233,7 @@ def _corresponding(author: dict) -> tuple[bool | None, str]:
     marks = attributes if isinstance(attributes, dict) else dict.fromkeys(map(str, as_list(attributes)), "true")
     for name, value in (*author.items(), *marks.items()):
         name, value = re.sub(r"[\W_]", "", str(name)).lower(), _line(value)
-        if value and re.fullmatch(r"(is)?correspond(ing|ence)(author)?", name):
+        if value and CORRESPONDING.fullmatch(name):
             return value.lower() not in ("false", "no", "off", "0"), value if "@" in value else ""
     noted = re.match(r"\W*corresponding author\b", as_text(author.get("note")), re.IGNORECASE)
     return (True if noted else None), ""
@@ -236,7 +246,23 @@ def _roles(author: dict) -> str:
         for name, degree in role.items() if isinstance(role, dict) else [(role, "")]:
             roles.append(f"{_line(name)} ({_line(degree)})" if degree else _line(name))
     roles = ", ".join(role for role in roles if role)
-    return roles if _CREDIT_ROLE.search(roles) else ""
+    return roles if any(map(_CREDIT_ROLE.fullmatch, re.split("[,;]", roles))) else ""
+
+
+def _named_as_corresponding(meta: dict, authors: list[dict], starred: list[dict]) -> list[dict]:
+    """The corresponding authors if no entry at an author says it: those that an entry of the header names, such as
+    `corresponding-author: Jane Doe`, those with a star as in "affiliation: 1,*", else the first one with an address."""
+    said = " ".join(_line(value) for name, value in meta.items()
+                    if CORRESPONDING.fullmatch(re.sub(r"[\W_]", "", str(name)).lower()))
+    if not said or said in ("true", "false", "yes", "no"):
+        return starred or [a for a in authors if a["email"] and a["corresponding"] is None][:1]
+    named = [a for a in authors if a["name"].lower() in said.lower() or a["email"] and a["email"].lower() in said.lower()]
+    named = named or [a for a in authors if re.search(rf"(?<!\w){re.escape(a['name'].split()[-1])}(?!\w)", said, re.IGNORECASE)]
+    if not named:
+        log.warning("nobody has the star, the corresponding author in the header is none of the authors: %s", said)
+    if len(named) == 1 and not named[0]["email"] and (address := _EMAIL.search(said)):
+        named[0]["email"] = address[0]
+    return named
 
 
 def authors_from_meta(meta: dict) -> list[dict]:
@@ -274,7 +300,7 @@ def authors_from_meta(meta: dict) -> list[dict]:
             if _has_name(place) or not key:
                 return [place]
             keys, own = [str(key)], {name: value for name, value in place.items() if value}
-        else:  # "1,2" or "1,*", where the star means something else
+        else:  # "1,2" or "1,*"
             whole = place.strip(" *")
             keys = [whole] if whole in by_id else [key for key in re.split(r"[\s*]*,[\s*]*", whole) if key]
             if not (all(key in by_id or len(key) < 3 for key in keys) and any(key in by_id for key in keys)
@@ -286,7 +312,7 @@ def authors_from_meta(meta: dict) -> list[dict]:
                             "; ".join(map(_one_line, by_id[key])))
         return [{**(by_id[key][0] if key in by_id else {"ref": key}), **own} for key in keys]
 
-    authors = []
+    authors, starred = [], []
     unknown = {}  # entries of an affiliation that are not printed
     for a, places, place in zip(listed, given, beside):
         name = a.get("name") or (a if a.get("family") else "")
@@ -303,18 +329,21 @@ def authors_from_meta(meta: dict) -> list[dict]:
             unknown.update({key: value for key, value in entry.items() if value and key not in (*_AFFILIATION, *_BESIDE_PLACE)})
         if place not in (*places, {}):
             unknown.update(place)
+        marks = a["attributes"] if isinstance(a.get("attributes"), dict) else {}
+        unknown.update({key: value for key, value in (*a.items(), *marks.items())
+                        if re.match(r"equal|deceased", _part(key)) and _line(value).lower() not in ("", "false", "no")})
         corresponding, address = _corresponding(a)
+        email = _line(a.get("email")) or address or (_line(meta.get("email")) if len(listed) == 1 else "")
         authors.append({"name": name, "affiliation": [line for line in map(_one_line, entries) if line],
-                        "email": _line(a.get("email")) or address, "corresponding": corresponding, "roles": _roles(a)})
+                        "email": email, "corresponding": corresponding, "roles": _roles(a)})
+        if corresponding is None and any(isinstance(place, str) and "*" in place and {"name": place} not in entries for place in places):
+            starred.append(authors[-1])
     if unknown:
         log.warning("entries at an author or an affiliation that are not printed: %s",
                     "; ".join(f"{key}: {_line(value)}" for key, value in unknown.items()))
-    # If the header names no corresponding author, it is the first one with an address
     if not any(a["corresponding"] for a in authors):
-        for a in authors:
-            if a["email"] and a["corresponding"] is None:
-                a["corresponding"] = True
-                break
+        for a in _named_as_corresponding(meta, authors, starred):
+            a["corresponding"] = True
     return authors
 
 
@@ -407,7 +436,9 @@ def _paragraph(first: Block, lines: list[str], i: int, in_list: bool) -> tuple[l
             equations = False
         if i == len(lines) or not _goes_on(lines, i) or in_list and _LIST_ITEM.match(lines[i].strip()):
             return [*blocks, block], i
-        block.text = LINE_BREAK.sub(r"\1", block.text).rstrip() + " " + lines[i].strip()
+        if block.text.endswith("\\"):
+            block.text = LINE_BREAK.sub(r"\1", block.text).rstrip()
+        block.text += " " + lines[i].strip()
         i += 1
 
 
@@ -498,7 +529,7 @@ def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] 
     """Return the text of a file, with other files in the place of lines such as {{< include methods.qmd >}}.
 
     As in Quarto, a path begins in the folder of the manuscript. `above` are the files that led here.
-    Notes are left out, and one line stands for each code block.
+    Notes are left out, and one line stands for each code block, as far to the right as its first line.
     """
     above = (*above, path.resolve())
 
@@ -515,8 +546,8 @@ def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] 
         return _with_includes(text, file, folder, above).strip("\n")
 
     lines: list[str] = []
-    fence, chunk = "", []  # the signs that opened a code block, and its lines
-    for line in _NOTE.sub(lambda m: m["code"] or "", text).split("\n"):
+    fence, chunk, indent = "", [], ""  # the signs that opened a code block, its lines and what stands in front of them
+    for line in _NOTE.sub(lambda m: m["code"] or ("" if not m["between"] else _END_OF_LIST + "\n"), text).split("\n"):
         stripped = line.strip()
         if fence:
             if set(stripped) != {fence[0]} or len(stripped) < len(fence):
@@ -524,9 +555,10 @@ def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] 
                 continue
             fence = ""
             names = _child_documents(chunk)
-            lines += [part for name in names for part in ("", included(name, chunk[0]), "")] if names else [_CODE + _figure_of_code(chunk)]
+            lines += [part for name in names for part in ("", included(name, chunk[0]), "")] if names else [
+                indent + _CODE + _figure_of_code(chunk)]
         elif m := _FENCE.fullmatch(stripped):
-            fence, chunk = m[1] or m[2], [stripped]
+            fence, chunk, indent = m[1] or m[2], [stripped], line[:len(line) - len(line.lstrip())]
         elif (m := _INCLUDE.fullmatch(stripped)) and m[2].lower().endswith(_TEXT_FILES):
             lines.append(included(m[2], stripped))
         else:
@@ -538,15 +570,21 @@ def _with_includes(text: str, path: Path, folder: Path, above: tuple[Path, ...] 
 
 def _options(chunk: list[str]) -> str:
     """The options of a code block, such as {r, fig.cap="Loads"} or "#| fig-cap: Loads". "" if its code is not run."""
-    options = " ".join([chunk[0], *(line[2:] for line in chunk[1:] if line.startswith("#|"))])
+    options = " ".join([chunk[0], *(line.partition("|")[2] for line in chunk[1:] if line.startswith(("#|", "%%|", "//|")))])
     return "" if re.search(r"\beval\s*[=:]\s*(?:FALSE|F|false|no)\b", options) else options
 
 
 def _figure_of_code(chunk: list[str]) -> str:
-    """The label of the figure or table that a code block makes, or its first line if it has only a caption."""
+    """The label of the figure or table that a code block makes, or its first line if it has only a caption.
+
+    A block without braces is a text, such as a search string: its first line stands behind a second _CODE.
+    """
+    if "{" not in chunk[0]:
+        return _CODE + next(filter(None, chunk[1:]), "") if any(chunk[1:]) else ""
     options = _options(chunk)
     label = re.search(r"(?:\blabel\s*[=:]\s*[\"']?|\{\w+[\s,]+)((?:fig|tbl)-[\w.:-]+)", options)
-    return label[1] if label else chunk[0] if re.search(r"\b(?:fig|tbl|tab)[.-]cap\s*[=:]", options) else ""
+    draws = re.search(r"\b(?:fig|tbl|tab)[.-]cap\s*[=:]|^[`~]+\s*\{(?:mermaid|dot)\b", options)
+    return label[1] if label else chunk[0] if draws else ""
 
 
 def _child_documents(chunk: list[str]) -> list[str]:
@@ -632,11 +670,14 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     blank = True  # whether the line above is blank or ends another block
     open_blocks: list[str] = []  # the first lines of the blocks ":::" that the line stands in
     drawn: list[str] = []  # the figures and tables that code would make
+    typed: list[str] = []  # the first lines of code blocks that are texts
 
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
         blank = blank or bool(table_lines) and not stripped.startswith("|")
+        if stripped == _END_OF_LIST:
+            in_list, stripped = False, ""
         if blank and stripped == "---":
             more, i = _more_header(lines, i)
             if more:
@@ -693,7 +734,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
             continue
 
         if stripped.startswith(_CODE):
-            drawn += filter(None, [stripped[1:]])
+            (typed if stripped[1:2] == _CODE else drawn).extend(filter(None, [stripped.lstrip(_CODE)]))
             i += 1
             continue
 
@@ -775,6 +816,8 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
         if fence := re.match(r":{3,}\s*(.*?)[\s:]*$", stripped):
             if fence[1]:
                 open_blocks.append(fence[1])
+                if title := re.search(r"\.callout-.*?\btitle\s*=\s*(?:\"([^\"]+)\"|'([^']+)')", fence[1]):
+                    blocks.append(Block(type="heading", text=title[1] or title[2], level=4, numbered=False))
             elif open_blocks:
                 open_blocks.pop()
         if refs or fence:
@@ -806,9 +849,14 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     if drawn:
         log.warning("left out with the code that makes them: %d figures or tables, the first one is %s. "
                     "Save them as files and put these into the text", len(drawn), drawn[0])
-    if other := [block.text for block in blocks if re.match(r"\|.*\|$|\+[-=+:]+\+(\s|$)", block.text)]:
-        log.warning('printed as text: %d lines with "|", a table needs a line such as "|---|---|" below its headings: %s',
-                    len(other), other[0][:80])
+    if typed:
+        log.warning("left out: %d code blocks without a program that runs them, the first one begins with %s",
+                    len(typed), typed[0][:80])
+    if other := [block.text for block in blocks if re.match(r"\|.*\|$|\+[-=+:]+\+(\s|$)", block.text)
+                 or re.search(r"(?<![\w-])(:?-{3,}:?(\s*\+\s*|\s+):?-{3,}|(?=[:-]{2}):?-+:?\s*\|\s*(?=[:-]{2}):?-+:?(?![\w-]))",
+                              LITERAL.sub("", block.text))]:
+        log.warning('printed as text: %d tables or lines with "|". A table has a "|" at both ends of its rows and a line '
+                    'such as "|---|---|" below its headings: %s', len(other), other[0][:80])
     for block in blocks:
         for text in (block.text, *block.headers, *(cell for row in block.rows for cell in row)):
             if picture := re.search(r"!\[.*?\]\(.{0,60}", LITERAL.sub("", text)):

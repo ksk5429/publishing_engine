@@ -24,9 +24,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import RED, DocxBuilder, find_picture
-from qmd_parser import (ATTRIBUTES, CODE, FORMULA, KEY, LINE_BREAK, LITERAL, Block, as_cell, as_list, as_text,
+from qmd_parser import (ATTRIBUTES, CODE, CORRESPONDING, FORMULA, KEY, LINE_BREAK, LITERAL, Block, as_cell, as_list, as_text,
                         authors_from_meta, formulas_in_line, highlights_from_meta, is_hidden, parse_qmd, title_from_meta)
-from bib_formatter import IS_KEY, OTHER_KIND, BibFormatter
+from bib_formatter import IN_FOOTNOTE, IS_KEY, OTHER_KIND, BibFormatter
 
 PAPERS_DIR = Path(__file__).parent.parent
 
@@ -66,6 +66,7 @@ _LITERAL = re.compile(LITERAL.pattern + r"|\\begin\{(?P<env>\w+\*?)\}.*?\\end\{(
                       rf"|https?://(?:(?![;,]@)[^{_NOT_IN_ADDRESS}]|\([^\s()]*\))*"
                       rf"(?:[^{_NOT_IN_ADDRESS}.,;:!?_]|\([^\s()]*\))")
 _SPAN = re.compile(rf"(?<!!)\[([^\[\]]*)\]({ATTRIBUTES})")  # words with attributes, such as [mice]{.pkg}
+_RAW = re.compile(r"(?<!`)(`+)(?!`)(?:(?!`).)+\1(?!`)\{=\w+\}")  # code for another kind of document: `\newline`{=latex}
 
 
 def _clean_markdown(text: str, bib: BibFormatter | None = None,
@@ -89,7 +90,7 @@ def _clean_markdown(text: str, bib: BibFormatter | None = None,
             literals.append(m.group())
         return f"\x00{len(literals) - 1}\x00"
 
-    text = _LITERAL.sub(_take_out, formulas_in_line(LINE_BREAK.sub(r"\1", text)))
+    text = _LITERAL.sub(_take_out, formulas_in_line(LINE_BREAK.sub(r"\1", _RAW.sub("", text))))
     # Bold/italic markdown. A star beside a space marks nothing: "5 * 3", "* p < 0.05"
     text = re.sub(r"(?<!\S)\*\*(?![\s*])((?:(?!\*\*).)+)\*\*(?!\S)", r"\1", text)  # also "**Limits: ** We"
     text = re.sub(r"\*\*(?![\s*])(.+?)(?<![\s*])\*\*", r"\1", text)
@@ -264,10 +265,15 @@ def _main_part(blocks: list[Block]) -> range:
 def _name_sections(blocks: list[Block]) -> None:
     """Write to each heading which special sections it names, in view of its place in the paper."""
     main, above = _main_part(blocks), 9
+    top = min((block.level for block in blocks[main.start:main.stop] if block.type == "heading"), default=1)
     for i, block in enumerate(blocks):
         if block.type != "heading":
             continue
         block.kinds = _kinds(block.text)
+        # "Use of generative AI" below "Results" is a part of the study
+        if block.kinds == ["ai_disclosure"] and i in main and block.level > top \
+                and not re.search(r"declar|statement|disclos", block.text, re.IGNORECASE):
+            block.kinds = []
         if i >= main.stop:
             block.kinds = block.kinds or _kinds(block.text, _AT_THE_END)
         if main and i >= main.stop:
@@ -310,12 +316,15 @@ def _begins_statement(text: str) -> bool:
 
 # The entries of the header that hold a statement of the authors, without the signs in their names
 _IN_HEADER = {
-    "acknowledgements": r"acknowledge?ments?|gratitude|funding(statement|information)?|financialsupport",
-    "credit": r"(credit)?(authors?|authorship)?contributions?(statement)?|credit(authors?)?statement",
-    "coi": r"(declarationof)?(conflicts?of|conflicting|competing)interests?(statement|disclosure)?|declarationofinterests?|coi(statement)?",
+    "acknowledgements": r"acknowledge?ments?|acks|gratitude|funding(statement|information)?|financialsupport|grants?|sponsors?",
+    "credit": r"(credit)?(authors?|authorship)?contributions?(statement)?|credit(authors?)?(statement|roles?|taxonomy)?",
+    "coi": r"(declarationof)?(conflicts?of|conflicting|competing)interests?(statement|disclosure)?|declarationofinterests?|conflicts?"
+           r"|coi(statement)?",
 }
-_OTHER_TEXTS = re.compile(r"thank|fund|financ|support|acknowledg|gratitude|contribut|interest|declar|disclos|ethic|consent"
-                          r"|availab|sharing|agreement|statement|registration|related.report|note$|significance|correspond")
+_OTHER_TEXTS = re.compile(r"thank|fund|financ|support|acknowledg|gratitude|contribut|interest|conflict|declar|disclos|ethic|consent"
+                          r"|availab|sharing|agreement|statement|registration|related.report|note(?!book)|significance|correspond"
+                          r"|abstract|highlight|summary|key.?(point|message|finding)|impact|relevance|implication|novelty"
+                          r"|repo$|replicat|additional|disclaimer|dedicat|epigraph|present.?address|sponsor|grant")
 
 
 def _header_texts(entry: dict, above: str = "") -> list[tuple[str, str, str]]:
@@ -331,8 +340,12 @@ def _header_texts(entry: dict, above: str = "") -> list[tuple[str, str, str]]:
         if re.fullmatch(r"declarations?|disclosures?", plain) and re.search(_INTERESTS, as_text(value), re.IGNORECASE) \
                 and not isinstance(value, dict):
             kind = "coi"
+        if above == "" and (name in ("abstract", "highlights") or CORRESPONDING.fullmatch(plain) and len(as_text(value).split()) < 7):
+            continue  # they are read
         if isinstance(value, dict) and "statement" in value:  # funding: {statement: ...}
             value = value["statement"]
+        if kind and isinstance(value, list):  # funding: [{statement: ...}, {source: ...}]
+            value = [part["statement"] if isinstance(part, dict) and "statement" in part else part for part in value]
         if not value or as_text(value).lower() in ("true", "false") or name in ("format", "params", "execute"):
             continue
         if isinstance(value, str):  # without pictures and the lines ":::". Nothing but a link is no statement
@@ -348,7 +361,7 @@ def _header_texts(entry: dict, above: str = "") -> list[tuple[str, str, str]]:
         elif isinstance(value, dict) or isinstance(value, list) and all(isinstance(part, dict) for part in value):
             for part in as_list(value):
                 found += _header_texts(part, f"{name}: ")
-        elif _OTHER_TEXTS.search(name) and not re.search(r"prefix|suppress|title", name) and " " in as_text(value).strip() \
+        elif _OTHER_TEXTS.search(name) and not re.search(r"prefix|suppress|title", name) and re.search(r"\s", as_text(value).strip()) \
                 and not re.match(r"\W*corresponding author\b", as_text(value), re.IGNORECASE):
             found.append(("", above + name, as_text(value)))
     return found
@@ -373,11 +386,60 @@ def _has_number(block: Block) -> bool:
     return block.type == "heading" and block.numbered and not block.kinds
 
 
+# The names of the parts that an abstract can have, also two of them with "and"
+_PART_OF_ABSTRACT = (
+    r"(background|context|motivation|importance|summary|rationale|research questions?|hypothes[ie]s|funding|contact|key ?words"
+    r"|((main|primary) )?(objectives?|aims?|purpose|outcomes?|results|findings|measures)|methods?|materials?"
+    r"|(study )?(design|setting|population|participants|patients)|interventions?|conclusions?|discussion|interpretation|implications"
+    r"|significance|limitations|relevance|(trial )?registration|availability|implementation|supplementary information)")
+_PARTS_OF_ABSTRACT = re.compile(rf"{_PART_OF_ABSTRACT}(( and | ?[&/] ?){_PART_OF_ABSTRACT})*", re.IGNORECASE)
+
+
+def _join_abstract(blocks: list[Block]) -> None:
+    """Make the headings below "Abstract" a part of its text: "Background: We know little. Methods: ...".
+
+    They are its parts if they have such names and short texts, and if an ordinary section follows that stands not below
+    "Abstract" or has one of these names again.
+    """
+    headings = [i for i, block in enumerate(blocks) if block.type == "heading"]
+    start = next((i for i in headings if _kinds(blocks[i].text) == ["abstract"]), len(blocks))
+    parts: dict[str, Block] = {}
+    end = None  # the heading behind them
+    for i in headings:
+        if i <= start:
+            continue
+        name = _name(blocks[i].text)
+        if blocks[i].level <= blocks[start].level or name.lower() in parts:
+            end = i
+            break
+        if not _PARTS_OF_ABSTRACT.fullmatch(name):
+            log.warning('the heading "%s" below the abstract begins a section of the paper', blocks[i].text)
+            return
+        parts[name.lower()] = blocks[i]
+    if not parts or end is None:
+        return
+    others = [blocks[i] for i in headings if i >= end and blocks[i].level <= blocks[start].level]
+    if blocks[end].level <= blocks[start].level and all(_kinds(block.text) or _BACK_MATTER.search(block.text) for block in others):
+        return  # they are the sections of the paper themselves
+    inside = blocks[start:end]
+    if sum(len(block.text.split()) for block in inside) > 800 or {"figure", "table"} & {block.type for block in inside}:
+        return
+    for block in parts.values():
+        block.type, block.text = "paragraph", f"{_name(block.text)}:"
+
+
+def _abstract(meta: dict, own: dict[str, list[str]]) -> str:
+    """The source of the abstract, from the header or from its section. "## Methods" in the header is "Methods:"."""
+    given = as_text(meta.get("abstract"))
+    return re.sub(r"(?m)^[ \t]*#{1,6}[ \t]+(.+?)[ \t#:.]*$", r"\1:", given) or " ".join(own["abstract"])
+
+
 def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
     """Find the special sections. Take those out that the body does not show, and return their paragraphs.
 
     If all sections begin with "##", they move to the first level.
     """
+    _join_abstract(blocks)
     _name_sections(blocks)
     taken: dict[str, list[str]] = {"abstract": [], "highlights": [], "ai_disclosure": []}
     kept, kind = [], ""
@@ -518,7 +580,7 @@ def _is_empty(blocks: list[Block], idx: int) -> bool:
 
 def _printed(meta: dict, own: dict[str, list[str]], blocks: list[Block]) -> list[str]:
     """The texts of the paper in their order, as they stand in the source."""
-    texts = [meta.get("abstract") or " ".join(own["abstract"]), *(highlights_from_meta(meta) or own["highlights"])]
+    texts = [_abstract(meta, own), *(highlights_from_meta(meta) or own["highlights"])]
     sections = set()  # the kinds of statements for which the paper has a section with a text
     for idx, block in enumerate(blocks):
         if block.kinds and not _is_empty(blocks, idx):
@@ -536,8 +598,9 @@ _AS_TYPED = {
     "words that are struck out": r"~~[^~\s][^~]*~~",
     "labels without an @ in front": r"(?<![\w&{(/])#(?:fig|tbl|eq|sec)-\w+",
     "HTML tags": r"</?[A-Za-z][A-Za-z0-9]*(?=[\s/>])[^<>]*>",
-    "links": r"(?<!!)\[[^\[\]]+\]\((?!#)[^()\s]+[^()]*\)|<https?://[^\s<>]+>",
-    "footnotes": r"\[\^[^\]\s]+\]|\^\[",
+    "links": r"(?<!!)\[[^\[\]]+\]\((?!#)[^()\s]+[^()]*\)|<https?://[^\s<>]+>|\[[^\[\]^@]+\]:\s*<?https?://\S+"
+             r"|(?<![!\w])\[(?!\d+\])[^\[\]@]+\]\[[^\[\]@\s]*\]",
+    "footnotes": rf"\[\^[^\]\s]+\]|{IN_FOOTNOTE}\[[^\[\]]{{0,60}}",
     "raised or lowered signs": r"(?<!\[)\^[^\s^\[\]]+\^|(?<!~)~[^\s~]+~(?!~)",
     "block quotes": r"\A>.*",
 }
@@ -548,7 +611,7 @@ def warn_of_code(texts: list[str]) -> None:
     found = {"pieces of inline code": [piece for text in texts for m in LITERAL.finditer(text)
                                        for piece in re.findall(CODE, m[0])]}
     for name, pattern in _AS_TYPED.items():
-        found[name] = [m[0] for text in texts for m in re.finditer(pattern, LITERAL.sub(" ", text))]
+        found[name] = [m[0] for text in texts for m in re.finditer(pattern, LITERAL.sub(" ", formulas_in_line(text)))]
     for name, pieces in found.items():
         if pieces:
             log.warning("printed as typed: %d %s, the first one is %s", len(pieces), name, pieces[0][:80])
@@ -583,15 +646,17 @@ def load_bib(paper_dir: Path, meta: dict) -> BibFormatter | None:
     default = paper_dir / "references.bib"
     paths = [paper_dir / as_text(name) for name in as_list(given)]
     for path in paths:
-        if not path.exists():
+        if not path.is_file():
             log.warning("no bibliography file %s", path)
         elif path.suffix.lower() in (".json", ".yaml", ".yml", ".ris", ".xml"):
             log.warning("not read, because only .bib files are: %s", path)
-    paths = [path for path in paths if path.exists() and path.suffix.lower() not in (".json", ".yaml", ".yml", ".ris", ".xml")]
+    paths = [path for path in paths if path.is_file() and path.suffix.lower() not in (".json", ".yaml", ".yml", ".ris", ".xml")]
     if not paths and default.exists():
         paths = [default]
     if not paths:
         return None
+    if meta.get("csl") and not meta.get("citation_style"):
+        log.warning('csl: %s is not read. Write "citation_style: numbered" for numbers in brackets', as_text(meta["csl"]))
     style = re.sub(r"[\W_]", "", as_text(meta.get("citation_style") or "authoryear")).lower()
     if style not in ("authoryear", "numbered"):
         log.warning('citation_style: write "authoryear" or "numbered", not "%s"', meta["citation_style"])
@@ -680,6 +745,8 @@ def render_one(paper_name: str, include_figures: bool = True,
 
     title = title_from_meta(meta, paper_dir.name)
     authors = authors_from_meta(meta)
+    if odd := [a["name"] for a in authors if re.search(r"[$^*\\`\[\]{}<>]", a["name"])]:
+        log.warning("printed as typed: signs in the names of the authors, the first one is %s", odd[0])
     if not authors:
         log.warning('no "author:" in the header, the title page has a placeholder')
         authors = [{"name": "[Author names]", "affiliation": "[Affiliation]"}]
@@ -697,9 +764,9 @@ def render_one(paper_name: str, include_figures: bool = True,
     if notes := [block.text for block in blocks if block.type == "paragraph" and _is_note(block.text)]:
         log.warning("left out as notes, because they stand in square brackets as a whole: %d paragraphs, the first one is %s",
                     len(notes), notes[0][:100])
-    warn_of_code(_printed(meta, own, blocks))
+    warn_of_code([title, *_printed(meta, own, blocks)])
     inline = inline_formatter(meta, own, blocks, bib)
-    abstract_source = meta.get("abstract") or " ".join(own["abstract"])
+    abstract_source = _abstract(meta, own)
     abstract = inline(abstract_source)
     highlights = [inline(h) for h in highlights_from_meta(meta) or own["highlights"]]
 
@@ -728,7 +795,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         abstract=abstract,
         keywords=keywords,
         highlights=highlights,
-        abstract_revised_by=authors[0]["name"] if marks.stand_in(abstract, as_text(abstract_source)) else "",
+        abstract_revised_by=authors[0]["name"] if marks.stand_in(abstract, abstract_source) else "",
     )
 
     # Nomenclature table (after ToC, before body)
@@ -745,7 +812,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         if kind == "credit" and not given:
             given = " ".join(f"{a['name']}: {a['roles']}." for a in authors if a.get("roles"))
         if not given:
-            log.warning("not in the manuscript, the document has a placeholder: %s", SHARED_BLOCKS[kind])
+            log.warning("not found in the manuscript, the document has a placeholder: %s", SHARED_BLOCKS[kind])
         return inline(given) or SHARED_BLOCKS[kind]
 
     def references(has_heading: bool, empty: bool = False) -> None:

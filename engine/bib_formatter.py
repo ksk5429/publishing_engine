@@ -19,7 +19,7 @@ from pathlib import Path
 import latexcodec  # noqa: F401  (comes with pybtex and brings the decoder "ulatex")
 from pybtex import errors
 from pybtex.database import Person
-from pybtex.database.input.bibtex import Parser
+from pybtex.database.input.bibtex import Parser, UndefinedMacro
 
 from qmd_parser import FORMULA, KEY, read_text
 
@@ -59,10 +59,14 @@ _AROUND = re.compile(r"\\(?:emph|text(?:it|bf|rm|sf|tt|sc|sl|up|md|normal|subscr
 # (@fig-x), and an "@" inside a word, as in an e-mail address. A "-" in front asks for the year alone.
 _KEY = r"(?:(?<![\w-])-)?(?<!\w)@(?!(?i:fig|tbl|eq|sec)-)(?:\{[^{}\s]+\}|\w(?:[:.#%&+?<>~/-]?\w)*)"
 IS_KEY = re.compile(_KEY)
+# A "^" in front of a bracket makes a footnote of it, but not the second one of "m^3^" or "m^-2^"
+IN_FOOTNOTE = r"(?<=\^)(?<!\^[^\s^]\^)(?<!\^[^\s^]{2}\^)(?<!\^[^\s^]{3}\^)"
 _CITATION = re.compile(
-    rf"(?<!\^)\[(?P<group>[^\[\]]*{_KEY}[^\[\]]*)\](?!\([^()\s]*[./#\x00])"  # the words of a link are no group
+    rf"(?!{IN_FOOTNOTE})\[(?P<group>[^\[\]]*{_KEY}[^\[\]]*)\](?!\([^()\s]*[./#\x00])"  # the words of a link are no group
     rf"|\((?P<round>\s*{_KEY}(?:\s*(?:[;,]|and|&)\s*{_KEY})*\s*)\)"
     rf"|(?P<key>{_KEY})(?:[ ]?\[[ ,]*(?P<place>[^\[\]@^ ,][^\[\]@]*)\](?![(\[{{:]))?")
+# A cross-reference beside a source, as in "[@doe2020; @fig-pile]"
+_CROSS_REFERENCE = re.compile(r"@(?i:fig|tbl|eq|sec)-")
 # Kinds of cross-references in Quarto that the documents have no numbers for
 OTHER_KIND = re.compile(r"(?i:lst|thm|lem|cor|prp|cnj|def|exm|exr|rem|sol|alg|nte|tip|wrn|imp|cau|apx|supp(?:fig|tbl)?)-")
 
@@ -176,7 +180,7 @@ def _link(doi: str) -> str:
 
 
 def _load(path: Path):
-    """Read a .bib file. A warning names the file and the entry of which a part cannot be read."""
+    """Read a .bib file. A warning names the file and the entry with a fault."""
     text = read_text(path)
     parser = Parser()
     parser.data.entries = {}  # as in Quarto, "doe" and "Doe" are two sources. The dictionary of pybtex takes one
@@ -185,9 +189,12 @@ def _load(path: Path):
     for fault in faults:
         if "family=" in str(fault) or "given=" in str(fault):  # see _whole
             continue
-        above = "\n".join(text.split("\n")[:getattr(fault, "lineno", None) or 0])
-        entry = re.findall(r"^[ \t]*@\w+\s*[{(]\s*([^\s,]+)", above, re.MULTILINE)
-        log.warning("%s: %s%s", path.name, fault, f". What stands behind it in the entry {entry[-1]} is not read" if entry else "")
+        behind = ", the first one is used" if str(fault).startswith("repeated bibliography entry") else ""
+        begin, *_ = getattr(fault, "error_context_info", None) or [len(text)]  # where the entry with the fault begins
+        if entry := re.match(r"@\w+\s*[{(]\s*([^\s,]+)", text[begin:]):
+            behind = (f", in the entry {entry[1]}" if isinstance(fault, UndefinedMacro)
+                      else f". Look at the reference of {entry[1]}, a part of it can be missing")
+        log.warning("%s: %s%s", path.name, fault, behind)
     return data
 
 
@@ -217,8 +224,8 @@ class BibFormatter:
     def add_file(self, bib_path: Path) -> None:
         """Add the entries of another file. A key that is there already keeps its entry."""
         for key, entry in _load(bib_path).entries.items():
-            if key not in self.db.entries:
-                self.db.entries[key] = entry
+            if self.db.entries.setdefault(key, entry) != entry:
+                log.warning("%s: another source has the key %s in a file before, that one is used", bib_path.name, key)
 
     def _find(self, key: str):
         """The entry with this key, else one whose key differs only in capital letters, else None."""
@@ -272,7 +279,9 @@ class BibFormatter:
     def _in_brackets(self, text: str) -> str:
         if re.fullmatch(r"\[[^\[\]]*\]", text):  # a key that is not in the .bib file
             return text
-        return f"[{text}]" if self.style == "numbered" else f"({text})"
+        if self.style == "numbered":  # the brackets around a cross-reference are taken away later
+            return f"[[{text}]]" if _CROSS_REFERENCE.search(text) and "[" not in text else f"[{text}]"
+        return f"({text})"
 
     def format_citation(self, key: str) -> str:
         return self._in_brackets(", ".join(filter(None, self._cite(key))))
@@ -331,7 +340,7 @@ class BibFormatter:
     def _group(self, text: str) -> str:
         """The citations in a bracket: "see @doe2020, p. 3; @roe2021" → "(see Doe, 2020, p. 3; Roe, 2021)".
 
-        As in Pandoc it is a text with its own brackets if one of the parts names no source.
+        As in Pandoc it is a text with its own brackets if one of the parts names no source, nor a figure of the paper.
         """
         pieces = []
         for piece in re.split(r"\s*;\s*", re.sub(r"^\s*\((.*)\)\s*$", r"\1", text)):  # "[(@a)]" needs one pair
@@ -342,10 +351,14 @@ class BibFormatter:
                     begin = comma.end()
             pieces.append(piece[begin:])
         parts = [(part, next((m for m in IS_KEY.finditer(part) if self._key(m[0])[0]), None)) for part in pieces]
-        if not all(m for _, m in parts):
+        if not all(m or _CROSS_REFERENCE.search(part) for part, m in parts) or not any(m for _, m in parts):
             return f"[{self.resolve_citations(text)}]"
         cites, alone = [], True
         for part, m in parts:
+            if not m:
+                cites.append(part)
+                alone = False
+                continue
             def cite(m) -> str:
                 key, behind = self._key(m[0])
                 authors, year = self._cite(key) if key else ("", m[0])

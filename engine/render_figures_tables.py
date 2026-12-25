@@ -40,13 +40,17 @@ def render_figures_tables(paper_name: str) -> Path:
     inline = inline_formatter(meta, own, blocks, load_bib(paper_dir, meta))
 
     title = title_from_meta(meta, paper_dir.name)
+    found = {"figures": any(block.type == "figure" for block in blocks),
+             "tables": any(block.type == "table" and block.headers for block in blocks)}
+    found = " and ".join(name for name, there in found.items() if there)
+    if not found:
+        log.warning("%s: no figures and no tables, the document is empty", paper_name)
     b = DocxBuilder(
         title=f"Figures and Tables — {title}",
         authors=authors_from_meta(meta),
         running_header=f"Figures & Tables — {paper_dir.name}",
-        abstract="This companion document contains all figures and tables for the manuscript, "
-                 "presented at full page width for review. Figure and table numbers correspond "
-                 "to those cited in the main text.",
+        abstract=f"This companion document contains the {found} of the manuscript, presented at full page "
+                 "width for review. Their numbers correspond to those cited in the main text." if found else "",
         contents=False,  # it would list headings, and there are none
     )
 

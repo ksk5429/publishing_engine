@@ -14,28 +14,31 @@ The documents change: render your papers again and read them before you send the
 - The reference list stands at `::: {#refs}`, else below its heading, which keeps its words: "Bibliography", "Works cited" or "参考文献". The supplement ends with a list of the sources that only it cites
 - `width=` and `height=` of a picture, and PDF pictures with the package PyMuPDF
 - Hidden blocks and blocks for other formats, such as `::: {.content-visible when-format="html"}`, are left out, and `when-meta=` follows the header
-- The log names what is lost, not read or printed as typed: figures that only code would draw, notes in square brackets, links, footnotes, inline code, shortcodes, LaTeX and HTML in the text, unknown commands in formulas, pictures that cannot be read, unknown names in a YAML file, faults in a `.bib` file, two sources that look the same, and lines of a reviewer without an ID
+- The log names what is lost, not read or printed as typed: figures that only code would draw, notes in square brackets, links, footnotes, inline code, shortcodes, LaTeX and HTML in the text, unknown commands in formulas, pictures that cannot be read, tables of other forms, unknown names in a YAML file, faults in a `.bib` file with the entry in which they are, two sources that look the same, and lines of a reviewer without an ID
 
 ### Fixed: what the engine says in the name of the authors
 - It no longer states that they have no competing interests. A paper without such a statement gets a placeholder in square brackets, as it does for CRediT
 - The paper's own statements on contributions and competing interests are used: below their usual headings, behind such words in bold, or from the header. Before, the default text was printed above them and again at the end. The default for the acknowledgements only fills an empty section
 - A section is special only if its heading says so: "Competing failure modes" or "Generative AI in design" stay in the paper. Other statements below the one on the use of generative AI stay as well
-- The reply to reviewers, the supplement and the cover letter of a paper no longer contain the text of the sample. Without a file of its own a paper gets placeholders, an unanswered comment is "Open", not "Addressed", and the letter says that every comment is addressed only if every one has an answer
+- The reply to reviewers, the supplement and the cover letter of a paper no longer contain the text of the sample. Without a file of its own a paper gets placeholders, an unanswered comment is "Open", not "Addressed", and the letter says that every comment is addressed only if every one has an answer and no line of a reviewer is left out. `figures_and_tables.docx` says that it has all figures only if none is missing
 - All documents take the authors from the manuscript instead of fixed names. Without authors there is a placeholder, and no address is rewritten
-- Only the corresponding author has a star, with the address if there is one: the authors with `corresponding: true`, else the first one with an address
+- Only the corresponding author has a star, with the address if there is one: the authors with `corresponding: true`, the one under `corresponding-author:` or with `*` behind the affiliation, else the first one with an address
+- A job title such as "Professor of Data Analysis" is no contribution to the paper
+- A cover letter with its own closing ("Sincerely,") is not signed a second time, and its line breaks stay
 
 ### Fixed: text
+- An abstract with headings such as "Background" and "Methods" is printed as a whole. Below "Results", "Use of generative AI" is a part of the study and stays
 - Abstract and highlights were printed twice, and the text of a section that was left out stood in the section above it
 - Values of the header and of the YAML files stay as they are typed, such as `2.50`, `no`, `1:50` and `2020-01-31`. `keywords: piles, sand` without a list was printed letter by letter
 - A YAML header with `---` inside a value is read to its end, and one with tabs or `!expr` is read at all. `author: Jane Doe` without a list is one author
 - A broken header, an equation or a code block without its end and a table row with too many cells are errors that name the header, the equation, the block or the row. A file that is not UTF-8 is named, too
-- A paper whose sections begin with `##` has the numbers 1 and 1.1 instead of 0.1 and 0.1.1. A number that is typed in front of a heading or a caption is no longer printed beside that of the engine, "1. 1. 1." in a list is 1, 2, 3, and the title of a callout has no number
+- A paper whose sections begin with `##` has the numbers 1 and 1.1 instead of 0.1 and 0.1.1. A number that is typed in front of a heading or a caption is no longer printed beside that of the engine, "1. 1. 1." in a list is 1, 2, 3, also around a code block, and the title of a callout has no number
 - The hint how to fill the table of contents disappears when Word fills it
 - Comments (`<!-- -->`) and code between `~~~` or four backticks are not printed, nor is a line `---` or the `\` of a line break
 - Code spans, web addresses, `\%` and `\&`, the stars in "5 * 3 * 2" and "0.51***", signs such as `&mu;`, spans such as `[mice]{.pkg}` and underlined headings are printed as Pandoc reads them
 
 ### Fixed: citations and cross-references
-- `@doe2020` in a sentence is Doe (2020), `[@doe2020; @roe2021]` is (Doe, 2020; Roe, 2021) or [1, 2], and "see", a page, a hyphen in a key and `-@doe2020` are read. Before, each source had brackets of its own
+- `@doe2020` in a sentence is Doe (2020), `[@doe2020; @roe2021]` is (Doe, 2020; Roe, 2021) or [1, 2], `[@doe2020; @fig-a]` is (Doe, 2020; Fig. 1), and "see", a page, a hyphen in a key and `-@doe2020` are read. Before, each source had brackets of its own
 - References to figures, tables, equations and sections get the right number, also as `[-@fig-a]`, `Figure @fig-a`, `\ref{fig-a}` and with letters directly behind them
 - Numbered citations count in the order of the text, also inside a bracket, and `figures_and_tables.docx` and the supplement show the numbers of the manuscript
 - LaTeX in a `.bib` file, such as `{DNV}`, `M{\"u}ller` and `Garc{\'{\i}}a`, is not printed as typed
@@ -46,6 +49,7 @@ The documents change: render your papers again and read them before you send the
 ### Fixed: formulas
 - Word can open documents that were made on a computer without Microsoft Word. Before, it called them corrupted if a formula had a fraction such as `\frac{a+b}{c}`, a power such as `x^{n+1}` or a root in it
 - An equation shows no label, one that cannot be converted is printed once instead of twice, and it stays on one page with its number. It can begin inside a line of text, and the text behind it is complete
+- The columns of an array are read in all their forms, such as `*{20}{c}` from MathType, instead of printed
 - The rows of `align`, `gather`, `cases` and their relatives stand below each other with their equals signs aligned, without a second number
 - A sum, a product and an integral have their operand and, in an equation, their limits above and below. Word showed an empty box behind them, and the same box in `kN/m$^2$`
 - Brackets and braces grow with what stands between them. Lines, accents and texts above a sign (`\overline`, `\dot`, `\overset`) stand in the right place, also without Microsoft's stylesheet
@@ -74,7 +78,7 @@ The documents change: render your papers again and read them before you send the
 
 ### Changed
 - Sample: invented authors (example.org), synthetic data and figures drawn by `sample/make_figures.py`, new reviewer comments and responses; sample documents rendered again
-- CI runs the 159 tests and renders all seven sample documents on Python 3.10 to 3.15 with actions v7
+- CI runs the 173 tests and renders all seven sample documents on Python 3.10 to 3.15 with actions v7
 - `--validate` gives a warning if ai_style_checker is not found
 - `pypandoc` is no longer required
 - `engine/math_renderer.py` names its source and license (markdocx, MIT)

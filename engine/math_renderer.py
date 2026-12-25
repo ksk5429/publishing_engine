@@ -110,11 +110,27 @@ _CHANGES = [(re.compile(old), new) for old, new in (
     (r"&\s*(?=\\end\s*\{)", r"&{} "),
     (r"(\\begin\s*\{(?:align\*|split|cases|[pbvBV]?matrix)\})\s*(?=\[)", r"\1{}"),
 )]
-# The columns of a table, without what stands between them: {@{}l|r@{}}
-_COLUMNS = re.compile(r"(\\begin\s*\{array\}\s*(?:\[[tcb]\]\s*)?\{)" + _INSIDE + r"(?=\})")
+# The columns of a table, such as {@{}l|*{2}{c}@{}}
+_COLUMNS = re.compile(r"(\\begin\s*\{array\})\s*(?:\[[^\[\]]*\]\s*)?\{" + _INSIDE + r"\}")
+_BETWEEN = re.compile(r"([@!<>])\s*\{" + _INSIDE + r"\}")
+_SPACE = re.compile(r"\\[hv]space\*?\s*\{[^{}]*\}|\\extracolsep\s*\{[^{}]*\}|\\(?:q?quad|fill|hfill|[ ,;:!])|[\s{}~]")
 # An environment or a pair of braces without another one in it
 _INNERMOST = re.compile(r"\\begin\s*\{[^{}]*\}(?:(?!\\begin|\\end).)*\\end\s*\{[^{}]*\}|\\[&{}]|(?<!\\begin)(?<!\\end)\{[^{}]*\}",
                         re.DOTALL)
+
+
+def _columns(m):
+    """The columns of a table as latex2mathml knows them, with l, c, r and lines alone: "*{2}{c}@{}p{3cm}" is "ccl"."""
+    for sign, between in _BETWEEN.findall(m[2]):
+        if sign in "@!" and (between := _SPACE.sub("", between)):
+            logger.warning("not printed, because it stands between the columns of an array: %s", between)
+    columns, before = _BETWEEN.sub("", m[2]), ""
+    while columns != before:
+        before = columns
+        columns = re.sub(r"\*\s*\{\s*(\d{1,2})\s*\}\s*(?:\{([^{}]*)\}|(\w))", lambda n: (n[2] or n[3]) * int(n[1]), columns)
+    columns = re.sub(r"[wW]\s*\{\s*(\w)\s*\}\s*\{[^{}]*\}", r"\1", columns)  # with a width
+    columns = re.sub(r"[pmbX]\s*\{[^{}]*\}|X", "l", columns)
+    return m[1] + "{" + re.sub(r"[^lcr|]", "", columns) + "}"
 
 
 def _clean_latex(latex_str, display=False):
@@ -124,7 +140,7 @@ def _clean_latex(latex_str, display=False):
     s = latex_str.strip()
     for old, new in _CHANGES:
         s = old.sub(new, s)
-    s = _COLUMNS.sub(lambda m: m[1] + re.sub(r"[@!<>]\s*\{[^{}]*\}", "", m[2]), s)
+    s = _COLUMNS.sub(_columns, s)
     s = _TEXT.sub(_clean_text, s)
     if display:  # rows without an environment stand below each other as well
         outside, before = s, ""

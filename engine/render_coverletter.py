@@ -3,8 +3,9 @@ Generate a cover letter DOCX for journal submission.
 
 Reads cover_letter.md from the paper's folder: the text of the letter, below a YAML header
 with `to:` and, if wanted, `subject:`. "{title}" in the text stands for the title of the paper,
-and "{name}" for any other field of the header. The signature comes from the manuscript.
-A blank line or a marker such as "- " begins a paragraph, "\\" at the end of a line a new line.
+and "{name}" for any other field of the header. The signature comes from the manuscript, but not
+if the letter has a closing of its own, such as "Sincerely,".
+A blank line or a marker such as "- " begins a paragraph, "\\" or two spaces at the end of a line a new line.
 
 Usage:
     python engine/render_coverletter.py sample
@@ -34,6 +35,12 @@ PLACEHOLDER = """We submit the enclosed manuscript entitled "{title}" for consid
 
 We look forward to hearing from you.
 """
+
+
+# The line above the signature
+_CLOSING = re.compile(r"^[ \t]*(?:(?:yours|very|most|with|and|many|thanks|best|kind|warm|kindest|warmest)[ ]+){0,4}"
+                      r"(?:sincerely|faithfully|truly|respectfully|cordially|regards|wishes)(?:[ ]+(?:yours|submitted))?"
+                      r"[ \t]*[,.]?[ \t\\]*$", re.IGNORECASE | re.MULTILINE)
 
 
 def render_coverletter(paper_name: str) -> Path:
@@ -109,21 +116,36 @@ def render_coverletter(paper_name: str) -> Path:
 
     # Body
     cl_body = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", cl_body)  # a line between two parts
+    if closing := _CLOSING.search(cl_body):  # the lines of a signature stay lines
+        log.info('the letter has a closing of its own: "%s"', closing[0].strip())
+        cl_body = cl_body[:closing.start()] + re.sub(r"(?<=[^\s\\])[ \t\\]*\n(?=[ \t]*\S)", r"\\\n", cl_body[closing.start():])
     for para_text in re.split(r"\n[ \t]*\n|\n(?=[ \t]*(?:[-*+\u2022]|\d+[.)])[ \t])", cl_body):
-        para_text = re.sub(r"[ \t]*(\\|[ \t]{2})?\n[ \t]*", lambda m: "\n" if m[1] else " ", para_text.strip())
+        para_text = re.sub(r"[ \t]*?(\\|[ \t]{2,})?[ \t]*\n[ \t]*", lambda m: "\n" if m[1] else " ", para_text.strip(" \t\n\\"))
         if not para_text:
             continue
         p = doc.add_paragraph()
         p.paragraph_format.first_line_indent = Pt(0)
-        p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        # Word would stretch a line in front of a line break
+        p.alignment = WD_ALIGN_PARAGRAPH.LEFT if "\n" in para_text else WD_ALIGN_PARAGRAPH.JUSTIFY
         r = p.add_run(para_text)
         r.font.name = BODY_FONT
         r.font.size = Pt(11)
 
-    doc.add_paragraph()
-    doc.add_paragraph()
+    if not closing:
+        _sign(doc, authors_from_meta(meta))
 
-    # Signature
+    out_dir = paper_dir / "_output"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / "cover_letter.docx"
+    doc.save(str(out_path))
+    log.info("wrote %s (%d bytes)", out_path, out_path.stat().st_size)
+    return out_path
+
+
+def _sign(doc, authors: list[dict]) -> None:
+    """Sign with the corresponding (else first) author of the manuscript."""
+    doc.add_paragraph()
+    doc.add_paragraph()
     p = doc.add_paragraph()
     p.paragraph_format.first_line_indent = Pt(0)
     r = p.add_run("Sincerely,")
@@ -132,8 +154,6 @@ def render_coverletter(paper_name: str) -> Path:
 
     doc.add_paragraph()
 
-    # Sign with the corresponding (else first) author of the manuscript
-    authors = authors_from_meta(meta)
     signer = next((a for a in authors if a.get("corresponding")), authors[0] if authors else {})
     p = doc.add_paragraph()
     p.paragraph_format.first_line_indent = Pt(0)
@@ -148,13 +168,6 @@ def render_coverletter(paper_name: str) -> Path:
     r.font.name = BODY_FONT
     r.font.size = Pt(10)
     r.font.color.rgb = RGBColor(0x55, 0x55, 0x55)
-
-    out_dir = paper_dir / "_output"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / "cover_letter.docx"
-    doc.save(str(out_path))
-    log.info("wrote %s (%d bytes)", out_path, out_path.stat().st_size)
-    return out_path
 
 
 def main():
