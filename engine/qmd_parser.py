@@ -43,8 +43,8 @@ _CODE = "```"  # stands for a code block
 # Blocks ":::" with headings that are no sections: callouts, tabs, theorems
 _NO_SECTIONS = re.compile(r"\.callout-|\.panel-tabset|#(?:thm|lem|cor|prp|cnj|def|exm|exr|rem|sol|nte|tip|wrn|imp|cau)-")
 # Attributes in braces, such as {#sec-a .unnumbered key="x"}. "{E. coli}" is a text
-_ATTRIBUTES = r"\{\s*(?:-|[#.][\w-]|[\w-]+\s*=)[^{}]*\}"
-_HEADING = re.compile(r"(#{1,6})(?:\s+(.*?))??(?:\s+#+)?\s*(" + _ATTRIBUTES + r")?\s*")
+ATTRIBUTES = r"\{\s*(?:-|[#.][\w-]|[\w-]+\s*=)[^{}]*\}"
+_HEADING = re.compile(r"(#{1,6})(?:\s+(.*?))??(?:\s+#+)?\s*(" + ATTRIBUTES + r")?\s*")
 # Alone in a line: a page break, and what Pandoc prints as a line or as an empty line
 _PAGE_BREAK = re.compile(r"\\(?:newpage|pagebreak|clearpage)(?:\{\}|\[\d\])?|\{\{<\s*pagebreak\s*>\}\}")
 _RULE = re.compile(r"([-*_])(?: *\1){2,}|\\")
@@ -525,28 +525,42 @@ def _child_documents(chunk: list[str]) -> list[str]:
     return [name for name in names if name.lower().endswith(_TEXT_FILES)]
 
 
-def is_hidden(attributes: str) -> bool:
-    """Whether a block with these attributes is not meant for a Word document, such as one for the web only."""
+def is_hidden(attributes: str, meta: dict | None = None) -> bool:
+    """Whether a block with these attributes is not meant for a Word document, such as one for the web only.
+
+    `meta` is the header: when-meta="draft.notes" asks whether its entry `notes` below `draft` is true.
+    """
     if not re.search(r"\.content-(?:visible|hidden)\b", attributes):
         return bool(re.search(r"\.hidden(?![\w-])", attributes))
-    # All conditions must hold. A profile or an entry of the header, which others can ask for, is not known here
-    holds = all((kind == "format" and value in ("docx", "word")) == (word == "when") for word, kind, value in re.findall(
+
+    def is_so(kind: str, value: str) -> bool:
+        entry = meta
+        for name in value.split("."):
+            entry = entry.get(name) if isinstance(entry, dict) else None
+        # A profile, for which others can ask, is not known here
+        return value in ("docx", "word") if kind == "format" else kind == "meta" and entry in ("true", "True", "yes")
+
+    # All conditions must hold
+    holds = all(is_so(kind, value) == (word == "when") for word, kind, value in re.findall(
         r"\b(when|unless)-(\w+)\s*=\s*[\"']?([\w.:-]+)", attributes))
     return holds == (".content-hidden" in attributes)
 
 
-def _for_word(lines: list[str]) -> list[str]:
+def _for_word(lines: list[str], meta: dict) -> list[str]:
     """Leave out the blocks ":::" that are not meant for a Word document."""
     kept, left_out, depth = [], [], 0
     for line in lines:
         fence = re.match(r"\s*:{3,}\s*(.*?)[\s:]*$", line)
         if depth:
             depth += (1 if fence[1] else -1) if fence else 0
-        elif fence and is_hidden(fence[1]):
+        elif fence and is_hidden(fence[1], meta):
             depth = 1
             left_out.append(line.strip())
         else:
             kept.append(line)
+    if asked := [line for line in left_out if re.search(r"\b(when|unless)-(meta|profile)", line)]:
+        log.warning("left out, because the header does not ask for them: %d blocks, the first one begins with %s",
+                    len(asked), asked[0])
     if left_out:
         log.info("not meant for Word and left out: %d blocks, the first one begins with %s", len(left_out), left_out[0])
     return kept
@@ -574,7 +588,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     body = re.sub(r"(?<=;base64,)[A-Za-z0-9+/=]{99,}", "\u2026", body)
 
     blocks: list[Block] = []
-    lines = _for_word(body.split("\n"))
+    lines = _for_word(body.split("\n"), meta)
     i = 0
     table_lines: list[str] = []
     above = ("", "")  # the caption and label in front of the next table
@@ -696,7 +710,7 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
                     lines, end) and not _TABLE_CAPTION.match(lines[end].strip())):
                 text += " " + lines[end].strip()
                 end += 1
-            caption = (re.sub(rf"\s*{_ATTRIBUTES}$", "", _TABLE_CAPTION.sub("", text, count=1)),
+            caption = (re.sub(rf"\s*{ATTRIBUTES}$", "", _TABLE_CAPTION.sub("", text, count=1)),
                        _label(text, "tbl"))
             last = blocks[-1] if blocks else Block(type="")
             following = next((n for n in range(end, len(lines)) if lines[n].strip()), None)

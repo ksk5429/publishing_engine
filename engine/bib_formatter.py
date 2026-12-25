@@ -19,7 +19,7 @@ import latexcodec  # noqa: F401  (comes with pybtex and brings the decoder "ulat
 from pybtex.database import Person
 from pybtex.database.input.bibtex import Parser
 
-from qmd_parser import FORMULA, read_text
+from qmd_parser import FORMULA, KEY, read_text
 
 log = logging.getLogger("bib_formatter")
 
@@ -54,7 +54,7 @@ _AROUND = re.compile(r"\\(?:emph|text(?:it|bf|rm|sf|tt|sc|sl|up|md|normal|subscr
 # A citation key as in Pandoc: "Doe2020", "doe-2020", "DBLP:conf/x". A sign in it stands alone: the "--"
 # in "@Doe2020--and" is a dash. Not a key: the cross-references of Quarto (@fig-x), and an "@" inside a
 # word, as in an e-mail address.
-_KEY = r"(?<!\w)@(?!(?:fig|tbl|eq|sec)-)(\w(?:[:./+-]?\w)*)"
+_KEY = rf"(?<!\w)@(?!(?i:fig|tbl|eq|sec)-)({KEY})"
 _GROUP = re.compile(r"\[([^\[\]]*" + _KEY + r"[^\[\]]*)\]")
 _GROUP_PART = re.compile(r"\s*(.*?)\s*(-?)" + _KEY + r"(.*)")
 

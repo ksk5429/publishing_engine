@@ -925,7 +925,7 @@ def test_table_captions():
         first = f"| A |\n|---|\n| 1 |\n\n{between}\n\n: Layers. {{#tbl-a}}"
         text = _render(f"{first}\n\n| B |\n|---|\n| 2 |\n\nSee @tbl-a.")
         assert [line for line in text if line in ("A", "B") or line.startswith(("Table ", "See"))][1:] == [
-            "Table 1.", "A", "Table 2. Layers.", "B", "See Table 2."], text
+            "A", "Table 1. Layers.", "B", "See Table 1."], text
         assert "Table 1. Layers." in _render(first), between
 
 
@@ -973,6 +973,97 @@ def _parts(body, header="title: Mini", **files):
     return [line for line in text[start:text.index("CRediT Authorship Contribution Statement")] if line]
 
 
+def test_cross_references_in_every_form():
+    """As in Quarto "[-@fig-a]" is the number alone. So is a reference behind a word of its own."""
+    paper = ("# Aim\n\n## Site {#sec-site}\n\n![One](a.png){#fig-a}\n\n![Two](b.png){#fig-b.1}\n\n$$ E = m $$ {#eq-e}\n\n"
+             "| A |\n|---|\n| 1 |\n\n: T {#tbl-t}\n\nHere.\n\n")
+    for typed, printed in (
+            ("@Fig-a, @tbl-t, @eq-e, @sec-site.", "Fig. 1, Table 1, Eq. (1), Section 1.1."),
+            ("Figs. [-@fig-a] and -@fig-b.1.", "Figs. 1 and 2."),
+            ("[Figure @fig-a], Fig. @fig-a, [see also @fig-a], **@fig-a**", "Figure 1, Fig. 1, see also Fig. 1, Fig. 1"),
+            ("[@fig-a; @fig-b.1], [@fig-a]A, [@fig-a](b)", "Fig. 1; Fig. 2, Fig. 1A, Fig. 1(b)"),
+            ("[@fig-a]\uc5d0\uc11c \uadf8\ub9bc @fig-a\uc5d0\uc11c", "Fig. 1\uc5d0\uc11c \uadf8\ub9bc 1\uc5d0\uc11c"),
+            ("Eq. ([-@eq-e]), Eq. (@eq-e), Eq. @eq-e, [-@eq-e], (@eq-e)", "Eq. (1), Eq. (1), Eq. (1), (1), (Eq. (1))"),
+            ("Piles.^[See @fig-a.] The [map of @fig-a](https://x.org) and [@tbl-t](t.csv)",
+             "Piles.^[See Fig. 1.] The [map of Fig. 1](https://x.org) and [Table 1](t.csv)"),
+            ("The [first part](#sec-site), Section \\ref{sec-site}, \u00a7sec-site, \\eqref{eq-e}",
+             "The first part, Section 1.1, \u00a71.1, (1)"),
+            ("@fig-a--and @fig-a's, x@fig-a.com", "Fig. 1--and Fig. 1's, x@fig-a.com"),
+            ("Appendix @sec-site, in sections (@sec-site)", "Appendix 1.1, in sections (Section 1.1)")):
+        text = _parts(paper + typed)
+        assert text[text.index("Here.") + 1:] == [printed], (typed, text)
+    text, log = _log("See @fig-no, @fig-no, @sec-no and [-@tbl-no].")
+    assert "See Fig. ?, Fig. ?, Section ? and ?." in text and log.count("@fig-no") == 1 and "@tbl-no" in log, (text, log)
+
+
+def test_pictures_and_tables_without_a_caption_have_no_number():
+    """A logo is no "Fig. 1". A file name is a label only for a figure that has none."""
+    from render_figures_tables import render_figures_tables
+    body = ("![](logo.png)\n\n![The map](b.png){#fig-map}\n\n![](fig_map.png)\n\n![](fig_soil.png)\n\n| A |\n|---|\n| 1 |\n\n"
+            "| B |\n|---|\n| 2 |\n\n: Loads {#tbl-loads}\n\nSee @fig-map, @fig-soil and @tbl-loads.")
+    expected = ["[placeholder: logo.png]", "[Fig. 1 placeholder: b.png]", "Fig. 1. The map", "[Fig. 2 placeholder: fig_map.png]",
+                "Fig. 2. ", "[Fig. 3 placeholder: fig_soil.png]", "Fig. 3. ", "A", "1", "Table 1. Loads", "B", "2",
+                "See Fig. 1, Fig. 3 and Table 1."]
+    text = _parts(body)
+    assert text == expected, text
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        text = _read(render_figures_tables(str(_mini_paper(tmp, f"---\ntitle: Mini\n---\n\n{body}\n"))))
+    assert [line for line in text if line][-12:] == expected[:-1], text
+
+
+def test_numbers_that_the_authors_typed():
+    """The document has numbers of its own: a typed one is left out, and named if it is another one."""
+    text, log = _log("# 1. Aim\n\n## 1.1 Site\n\n## 1.2 Load\n\n# 4. Methods {#sec-m}\n\n## 12 piles in sand\n\nSee @sec-m, @fig-a, @tbl-a.\n\n"
+                     "![**Figure 6.** The pile](a.png){#fig-a}\n\n![Fig. 2 shows it](b.png)\n\n![Figure 3\u2014figure supplement 1](c.png)\n\n| A |\n|---|\n| 1 |\n\n: **Table S1: Loads** {#tbl-a}")
+    for line in ("1. Aim", "1.1. Site", "1.2. Load", "2. Methods", "2.1. 12 piles in sand", "See Section 2, Fig. 1, Table 1.",
+                 "Fig. 1. The pile", "Fig. 2. Fig. 2 shows it", "Fig. 3. Figure 3\u2014figure supplement 1", "Table 1. Loads"):
+        assert line in text, (line, text)
+    assert '3 numbers' in log and '"4." is 2, "Figure 6." is 1, "Table S1:" is 1' in log, log
+    # Without a sign behind it, a number in front of a few headings only is a part of them
+    text = _render("# Aim\n\n# 2 piles\n\n# Load\n\n# 3) Site")
+    assert {"1. Aim", "2. 2 piles", "3. Load", "4. Site"} <= {*text}, text
+
+
+def test_levels_below_main_headings_without_a_number():
+    """The sections below "# Methods {-}" are 1, 2 and 3 on the second level. "# References" moves nothing."""
+    import tempfile
+    from docx import Document
+    from render_paper import render_one
+    for body, levels in (("# Methods {-}\n\n## Site\n\n### Soil {#sec-soil}\n\n# Results {-}\n\n## Depth\n\nIn @sec-soil.",
+                          {"Methods": 1, "1. Site": 2, "1.1. Soil": 3, "Results": 1, "2. Depth": 2}),
+                         ("## Site\n\n### Soil {#sec-soil}\n\n## Depth\n\nIn @sec-soil.\n\n# References",
+                          {"1. Site": 1, "1.1. Soil": 2, "2. Depth": 1, "References": 1})):
+        with tempfile.TemporaryDirectory() as tmp:
+            paper = _mini_paper(tmp, f"---\ntitle: Mini\n---\n\n{body}\n")
+            document = Document(str(render_one(str(paper))))
+        found = {p.text: int(p.style.name[-1]) for p in document.paragraphs if p.style.name.startswith("Heading ")}
+        assert {name: found.get(name) for name in levels} == levels, found
+        assert "In Section 1.1." in [p.text for p in document.paragraphs]
+
+
+def test_signs_and_environments_outside_of_formulas():
+    """A sign of HTML is printed, a table in LaTeX or HTML stays as typed, with its underscores and stars."""
+    for typed, printed in (
+            ("&mu; = 5&nbsp;kN &lt; 6 &amp; AT&T, R&D; &#176;C", "\u03bc = 5\u00a0kN < 6 & AT&T, R&D; \u00b0C"),
+            (r"\begin{tabular}{l}a_1 * b_2 * \\ **c** & $x$\end{tabular}", r"\begin{tabular}{l}a_1 * b_2 * \\ **c** & $x$\end{tabular}"),
+            ("<table><tr><td>0.5** _a_</td></tr></table>", "<table><tr><td>0.5** _a_</td></tr></table>"),
+            ("**Limits: ** We drove **12 piles ** in **sand**, A ** B", "Limits: We drove 12 piles in sand, A ** B"),
+            ("Mail a@_b_c and _this_.", "Mail a@_b_c and this."),
+            ("Of [*Mus musculus*]{.species} [and [mice]{.x}]{.y}[draft]{.hidden}[web]{.content-visible when-format=\"html\"}.",
+             "Of Mus musculus and mice."),
+            (r"As [the [Site](#sec-a)]{.x} [none]() pile[A note.]{.aside}. \annotate[y=1]{left}{a}",
+             r"As the Site none pile (A note.). \annotate[y=1]{left}{a}"),
+            ("See https://en.wikipedia.org/wiki/Pile_(a_b)_c, _and_ (https://x.org/a_b) or https://x.org/a\uff0c_b_\uff0c",
+             "See https://en.wikipedia.org/wiki/Pile_(a_b)_c, and (https://x.org/a_b) or https://x.org/a\uff0cb\uff0c")):
+        assert _parts(typed) == [printed], (typed, _parts(typed))
+    text = _render("Text.", header="title: Mini\nabstract: |\n  1. Aim.\n  2. Result.")
+    assert "1. Aim. 2. Result." in text, text
+    assert "1. Aim. 2. Result. More." in _render("# Abstract\n\n1. Aim.\n2. Result.\n- More.\n\n# Aim\n\nText.")
+    _, log = _log("A ~~word~~ in #sec-a.")
+    assert "struck out" in log and "is #sec-a" in log, log
+
+
 def test_code_blocks_of_every_form_are_left_out():
     """A fence ends with the same sign in the same number. A word between three backticks is no fence."""
     for start, end in (("```r", "```"), ("~~~", "~~~"), ("````", "````"), ("~~~ {.r}", "~~~~"), ("```", "````")):
@@ -999,6 +1090,14 @@ def test_blocks_for_other_formats_are_left_out():
                                 ('.content-visible when-profile="draft"', False), (".column-margin", True), (".hidden-print", True)):
         text = _parts(f":::: {{{attributes}}}\nOne.\n\n::: {{.note}}\nInner.\n:::\n\n::::\n\nTwo.")
         assert text == (["One.", "Inner."] if printed else []) + ["Two."], (attributes, text)
+    # As in Quarto a block can depend on an entry of the header. One that is left out for this reason is named
+    header = "title: Mini\npaper:\n  body: true\n  notes: false"
+    for attributes, printed in (('.content-visible when-meta="paper.body"', True), ('.content-visible when-meta="paper.notes"', False),
+                                ('.content-visible unless-meta="paper.notes"', True), ('.content-hidden when-meta="paper.body"', False),
+                                ('.content-visible when-meta="anonymous"', False)):
+        assert _parts(f"::: {{{attributes}}}\nOne.\n:::\n\nTwo.", header) == ["One."] * printed + ["Two."], attributes
+    _, log = _log('::: {.content-visible when-meta="paper-body"}\nOne.\n:::')
+    assert "left out, because the header does not ask for them: 1 block" in log, log
     text = _parts("# Methods\n\n::: {.callout-note}\n## A note\nIt is so.\n:::\n\n::: {#thm-a}\n## A line\nIt is long.\n:::\n\n"
                   "## Data {#sec-d}\n\nSee @sec-d.")
     assert text == ["1. Methods", "A note", "It is so.", "A line", "It is long.", "1.1. Data", "See Section 1.1."], text
@@ -1274,7 +1373,7 @@ def test_what_stands_below_the_title_page_is_not_lost():
     """A picture, a formula and a table below "Abstract", and the abstracts of the chapters of a thesis."""
     text, log = _log("# Abstract\n\nWe show\n\n$$ E = m $$\n\nall.\n\n![Graphical.](a.png){#fig-ga}\n\n| a |\n|---|\n| 1 |\n\n"
                      "# Study 1\n\nSee @fig-ga.\n\n## Abstract\n\nSand.\n\n## Method\n\nText.")
-    for line in ("We show all.", "E=m", "Fig. 1. Graphical.", "Table 1.",
+    for line in ("We show all.", "E=m", "Fig. 1. Graphical.", "a", "1",
                  "1. Study 1", "See Fig. 1.", "Abstract", "Sand.", "1.1. Method"):
         assert line in text, (line, text)
     assert "Graphical." in log and "E = m" in log and 'second section "Abstract"' in log, log

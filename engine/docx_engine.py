@@ -402,8 +402,11 @@ class DocxBuilder:
 
         self.doc.add_page_break()
 
-    def heading(self, text: str, level: int = 1, numbered: bool = True) -> str:
-        if numbered and level <= 3:
+    def heading(self, text: str, level: int = 1, numbered: bool = True, number: str | None = None) -> str:
+        """Add a heading. It has the given number, such as "2.1", else the next one of its level."""
+        if number and numbered and level <= 3:
+            display = f"{number}. {text}"
+        elif numbered and level <= 3:
             if level == 1:
                 self._section_counters[0] += 1
                 self._section_counters[1] = 0
@@ -464,15 +467,15 @@ class DocxBuilder:
             ins.append(r._r)
 
     def figure(self, path: str | Path, caption_text: str,
-               width: float = 6.5, size: dict[str, str] | None = None) -> str:
-        """Add a picture with its caption. `size` holds what the author wrote behind it, such as {"width": "80%"}."""
-        self._fig_num += 1
-        label = f"Fig. {self._fig_num}"
+               width: float = 6.5, size: dict[str, str] | None = None, numbered: bool = True) -> str:
+        """Add a picture, and its caption if it has a number. `size` is what the author wrote: {"width": "80%"}."""
+        self._fig_num += numbered
+        label = f"Fig. {self._fig_num}" if numbered else ""
         path, size = Path(path), size or {}
         p = self.doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.first_line_indent = Pt(0)
-        p.paragraph_format.keep_with_next = True  # the caption does not go to the next page alone
+        p.paragraph_format.keep_with_next = numbered  # the caption does not go to the next page alone
         problem = "" if os.path.exists(path) else "there is no such file"  # Path.exists() stops at a long name
         try:
             picture = problem or p.add_run().add_picture(_picture(path))
@@ -483,7 +486,7 @@ class DocxBuilder:
         if problem:
             p._p.getparent().remove(p._p)
             log.warning("a placeholder stands for %s: %s", path, problem)
-            self.paragraph(f"[{label} placeholder: {path.name}]", indent=False, italic=True)
+            self.paragraph(f"[{label} placeholder: {path.name}]".replace("[ ", "["), indent=False, italic=True)
         else:
             shape = picture.height / picture.width
             high = _inches(size.get("height", ""), MAX_FIGURE_HEIGHT)
@@ -491,6 +494,8 @@ class DocxBuilder:
             high = high or wide * shape
             smaller = min(1, width / wide, MAX_FIGURE_HEIGHT / high)
             picture.width, picture.height = Inches(wide * smaller), Inches(high * smaller)
+        if not numbered:
+            return label
         p = self.doc.add_paragraph()
         p.paragraph_format.first_line_indent = Pt(0)
         p.paragraph_format.space_before = Pt(4)

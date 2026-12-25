@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import html
 import logging
 import re
 import sys
@@ -23,8 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import RED, DocxBuilder, find_picture
-from qmd_parser import (FORMULA, LITERAL, Block, as_cell, as_list, as_text, authors_from_meta, highlights_from_meta,
-                        parse_qmd, title_from_meta)
+from qmd_parser import (ATTRIBUTES, FORMULA, KEY, LITERAL, Block, as_cell, as_list, as_text, authors_from_meta, highlights_from_meta,
+                        is_hidden, parse_qmd, title_from_meta)
 from bib_formatter import BibFormatter
 
 PAPERS_DIR = Path(__file__).parent.parent
@@ -56,10 +57,15 @@ logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", date
 log = logging.getLogger("render_paper")
 
 
-# Text in which nothing is Markdown: a formula, a code span, a sign or a space behind a backslash and a
-# web address, where an "@" is no citation. "\," is the thin space of LaTeX, as in "5\,kN"
-_LITERAL = re.compile(LITERAL.pattern + r"|\\(?P<sign>[^\w\s]|[_ ])"
-                      r"|https?://[^\s<>()\[\]{}\\*$`\"|]*[^\s<>()\[\]{}\\*$`\"|.,;:!?_]")
+# Text in which nothing is Markdown: a formula, a code span, an environment of LaTeX, a table in HTML, a sign such
+# as "&mu;", a sign or a space behind a backslash, and a web address, where an "@" is no citation. "\," is the thin
+# space of LaTeX, as in "5\,kN". An address may have brackets in it, as in ".../Spin_(physics)"
+_NOT_IN_ADDRESS = r"\s<>()\[\]{}\\*$`\"|\u2014\u3000-\u303f\uff00-\uffef"
+_LITERAL = re.compile(LITERAL.pattern + r"|\\begin\{(?P<env>\w+\*?)\}.*?\\end\{(?P=env)\}|<table\b.*?</table>"
+                      r"|(?P<entity>&(?:#\d+|#[xX][\da-fA-F]+|[A-Za-z][A-Za-z\d]*);)|\\(?P<sign>[^\w\s]|[_ ])"
+                      rf"|https?://(?:(?![;,]@)[^{_NOT_IN_ADDRESS}]|\([^\s()]*\))*"
+                      rf"(?:[^{_NOT_IN_ADDRESS}.,;:!?_]|\([^\s()]*\))")
+_SPAN = re.compile(rf"(?<!!)\[([^\[\]]*)\]({ATTRIBUTES})")  # words with attributes, such as [mice]{.pkg}
 
 
 def _clean_markdown(text: str, bib: BibFormatter | None = None,
@@ -75,16 +81,22 @@ def _clean_markdown(text: str, bib: BibFormatter | None = None,
             literals.append(m["code"].strip().replace("$", r"\$"))
         elif m["sign"]:
             literals.append({"$": r"\$", " ": "\u00a0", ",": "\u00a0"}.get(m["sign"], m["sign"]))
+        elif m["entity"] or m["env"] or m[0].startswith("<"):
+            literals.append((html.unescape(m[0]) if m["entity"] else m[0]).replace("$", r"\$"))
         else:
             literals.append(m.group())
         return f"\x00{len(literals) - 1}\x00"
 
     text = _LITERAL.sub(_take_out, text)
     # Bold/italic markdown. A star beside a space marks nothing: "5 * 3", "* p < 0.05"
+    text = re.sub(r"(?<!\S)\*\*(?![\s*])((?:(?!\*\*).)+)\*\*(?!\S)", r"\1", text)  # also "**Limits: ** We"
     text = re.sub(r"\*\*(?![\s*])(.+?)(?<![\s*])\*\*", r"\1", text)
     text = re.sub(r"(?<!\*)\*(?![\s*])(.+?)(?<![\s*])\*(?!\*)", r"\1", text)
-    text = re.sub(r'(?<!\w)(__?)(?=\S)(.+?)(?<=\S)\1(?!\w)', r'\2', text)
+    text = re.sub(r'(?<![\w@])(__?)(?=\S)(.+?)(?<=\S)\1(?!\w)', r'\2', text)
     # Quarto cross-ref and attribute tags
+    text = re.sub(r"\[([^\[\]]+)\]\((?:#[^()\s]+)?\)", r"\1", text)  # a link to a place in the paper, or to none
+    for _ in range(3):  # a span may stand inside another one
+        text = _SPAN.sub(_span, text)
     text = re.sub(r'\{#[\w-]+\}', '', text)
     text = re.sub(r'\{[^}]*width=[^}]*\}', '', text)
     # Citations
@@ -97,6 +109,13 @@ def _clean_markdown(text: str, bib: BibFormatter | None = None,
     return re.sub(r"\x00(\d+)\x00", lambda m: literals[int(m.group(1))], text)
 
 
+def _span(m: re.Match) -> str:
+    """The words of a span. What Quarto prints in the margin stands in brackets."""
+    if is_hidden(m[2]):
+        return ""
+    return f" ({m[1].strip()})" if re.search(r"\.(aside|sidenote|marginnote|note)\b", m[2]) else m[1]
+
+
 def _is_note(text: str) -> bool:
     """A paragraph in square brackets as a whole, such as "[TODO: add a figure]", is a note."""
     depth = 0
@@ -107,26 +126,51 @@ def _is_note(text: str) -> bool:
     return False
 
 
+_KIND = r"(?P<kind>[Ff]ig|[Tt]bl|[Ee]q|[Ss]ec)"
+_REFERENCE = re.compile(r"(?P<alone>(?<![\w-])-)?(?<![\w@])@+" + _KIND + f"-(?P<label>{KEY})")
+_IN_BRACKETS = re.compile(r"(\^?)\[([^\[\]]*@" + _KIND + r"-[^\[\]]*)\]")
+_ADDRESS = re.compile(r"\([^()\s]*[./#\x00]|\{")  # behind the words of a link or of a span. "[@fig-a](b)" is Fig. 1(b)
+# What stands in front of the number of a reference, and other words for it that the authors may have typed there
+_FORMS = {"fig": "Fig. {}", "tbl": "Table {}", "eq": "Eq. ({})", "sec": "Section {}"}
+_OWN_WORDS = {"fig": r"fig(ure)?s?|\uadf8\ub9bc|\u56fe|\u5716", "tbl": r"tab(le)?s?|\ud45c|\u8868",
+              "eq": r"eqn?s?|equations?|\uc2dd|\u5f0f",
+              "sec": r"sec(tion)?s?|appendi(x|ces)|chapters?|\u00a7+|\uc808|\u8282|\u7bc0"}
+
+
 def _resolve_crossrefs(text: str, maps: dict[str, dict[str, str]]) -> str:
-    """Replace @fig-label, @tbl-label, @eq-label and @sec-label with "Fig. 1", "Table 1", ..."""
-    forms = {"fig": "Fig. {}", "tbl": "Table {}", "eq": "Eq. ({})", "sec": "Section {}"}
-    reference = r"(?<!\w)@(fig|tbl|eq|sec)-(\w(?:[\w-]*\w)?)"
+    """Replace @fig-label, @tbl-label, @eq-label and @sec-label with "Fig. 1", "Table 1", ...
 
-    def _number(m):
-        kind, label = m.groups()
-        if label not in maps[kind]:
-            log.warning("no label for the cross-reference @%s-%s%s", kind, label,
-                        ", or its heading has no number" if kind == "sec" else "")
-        return forms[kind].format(maps[kind].get(label, "?"))
+    As in Quarto [-@fig-a] is the number alone. So is a reference behind a word of its own: "[Figure @fig-a]".
+    """
+    def number(kind: str, label: str) -> str:
+        if label in maps[kind]:
+            return maps[kind][label]
+        # Letters without a space behind a label, as in Korean, are no part of it
+        if (known := re.match(r"[\x21-\x7e]+", label)) and known[0] in maps[kind]:
+            return maps[kind][known[0]] + label[known.end():]
+        if (name := f"{kind}-{label}") not in maps["missing"]:
+            maps["missing"][name] = "?"
+            log.warning("no label for the cross-reference @%s%s", name, ", or its heading has no number" if kind == "sec" else "")
+        return "?"
 
-    # Brackets as in [@fig-a; @fig-b] are part of the reference, not of the text
-    text = re.sub(r"\[([^\[\]]*" + reference + r"[^\[\]]*)\]", r"\1", text)
-    text = re.sub(reference, _number, text)
-    # Clean section references: §\ref{sec-*}, §sec-*
-    text = re.sub(r'§?\\ref\{sec-([\w-]+)\}', r'§\1', text)
-    text = re.sub(r'§sec-([\w-]+)', r'§\1', text)
-    text = re.sub(r'#sec-([\w-]+)', '', text)
-    return text
+    def one(m, before: str = "") -> str:
+        kind = m["kind"].lower()
+        before = (before + m.string[:m.start()])[-20:]
+        form = _FORMS[kind]
+        behind = r"\(?$" if kind == "eq" else "$"  # Eq. (@eq-a)
+        if m["alone"] or re.search(rf"(?<![^\W\d_])({_OWN_WORDS[kind]})\.?\s*{behind}", before, re.IGNORECASE):
+            form = "({})" if kind == "eq" and not before.endswith("(") else "{}"
+        return form.format(number(kind, m["label"]))
+
+    def in_brackets(m) -> str:
+        inside = _REFERENCE.sub(lambda reference: one(reference, m.string[:m.start()]), m[2])
+        # Those of [@fig-a; @fig-b] are part of the reference, those of a footnote, a link or a span are not
+        return f"{m[1]}[{inside}]" if m[1] or _ADDRESS.match(m.string, m.end()) else inside
+
+    text = _REFERENCE.sub(one, _IN_BRACKETS.sub(in_brackets, text))
+    text = re.sub(r"\\(eq)?ref\{(fig|tbl|eq|sec)-([^{}]+)\}",
+                  lambda m: (f"({number(m[2], m[3])})" if m[1] else number(m[2], m[3])), text)
+    return re.sub(rf"\u00a7\s*sec-({KEY})", lambda m: f"\u00a7{number('sec', m[1])}", text)
 
 
 _INTERESTS = r"(competing|conflicting|conflicts?[ -]of)[ -]((and|or|non|financial|personal|potential|commercial)[ -]+)*interests?"
@@ -324,7 +368,7 @@ def _has_number(block: Block) -> bool:
 def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
     """Find the special sections. Take those out that the body does not show, and return their paragraphs.
 
-    If all sections with a number begin with "##", they move to the first level: 1, not 0.1.
+    If all sections begin with "##", they move to the first level.
     """
     _name_sections(blocks)
     taken: dict[str, list[str]] = {"abstract": [], "highlights": [], "ai_disclosure": []}
@@ -343,18 +387,56 @@ def take_sections(blocks: list[Block]) -> dict[str, list[str]]:
             kept.append(block)
         elif kind == "ai_disclosure" and block.type != "heading":
             taken[kind].append(block.text or block.caption or block.type)
-        elif block.text and block.type != "heading":
-            taken[kind].append(block.text)
+        elif block.text and block.type != "heading":  # an abstract can have numbered points
+            in_front = f"{block.label} " if kind == "abstract" and block.label not in ("", "\u2022") else ""
+            taken[kind].append(in_front + block.text)
         elif block.type in ("figure", "table", "equation"):
             log.warning('the %s below the heading "%s" stands behind the title page: %s', block.type, kind,
                         (block.caption or block.latex)[:60])
             kept.append(block)
-    top = min((block.level for block in kept if _has_number(block)), default=1)
+    named = {m["label"] for block in kept for m in _REFERENCE.finditer(block.text)}
+    top = min((block.level for block in kept if block.type == "heading" and not block.kinds), default=1)
     for block in kept:
         if block.type == "heading":
             block.level = max(1, block.level - top + 1)
+        elif block.type in ("figure", "table"):  # a logo has no number
+            block.numbered = bool(block.caption.strip() or block.label or _file_label(block) in named)
+    _drop_typed_numbers(kept)
     blocks[:] = kept
     return taken
+
+
+# A number that the authors typed in front of a heading or a caption: "2.1 Site", "**Figure 3:** The pile"
+_TYPED_HEADING = re.compile(r"([\s*_]*)(\d{1,2}(?:\.\d{1,2})*)([.):]?)\s+(?=\S)")
+_TYPED_CAPTION = re.compile(r"(\**)(?:fig(?:ure)?|tab(?:le)?|\uadf8\ub9bc|\ud45c)\.?\s*(S?\d{1,3}[a-z]?)(\**)"
+                            r"(?:\s*[.:|]\s*(\**)|\s+[\u2013\u2014-]\s|\s*$)\s*", re.IGNORECASE)
+
+
+def _drop_typed_numbers(blocks: list[Block]) -> None:
+    """Leave out the numbers that the authors typed in front of headings and captions: the document has its own.
+
+    One without a sign behind it, as in "2 Methods", counts only if most headings have a number.
+    """
+    numbered = _numbered(blocks)
+    headings = [block for block, _ in numbered if block.type == "heading" and block.level <= 3]
+    most = 2 * sum(bool(_TYPED_HEADING.match(block.text)) for block in headings) > len(headings)
+    differ = []
+    for block, number in numbered:
+        if block.type == "heading":
+            m = _TYPED_HEADING.match(block.text) if block.level <= 3 else None
+            # "12 piles in sand" as the title of a subsection begins with no number of a section
+            if not m or not (m[3] or most and m[2].count(".") == number.count(".")):
+                continue
+            block.text = m[1] + block.text[m.end():]
+        elif m := _TYPED_CAPTION.match(block.caption) if block.type != "equation" else None:
+            block.caption = ("" if m[3] or m[4] else m[1]) + block.caption[m.end():]
+        else:
+            continue
+        if m[2] != number:
+            differ.append(f'"{m[0].strip(" *_")}" is {number}')
+    if differ:
+        log.warning("%d numbers that are typed in front of headings or captions are other ones in the document, "
+                    "look for them in the text: %s", len(differ), ", ".join(differ[:5]) + (" ..." if differ[5:] else ""))
 
 
 def _place_of_references(blocks: list[Block]) -> tuple[Block | None, bool]:
@@ -372,27 +454,46 @@ def _place_of_references(blocks: list[Block]) -> tuple[Block | None, bool]:
     return blocks[marker], bool(named) or before[-1:] == ["heading"]
 
 
-def _number_blocks(blocks: list[Block]) -> dict[str, dict[str, str]]:
-    """Map the labels of figures, tables, equations and sections to the numbers in the document."""
-    maps: dict[str, dict[str, str]] = {"fig": {}, "tbl": {}, "eq": {}, "sec": {}}
+def _file_label(block: Block) -> str:
+    """The label of a figure that has none: @fig-setup is figures/fig_setup.png."""
+    return Path(block.path).stem.replace("fig_", "").replace("fig", "") if block.type == "figure" else ""
+
+
+def _numbered(blocks: list[Block]) -> list[tuple[Block, str]]:
+    """The headings, figures, tables and equations that have a number, each with its number.
+
+    If the main headings have none, as in "# Methods {-}", the sections below them are 1, 2, 3, not 0.1.
+    """
+    found = []
     counts = {"figure": 0, "table": 0, "equation": 0}
+    first = min((block.level for block in blocks if _has_number(block)), default=1)
     section = [0, 0, 0]
     for block in blocks:
         if _has_number(block):
             if block.level <= 3:
-                section[block.level - 1] += 1
-                section[block.level:] = [0] * (3 - block.level)
-                number = section[:block.level]
+                section[block.level - first] += 1
+                section[block.level - first + 1:] = [0] * (first + 2 - block.level)
+                number = section[:block.level - first + 1]
             else:  # it has no number: a reference names the section that it stands in
                 number = [n for n in section if n]
-            maps["sec"][block.label] = ".".join(str(n) for n in number)
-        elif block.type in counts and (block.type != "table" or block.headers):
+            found.append((block, ".".join(map(str, number))))
+        elif block.type in counts and block.numbered and (block.type != "table" or block.headers):
             counts[block.type] += 1
-            label = block.label
-            if block.type == "figure" and not label:
-                label = Path(block.path).stem.replace("fig_", "").replace("fig", "")
-            kind = {"figure": "fig", "table": "tbl", "equation": "eq"}[block.type]
-            maps[kind][label] = str(counts[block.type])
+            found.append((block, str(counts[block.type])))
+    return found
+
+
+def _number_blocks(blocks: list[Block]) -> dict[str, dict[str, str]]:
+    """Map the labels of figures, tables, equations and sections to the numbers in the document."""
+    maps: dict[str, dict[str, str]] = {"fig": {}, "tbl": {}, "eq": {}, "sec": {}, "missing": {}}
+    kinds = {"figure": "fig", "table": "tbl", "equation": "eq", "heading": "sec"}
+    files = {}
+    for block, number in _numbered(blocks):
+        if block.label and number:
+            maps[kinds[block.type]][block.label] = number
+        elif block.type == "figure":
+            files[_file_label(block)] = number
+    maps["fig"] = {**files, **maps["fig"]}
     return maps
 
 
@@ -402,13 +503,15 @@ def _printed(meta: dict, own: dict[str, list[str]], blocks: list[Block]) -> list
     for block in blocks:
         if not (block.type == "paragraph" and _is_note(block.text)):
             texts += [block.text, block.caption, *block.headers, *(cell for row in block.rows for cell in row)]
-    return [as_text(text) for text in texts if text]
+    return [as_text(text) for text in (*texts, *(text for kind, _, text in _header_texts(meta) if kind)) if text]
 
 
 # What the engine does not read and prints as it is typed
 _AS_TYPED = {
     "shortcodes": r"\{\{<.*?>\}\}",
-    "LaTeX commands outside of formulas": r"\\(?!ref\{sec-)[A-Za-z]+",
+    "LaTeX commands outside of formulas": r"\\(?!(?:eq)?ref\{(?:fig|tbl|eq|sec)-)[A-Za-z]+",
+    "words that are struck out": r"~~[^~\s][^~]*~~",
+    "labels without an @ in front": r"(?<![\w&{(/])#(?:fig|tbl|eq|sec)-\w+",
     "HTML tags": r"</?[A-Za-z][A-Za-z0-9]*(?=[\s/>])[^<>]*>",
 }
 
@@ -610,6 +713,7 @@ def render_one(paper_name: str, include_figures: bool = True,
             log.warning("the paper cites nothing, its reference list has all %d entries of the .bib file", len(refs))
         b.references_list(refs)
 
+    numbers = {id(block): number for block, number in _numbered(blocks)}
     place, has_heading = _place_of_references(blocks)
     main, declared = _main_part(blocks), False  # `declared`: below a heading such as "Declarations"
 
@@ -625,7 +729,7 @@ def render_one(paper_name: str, include_figures: bool = True,
                 in_header = [entry for entry in in_header if entry[0] != kind]
             else:  # the manuscript's own text follows
                 special.update(dict.fromkeys(block.kinds, "section"))
-                b.heading(inline(block.text), level=block.level, numbered=_has_number(block))
+                b.heading(inline(block.text), level=block.level, numbered=_has_number(block), number=numbers.get(id(block)))
 
         elif block.type in ("paragraph", "list_item"):
             text = block.text
@@ -651,19 +755,17 @@ def render_one(paper_name: str, include_figures: bool = True,
         elif block.type == "figure":
             clean_caption = inline(block.caption)
             if include_figures:
-                b.figure(find_picture(paper_dir, block.path), clean_caption, size=block.size)
+                b.figure(find_picture(paper_dir, block.path), clean_caption, size=block.size, numbered=block.numbered)
             else:
-                b._fig_num += 1
-                b.paragraph(
-                    f"[Fig. {b._fig_num}. {clean_caption} — see companion figures document]",
-                    indent=False, italic=True,
-                )
+                b._fig_num += block.numbered
+                name = f"Fig. {b._fig_num}. {clean_caption}" if block.numbered else Path(block.path).name
+                b.paragraph(f"[{name} — see companion figures document]", indent=False, italic=True)
 
         elif block.type == "table":
             if block.headers:
                 b.table([inline(h) for h in block.headers],
                         [[inline(cell) for cell in row] for row in block.rows],
-                        caption_text=inline(block.caption))
+                        caption_text=inline(block.caption), numbered=block.numbered)
 
         elif block.type == "equation":
             b.equation(block.latex)
