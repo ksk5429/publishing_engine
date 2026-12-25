@@ -213,7 +213,6 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
                 ))
                 i = end
                 continue
-            log.warning("a picture that does not stand alone is printed as text: %s", stripped[:80])
 
         # Table row
         if stripped.startswith("|"):
@@ -265,6 +264,10 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
     if table_lines:
         blocks.append(_parse_table(table_lines, above))
 
+    for block in blocks:
+        for text in (block.text, *block.headers, *(cell for row in block.rows for cell in row)):
+            if picture := re.search(r"!\[.*?\]\(.{0,60}", LITERAL.sub("", text)):
+                log.warning("a picture that does not stand alone is printed as text: %s", picture[0])
     return meta, blocks
 
 

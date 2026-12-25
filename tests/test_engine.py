@@ -548,16 +548,17 @@ def test_table_captions():
 
 
 def test_figures_stand_alone():
-    """A figure caption may go over several lines. A picture inside a paragraph is text, with a warning."""
+    """A figure caption may go over several lines. A picture inside other text is text, with a warning."""
     from unittest import TestCase
     with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
         text = _render("![The setup (plan view)\nof the test.](a.png){#fig-setup}\n![A result.](b (1).png)\n"
-                       "See @fig-setup.\n\n![logo](c.png) is the\nlogo (small)\n\n![1](d.png) ![2](e.png)")
+                       "See @fig-setup.\n\n![logo](c.png) is the\nlogo (small)\n\n![1](d.png) ![2](e.png)\n\n"
+                       "Our ![f logo](f.png).\n\n| ![g](g.png) |\n|---|\n| 1 |\n\nThe code `![h](h.png)` shows it.")
     for line in ("[Fig. 1. The setup (plan view) of the test. — see companion figures document]",
                  "[Fig. 2. A result. — see companion figures document]", "See Fig. 1.",
                  "![logo](c.png) is the logo (small)", "![1](d.png) ![2](e.png)"):
         assert text.count(line) == 1, (line, text)
-    assert ["c.png" in line or "d.png" in line for line in logs.output] == [True, True], logs.output
+    assert [line.split("](")[1][0] for line in logs.output] == ["c", "d", "f", "g"], logs.output
 
 
 def test_text_beside_other_blocks():
