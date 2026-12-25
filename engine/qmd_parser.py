@@ -30,6 +30,8 @@ _FIGURE = re.compile(r"!\[((?:(?!!\[).)*)\]\(((?:[^()]|\([^()]*\))+)\)(?:\{.*\})
 FORMULA = re.compile(r"(?<!\\)\$(?=\S)((?:\\[A-Za-z]+|[<>=~])(?=\$\d)|(?:\\.|[^$\\])+?(?<=\S)(?=\$(?!\d)))\$")
 # A formula or a code span: a "|" does not end a table cell in it, and a "*" is no Markdown
 LITERAL = re.compile(FORMULA.pattern + r"|(?<!`)(?P<ticks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=ticks)(?!`)")
+# The same, or the "$$" of a display equation where it is no part of them
+_DISPLAY = re.compile(LITERAL.pattern + r"|\\.|(?P<display>\$\$)")
 
 
 @dataclass
@@ -118,6 +120,11 @@ def _goes_on(line: str) -> bool:
     """Whether a line goes on with the paragraph above it: it is not blank and starts no other block."""
     line = line.strip()
     return line != "" and not line.startswith(("#", "|", "$$", "![", ":::", "```"))
+
+
+def _equation_start(line: str) -> int:
+    """Where a display equation begins inside a line of text, else -1."""
+    return next((m.start() for m in _DISPLAY.finditer(line) if m["display"]), -1)
 
 
 def split_frontmatter(path: Path) -> tuple[dict, str]:
@@ -249,12 +256,15 @@ def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:
         item = _LIST_ITEM.match(stripped)
         para_lines = [item.group(2) if item else stripped]
         i += 1
-        while i < len(lines) and _goes_on(lines[i]):
+        while (start := _equation_start(para_lines[-1])) < 0 and i < len(lines) and _goes_on(lines[i]):
             s = lines[i].strip()
             if item and _LIST_ITEM.match(s):
                 break
             para_lines.append(s)
             i += 1
+        if start >= 0:  # the equation follows as a block of its own
+            lines.insert(i, para_lines[-1][start:])
+            para_lines[-1] = para_lines[-1][:start].rstrip()
         if item:
             marker = item.group(1) if item.group(1)[0].isdigit() else "\u2022"
             blocks.append(Block(type="list_item", text=" ".join(para_lines), label=marker))

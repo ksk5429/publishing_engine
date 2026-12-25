@@ -534,6 +534,16 @@ def test_display_equations_are_printed_once():
     assert "a=bc=d" in text, text
 
 
+def test_equations_that_begin_inside_a_line():
+    """As in Pandoc: the "$$" may stand at the end of a line or in the middle of it."""
+    text = _render("The energy is $$\nE = m\n$$ {#eq-a} where $m$ is the mass.\n\nSo $$a = b$$ and $$c =\nd$$ hold.\n\n"
+                   "1. Item $$e = f$$\n2. $$g = h$$\n\nIn `$$x` and $k$$l$ and \\$$m$ is none, see @eq-a.")
+    start = text.index("The energy is")
+    assert text[start:start + 17] == [
+        "The energy is", "E=m", "(1)", "where m is the mass.", "So", "a=b", "(2)", "and", "c=d", "(3)", "hold.",
+        "1. Item", "e=f", "(4)", "g=h", "(5)", "In $$x and kl and $m is none, see Eq. (1)."], text
+
+
 def test_revised_text_is_marked():
     """A phrase marks its paragraph or the abstract. One that is not in the text gives a warning."""
     import tempfile
@@ -1127,6 +1137,7 @@ def run_all():
         test_no_formula_inside_a_formula,
         test_unknown_commands_in_formulas_are_named,
         test_display_equations_are_printed_once,
+        test_equations_that_begin_inside_a_line,
         test_revised_text_is_marked,
         test_phrases_can_be_copied_from_the_source,
         test_numbers_and_cross_references,
