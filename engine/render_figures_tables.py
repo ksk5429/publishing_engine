@@ -41,7 +41,7 @@ def render_figures_tables(paper_name: str) -> Path:
 
     title = title_from_meta(meta, paper_dir.name)
     b = DocxBuilder(
-        title=f"Figures and Tables — {title[:60]}" + ("..." if len(title) > 60 else ""),
+        title=f"Figures and Tables — {title}",
         authors=authors_from_meta(meta),
         running_header=f"Figures & Tables — {paper_dir.name}",
         abstract="This companion document contains all figures and tables for the manuscript, "

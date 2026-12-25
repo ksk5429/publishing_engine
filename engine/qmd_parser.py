@@ -57,9 +57,21 @@ def as_list(value) -> list:
     return list(value) if isinstance(value, (list, tuple, set)) else [value]
 
 
+def as_text(value) -> str:
+    """A value of a YAML file as a text: a list as its lines, and an empty value as "".
+
+    YAML takes an entry such as "- Setup: the pile was driven" for a mapping. It is a text again.
+    """
+    if isinstance(value, dict):
+        return "\n".join(f"{key}: {as_text(entry)}" for key, entry in value.items())
+    if isinstance(value, (list, tuple)):
+        return "\n".join(map(as_text, value))
+    return "" if value is None else str(value)
+
+
 def title_from_meta(meta: dict, default: str) -> str:
     """The title of the paper, with its subtitle behind a colon."""
-    return ": ".join(str(meta[key]) for key in ("title", "subtitle") if meta.get(key)) or default
+    return ": ".join(as_text(meta[key]) for key in ("title", "subtitle") if meta.get(key)) or default
 
 
 def highlights_from_meta(meta: dict) -> list[str]:
@@ -67,7 +79,7 @@ def highlights_from_meta(meta: dict) -> list[str]:
     given = meta.get("highlights")
     if isinstance(given, str):
         given = [re.sub(r"^\s*(?:[-*+\u2022]|\d+[.)])\s+", "", line).strip() for line in given.splitlines()]
-    return [str(point) for point in as_list(given) if point]
+    return [as_text(point) for point in as_list(given) if point]
 
 
 # The parts of a name and of an affiliation in Quarto, in the order in which they are printed
@@ -234,9 +246,23 @@ def read_text(path: Path) -> str:
 
 
 class _Loader(yaml.SafeLoader):
-    """Reads "!expr ...", the R code that Quarto takes in a header, as a text."""
+    """Reads every value as the text that stands there: "No", 1:50, 3.10 and 04103 are no numbers for us.
+
+    "!expr ...", the R code that Quarto takes in a header, is a text, too.
+    """
+    yaml_implicit_resolvers = {}
+
+    def construct_mapping(self, node, deep=False):
+        names = set()
+        for name, _ in node.value:
+            if str(name.value) in names:  # YAML would take the last one and drop the others
+                raise yaml.constructor.ConstructorError(None, None, f'"{name.value}" stands there twice', name.start_mark)
+            names.add(str(name.value))
+        return super().construct_mapping(node, deep)
 
 
+_Loader.add_implicit_resolver("tag:yaml.org,2002:null", re.compile(r"(~|null|Null|NULL|)$"), ["~", "n", "N", ""])
+_Loader.add_implicit_resolver("tag:yaml.org,2002:merge", re.compile(r"<<$"), ["<"])
 _Loader.add_constructor("!expr", lambda loader, node: str(node.value))
 
 
@@ -246,18 +272,22 @@ def read_yaml(text: str, source: str):
     text = re.sub(r"(?<=\S)[ \t]*\t[ \t]*", " ", text)
     try:
         return yaml.load(text, Loader=_Loader) or {}
-    except (yaml.YAMLError, ValueError) as e:  # a ValueError is a date such as 2023-02-29
+    except yaml.YAMLError as e:
         raise ValueError(f"{source} is not valid: {e}") from e
 
 
 def split_frontmatter(path: Path) -> tuple[dict, str]:
     """Read a file and split it into its YAML header and the text below."""
-    text = path.read_text(encoding="utf-8-sig")
+    text = read_text(path)
     header = _FRONTMATTER.match(text)
     if not header:
         return {}, text
     # "\n" stands for the first line, so that an error message names the line of the file
-    return read_yaml("\n" + header.group(1), f"The YAML header of {path}"), text[header.end():]
+    meta = read_yaml("\n" + header.group(1), f"The YAML header of {path}")
+    if not isinstance(meta, dict):
+        raise ValueError(f'The YAML header of {path} is not valid: write a name and a colon in front of each '
+                         f'entry, such as "title: ...", not "{as_text(meta)[:60]}"')
+    return meta, text[header.end():]
 
 
 def parse_qmd(qmd_path: Path) -> tuple[dict, list[Block]]:

@@ -367,7 +367,9 @@ def test_yaml_header():
     """A "---" inside the title does not end the header, and a broken header is an error."""
     text = _render("Text.", header='title: "Frames --- a short test"\nauthor: \tJane Doe\t\nparams: {n: !expr nrow(x)}')
     assert text[0] == "Frames --- a short test" and text[2] == "Jane Doe", text[:3]
-    for header, reason in (("title: a: b", "line 2"), ("date: 2023-02-29", "is not valid: day")):
+    assert "Text." in _render("Text.", header="title: Mini\ndate: 2023-02-29")  # not our matter
+    for header, reason in (("title: a: b", "line 2"), ("title Mini", 'not "title Mini"'), ("- title", 'not "title"'),
+                           ("title: a\nauthor: b\ntitle: c", 'title" stands there twice')):
         try:
             _render("Text.", header=header)
         except ValueError as e:
@@ -1272,7 +1274,8 @@ def test_message_on_an_unreadable_responses_file():
                     ("notes.txt", "", "No Reviewers_Comments.txt"),
                     ("Reviewers_Comments.txt", "R1.1: Too short.\n", None),
                     ("responses.yaml", "- id: R1.1\n  response: Done.\n", 'such as "R1.1:"'),
-                    ("responses.yaml", "1.1: Done.\n", 'such as "R1.1:"'),
+                    ("responses.yaml", "Done.\n", 'such as "R1.1:"'),
+                    ("responses.yaml", "R1.1: Done.\nR1.1: Not done.\n", '"R1.1" stands there twice'),
                     ("responses.yaml", "R1.1: Done: now\n", "line 1")):
                 (paper / name).write_text(content, encoding="utf-8")
                 try:
@@ -1297,11 +1300,14 @@ def test_messages_on_unreadable_files_of_a_paper():
         try:
             for module, name, content, message in (
                     (render_supplementary, "supplementary.yaml", "- a list\n", '"methods:"'),
+                    (render_supplementary, "supplementary.yaml", "method: Text.\n", 'not "method:"'),
+                    (render_supplementary, "supplementary.yaml", "tables: [{headers: [A], rows: [], title: B}]\n", '"title:"'),
                     (render_supplementary, "supplementary.yaml", "methods: a: b\n", "line 1"),
                     (render_supplementary, "supplementary.yaml", "tables: [{caption: A}]\n", '"headers:"'),
-                    (render_supplementary, "supplementary.yaml", "tables: [{headers: [A], rows: [[1, 2]]}]\n", "[1, 2]"),
+                    (render_supplementary, "supplementary.yaml", "tables: [{headers: [A], rows: [[1, 2]]}]\n", "['1', '2']"),
                     (render_supplementary, "supplementary.yaml", "tables: {headers: [A, B], rows: [[~, 5]]}\n", None),
                     (render_coverletter, "cover_letter.md", "---\nto: a: b\n---\n\nText.\n", "line 2"),
+                    (render_coverletter, "cover_letter.md", "---\nto Editor\n---\n\nText.\n", "cover_letter.md is not valid"),
                     (render_figures_tables, "manuscript.qmd", "$$a = b", 'no closing "$$"')):
                 (paper / name).write_text(content, encoding="utf-8")
                 sys.argv = [module.__name__, str(paper)]
@@ -1316,6 +1322,96 @@ def test_messages_on_unreadable_files_of_a_paper():
         text = _read(paper / "_output" / "supplementary_material.docx")
     assert [line for line in text if line in ("A", "B", "None", "5") or line.startswith("Table 1")] == [
         "Table 1.", "A", "B", "5"], text
+
+
+def test_values_stay_as_they_are_typed():
+    """YAML would take "No" for false, 1:50 for 110, 3.10 for 3.1 and the postal code 04103 for an octal number."""
+    import tempfile
+    from render_coverletter import render_coverletter
+    from render_response import build_response
+    from render_supplementary import render_supplementary
+    header = ("title: Mini\nauthor:\n  - name: Jane No\n    corresponding: no\n    affiliation: {name: A, postal-code: 04103}\n"
+              "  - name: {given: Max, family: No}\n    corresponding: yes\n    email: a@example.org\n"
+              "highlights:\n  - Setup: a pile\nkeywords: [010, On]\nnomenclature:\n  - [n, 1.50, \"yes\"]")
+    text = _render("Text.", header=header)
+    for line in ("Jane No a, Max No *", "a A, 04103", "\u2022  Setup: a pile", "Keywords: 010; On", "1.50", "yes"):
+        assert line in text, (line, text)
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp)
+        for name, content in {
+            "Reviewers_Comments.txt": "Reviewer #1\nR1.1: One.\nR1.2: Two.\nR1.3: Three.\n",
+            "responses.yaml": "R1.1: Yes\nR1.2:\n  response: No\n  section: 3.10\n"
+                              "R1.3:\n  response:\n    - First part\n    - Setup: a pile\n",
+            "supplementary.yaml": "methods:\n  - Test setup: the pile was driven.\ntables:\n"
+                                  "  - headers: [Test, Backfill, Scale, Rate]\n    rows:\n      - [S1, No, 1:50, 1.50]\n",
+            "cover_letter.md": '---\nto: [Editor, Journal X]\nsubject: Submission of "{title}"\nyear: 2026\nplace:\n---\n\n'
+                               "In {year} at {place}.\n",
+        }.items():
+            (paper / name).write_text(content, encoding="utf-8")
+        text = _read(build_response(paper))
+        for line in ("Author Response: Yes", "Author Response: No", "3.10", "Author Response: First partSetup: a pile"):
+            assert line in text, (line, text)
+        text = _read(render_supplementary(str(paper)))
+        assert "Test setup: the pile was driven." in text, text
+        assert text[text.index("S1"):][:4] == ["S1", "No", "1:50", "1.50"], text
+        text = _read(render_coverletter(str(paper)))
+        assert 'Submission of "Mini"' in text and "In 2026 at {place}." in text and "EditorJournal X" in text, text
+
+
+def test_files_that_are_not_utf8_are_named():
+    """A text from an e-mail, saved by an editor of Windows with a typographic apostrophe."""
+    import tempfile
+    from render_coverletter import render_coverletter
+    from render_response import build_response
+    from render_supplementary import render_supplementary
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp)
+        (paper / "Reviewers_Comments.txt").write_text("R1.1: One.\n", encoding="utf-8")
+        for render, name in ((build_response, "responses.yaml"), (build_response, "Reviewers_Comments.txt"),
+                             (render_supplementary, "supplementary.yaml"), (render_coverletter, "cover_letter.md"),
+                             (render_supplementary, "manuscript.qmd")):
+            (paper / name).write_bytes("It\u2019s long".encode("cp1252"))
+            try:
+                render(paper)
+            except ValueError as e:
+                assert f"{name} is not saved as UTF-8" in str(e), str(e)
+            else:
+                raise AssertionError(f"no message for {name}")
+
+
+def test_titles_of_the_companion_documents_are_complete():
+    import tempfile
+    from render_figures_tables import render_figures_tables
+    from render_supplementary import render_supplementary
+    title = "Lateral response of large-diameter monopiles in dense sand under combined wave and current loading in scour"
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, f"---\ntitle: {title}\n---\n\nText.\n")
+        for render in (render_figures_tables, render_supplementary):
+            assert title in "".join(_read(render(str(paper)))[:2]), render
+
+
+def test_a_damaged_picture_and_wrong_limits():
+    """The picture gets a placeholder and a warning. A limit may have a comma, but must be a number."""
+    import tempfile
+    from unittest import TestCase
+    from render_paper import render_one
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp, "---\ntitle: Mini\nlimits: {max_words: \"1,0\", max_pages: 5}\n---\n\n"
+                                 "![A](a.png)\n\n![B](b.svg)\n\n" + "Word " * 20)
+        (paper / "a.png").write_bytes(b"no picture")
+        (paper / "b.svg").write_text("<svg/>", encoding="utf-8")
+        with TestCase().assertLogs("docx_engine", "WARNING") as logs:
+            text = _read(render_one(str(paper)))
+        assert len(logs.output) == 2 and "a.png" in logs.output[0] and "b.svg" in logs.output[1], logs.output
+        assert "[Fig. 1 placeholder: a.png]" in text and "Fig. 1. A" in text, text
+        assert any("OVER word limit" in line and "> 10" in line for line in text), text
+        (paper / "manuscript.qmd").write_text("---\ntitle: Mini\nlimits: {max_words: many}\n---\n\nText.\n", encoding="utf-8")
+        try:
+            render_one(str(paper))
+        except ValueError as e:
+            assert 'limits: write a whole number behind "max_words:", not "many"' in str(e), str(e)
+        else:
+            raise AssertionError("no message")
 
 
 def test_comments_without_an_id():

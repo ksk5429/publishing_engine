@@ -14,7 +14,7 @@ import argparse, logging, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import DocxBuilder
-from qmd_parser import as_list, authors_from_meta, parse_qmd, read_yaml, title_from_meta
+from qmd_parser import as_list, authors_from_meta, parse_qmd, read_text, read_yaml, title_from_meta
 from render_paper import inline_formatter, load_bib, take_sections
 
 PAPERS_DIR = Path(__file__).parent.parent
@@ -27,9 +27,13 @@ PLACEHOLDER = {"methods": ["[Supplementary methods and tables: write them in sup
 
 def _check(supp, source) -> None:
     """Stop with a message if the content does not have the form that is described above."""
-    if not isinstance(supp, dict):
-        raise ValueError(f'{source}: write "methods:" and a list of paragraphs, "tables:" and a list of tables')
+    if not isinstance(supp, dict) or not {*supp} <= {"methods", "tables"}:
+        found = ", ".join(f'"{name}:"' for name in supp if name not in ("methods", "tables")) if isinstance(supp, dict) else "a list"
+        raise ValueError(f'{source}: write "methods:" and a list of paragraphs, "tables:" and a list of tables, '
+                         f"not {found}")
     for table in as_list(supp.get("tables")):
+        if isinstance(table, dict) and (unknown := {*table} - {"caption", "headers", "rows"}):
+            raise ValueError(f'{source}: a table has "caption:", "headers:" and "rows:", not "{min(map(str, unknown))}:"')
         parts = [table.get(name) if isinstance(table, dict) else None for name in ("headers", "rows")]
         if not all(isinstance(part, list) for part in parts):
             raise ValueError(f'{source}: a table needs a list behind "headers:" and one behind "rows:", not {table}')
@@ -50,14 +54,14 @@ def render_supplementary(paper_name: str) -> Path:
     supp, source = meta.get("supplementary"), paper_dir / "manuscript.qmd"
     if not supp and (paper_dir / "supplementary.yaml").exists():
         source = paper_dir / "supplementary.yaml"
-        supp = read_yaml(source.read_text(encoding="utf-8-sig"), source)
+        supp = read_yaml(read_text(source), source)
     if not supp:
         log.warning("no supplementary.yaml in %s: the document holds a placeholder", paper_dir)
         supp = PLACEHOLDER
     _check(supp, source)
 
     b = DocxBuilder(
-        title=f"Supplementary Material\n{title[:80]}",
+        title=f"Supplementary Material\n{title}",
         authors=authors_from_meta(meta),
         running_header="Supplementary Material",
         abstract="This document contains supplementary tables, extended methods, "

@@ -30,7 +30,7 @@ from docx.oxml import OxmlElement
 from docx.shared import Pt, Inches, RGBColor
 
 from docx_engine import _shade
-from qmd_parser import read_yaml
+from qmd_parser import as_text, read_text, read_yaml
 
 PAPERS_DIR = Path(__file__).parent.parent
 BODY_FONT = "Times New Roman"
@@ -74,7 +74,7 @@ def _add_left_border(cell, color="1565C0", sz="18"):
 
 def parse_comments(txt_path: Path) -> list[dict]:
     """Parse reviewer comments from a text file into structured items."""
-    text = txt_path.read_text(encoding="utf-8-sig")
+    text = read_text(txt_path)
     items = []
     current_reviewer = ""
     comment = None  # the one that the next line goes on with
@@ -114,16 +114,19 @@ def load_responses(path: Path) -> dict:
     """Read responses.yaml: one entry for each comment ID. Without the file there are no answers."""
     if not path.exists():
         return {}
-    responses = read_yaml(path.read_text(encoding="utf-8-sig"), path)
+    responses = read_yaml(read_text(path), path)
     if not isinstance(responses, dict) or not all(isinstance(cid, str) for cid in responses):
         raise ValueError(f'{path}: write the ID of the comment before each answer, such as "R1.1:"')
     return responses
 
 
-def _answer(entry) -> dict[str, str]:
+def _answer(cid: str, entry) -> dict[str, str]:
     """One entry of responses.yaml. "R1.1: Done." stands for "response: Done."."""
     entry = entry if isinstance(entry, dict) else {"response": entry}
-    return {key: str(value) for key, value in entry.items() if value not in (None, "")}
+    if unknown := [str(name) for name in entry if name not in ("response", "action", "status", "section")]:
+        log.warning('%s: "%s" is not printed, write "response:", "action:", "status:" or "section:"',
+                    cid, '", "'.join(unknown))
+    return {name: as_text(value) for name, value in entry.items() if as_text(value)}
 
 
 def build_response(paper_dir: Path, responses: dict[str, dict] | None = None) -> Path:
@@ -137,7 +140,7 @@ def build_response(paper_dir: Path, responses: dict[str, dict] | None = None) ->
 
     if responses is None:
         responses = load_responses(paper_dir / "responses.yaml")
-    responses = {cid: _answer(entry) for cid, entry in responses.items()}
+    responses = {cid: _answer(cid, entry) for cid, entry in responses.items()}
     ids = [item["id"] for item in items]
     if missing := [i for i in ids if "response" not in responses.get(i, {})]:
         log.warning("no response yet to %s", ", ".join(missing))

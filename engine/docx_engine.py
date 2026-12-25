@@ -36,6 +36,7 @@ from pathlib import Path
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
+from docx.image.exceptions import InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 from docx.shared import Pt, Inches, RGBColor
@@ -447,14 +448,20 @@ class DocxBuilder:
                     path = png
                 except Exception:
                     pass
+        shown = False
         if path.exists() and path.suffix.lower() in (".png", ".jpg", ".jpeg"):
             p = self.doc.add_paragraph()
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.paragraph_format.first_line_indent = Pt(0)
             p.paragraph_format.keep_with_next = True  # the caption does not go to the next page alone
-            run = p.add_run()
-            run.add_picture(str(path), width=Inches(width))
-        else:
+            try:
+                p.add_run().add_picture(str(path), width=Inches(width))
+                shown = True
+            except (InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError):
+                p._p.getparent().remove(p._p)
+        if not shown:
+            if path.exists():
+                log.warning("a placeholder stands for %s: it is damaged or no PNG, JPEG or PDF file", path)
             self.paragraph(f"[{label} placeholder: {path.name}]", indent=False, italic=True)
         p = self.doc.add_paragraph()
         p.paragraph_format.first_line_indent = Pt(0)

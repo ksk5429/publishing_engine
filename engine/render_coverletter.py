@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.shared import Pt, Inches, RGBColor
-from qmd_parser import authors_from_meta, parse_qmd, split_frontmatter, title_from_meta
+from qmd_parser import as_text, authors_from_meta, parse_qmd, split_frontmatter, title_from_meta
 
 PAPERS_DIR = Path(__file__).parent.parent
 BODY_FONT = "Times New Roman"
@@ -45,10 +45,18 @@ def render_coverletter(paper_name: str) -> Path:
     else:
         log.warning("no cover_letter.md in %s: the letter holds placeholders", paper_dir)
         cl_meta, cl_body = {"to": "[Editor, journal]"}, PLACEHOLDER
-    for name, value in {**cl_meta, "title": title}.items():
-        cl_body = cl_body.replace("{" + name + "}", str(value))
-    for name in re.findall(r"\{\w+\}", cl_body):
-        log.warning("no value for %s in cover_letter.md", name)
+    fields = {**{name: as_text(value) for name, value in cl_meta.items()}, "title": title}
+
+    def fill(text: str) -> str:
+        """Put the fields of the header into a text. A field can name another one: "subject: On {title}"."""
+        for _ in range(2):
+            text = re.sub(r"\{([\w-]+)\}", lambda m: fields.get(m[1]) or m[0], text)
+        for name in re.findall(r"\{[\w-]+\}", text):
+            log.warning("no value for %s in cover_letter.md", name)
+        return text
+
+    to, subject = fill(fields.get("to") or "Dear Editor,"), fill(fields.get("subject") or "Re: {title}")
+    cl_body = fill(cl_body)
 
     doc = Document()
     style = doc.styles["Normal"]
@@ -72,7 +80,6 @@ def render_coverletter(paper_name: str) -> Path:
     doc.add_paragraph()
 
     # Addressee
-    to = cl_meta.get("to", "Dear Editor,")
     p = doc.add_paragraph()
     p.paragraph_format.first_line_indent = Pt(0)
     r = p.add_run(to)
@@ -82,7 +89,6 @@ def render_coverletter(paper_name: str) -> Path:
     doc.add_paragraph()
 
     # Subject
-    subject = cl_meta.get("subject", f"Re: {title}")
     p = doc.add_paragraph()
     p.paragraph_format.first_line_indent = Pt(0)
     r = p.add_run(subject)

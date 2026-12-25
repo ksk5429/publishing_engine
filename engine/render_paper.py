@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from docx_engine import RED, DocxBuilder
-from qmd_parser import (FORMULA, LITERAL, Block, as_list, authors_from_meta, highlights_from_meta,
+from qmd_parser import (FORMULA, LITERAL, Block, as_list, as_text, authors_from_meta, highlights_from_meta,
                         parse_qmd, title_from_meta)
 from bib_formatter import BibFormatter
 
@@ -202,8 +202,23 @@ def _header_statement(meta: dict, kind: str) -> str:
         elif value and re.fullmatch({"coi": r"(declarationof)?(conflicts?of|conflicting|competing)interests?",
                                      "credit": r"authors?contributions?"}.get(kind, "(?!)"),
                                     re.sub(r"[\W_]", "", str(key)).lower()):
-            return str(value)
+            return as_text(value)
     return ""
+
+
+def _limits(meta: dict) -> dict[str, int]:
+    """The numbers of the entry `limits:`. One such as "9,000" is 9000."""
+    limits = {}
+    given = meta.get("limits") or {}
+    for name, value in given.items() if isinstance(given, dict) else [("limits", given)]:
+        digits = re.sub(r"[\s,_'\u2019]", "", as_text(value))
+        if name in ("max_words", "max_pages", "max_figures"):
+            if not digits.isdecimal():
+                raise ValueError(f'limits: write a whole number behind "{name}:", not "{as_text(value)}"')
+            limits[name] = int(digits)
+        else:
+            log.warning("limits: %s is not checked, only max_words, max_pages and max_figures", name)
+    return limits
 
 
 def _has_number(block: Block) -> bool:
@@ -273,9 +288,8 @@ def inline_formatter(meta: dict, own: dict[str, list[str]], blocks: list[Block],
             if not (block.type == "paragraph" and _is_note(block.text)):
                 texts += [block.text, block.caption, *block.headers, *(c for row in block.rows for c in row)]
         for text in texts:
-            _clean_markdown(str(text), bib)
-    # An empty entry of a YAML file is None
-    return lambda text: _clean_markdown("" if text is None else str(text), bib, maps)
+            _clean_markdown(as_text(text), bib)
+    return lambda text: _clean_markdown(as_text(text), bib, maps)
 
 
 def load_bib(paper_dir: Path, meta: dict) -> BibFormatter | None:
@@ -396,12 +410,12 @@ def render_one(paper_name: str, include_figures: bool = True,
     keywords = meta.get("keywords")
     if isinstance(keywords, str):
         keywords = re.split(r"\s*[;\n]\s*" if ";" in keywords else r"\s*[,\n]\s*", keywords.strip(" ,;\n"))
-    keywords = [str(keyword) for keyword in as_list(keywords) if keyword]
+    keywords = [as_text(keyword) for keyword in as_list(keywords) if keyword]
 
     nomenclature = []
     for item in as_list(meta.get("nomenclature")):
         if isinstance(item, list) and len(item) >= 2:
-            entries = ["" if entry is None else str(entry) for entry in item]
+            entries = [as_text(entry) for entry in item]
             if len(entries) == 2:  # without a unit
                 entries.insert(1, "")
             # A comma in the meaning, as in [D, m, Diameter, outer], makes more entries of it
@@ -418,7 +432,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         abstract=abstract,
         keywords=keywords,
         highlights=highlights,
-        abstract_revised_by=authors[0]["name"] if marks.stand_in(abstract, str(abstract_source)) else "",
+        abstract_revised_by=authors[0]["name"] if marks.stand_in(abstract, as_text(abstract_source)) else "",
     )
 
     # Nomenclature table (after ToC, before body)
@@ -509,8 +523,7 @@ def render_one(paper_name: str, include_figures: bool = True,
             log.warning("revision_marks.py: no phrase of %s is in the text", cid)
 
     # Journal word/page limits (configurable per paper via YAML `limits:`)
-    limits = meta.get("limits", None)
-    b.add_stats_footer(limits=limits)
+    b.add_stats_footer(limits=_limits(meta))
 
     out_dir = paper_dir / "_output"
     out_dir.mkdir(parents=True, exist_ok=True)
