@@ -655,6 +655,41 @@ def test_phrases_can_be_copied_from_the_source():
     assert not_found == ["R5", "R6", "R10"], not_found
 
 
+def test_a_phrase_marks_only_its_own_paragraph():
+    """A formula is compared as it is, and a key or a label as a whole."""
+    from docx import Document
+    from docx.oxml.ns import qn
+    import tempfile
+    from render_paper import render_one
+    body = ["1 The modulus $E$ was measured by @doe2020.", "2 The load by @doe2020b costs \\$5.", "3 Here are 5 words.",
+            "4 The change $\\Delta f$ was large.", "5 The gap $\\delta f$ was small.", "6 See @fig-pile here.",
+            "7 See @fig-pile-top here.", "- 8 An item\n- 9 and\n  another", "10. An end"]
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = str(_mini_paper(tmp, "---\ntitle: Mini\n---\n\n" + "\n\n".join(body) + "\n"))
+        for phrase, paragraphs in {"$E$": "1", "@doe2020": "1", "$5": "2", "\\$5": "2", "$\\Delta f$": "4", "\\delta f": "5",
+                                   "@fig-pile": "6", "- 8 An item": "8", "* 9 and another": "9", "10. an end": "1",
+                                   "\n  The gap $\\delta f$\n  was small.\n": "5", "modulus $e$": ""}.items():
+            doc = Document(str(render_one(paper, revision_marks={"R1": [phrase]})))
+            texts = ["".join(t.text for t in ins.iter(qn("w:t"))) for ins in doc.element.body.iter(qn("w:ins"))]
+            assert {text.strip("\u2022")[0] for text in texts if text.strip("\u2022")[:1].isdigit()} == set(paragraphs), (phrase, texts)
+
+
+def test_message_without_revision_marks():
+    """A misspelt or empty REVISION_MARKS would leave an old revised version in the folder."""
+    import tempfile
+    from render_paper import render_versions
+    with tempfile.TemporaryDirectory() as tmp:
+        paper = _mini_paper(tmp)
+        for content in ("", "REVISION_MARK = {'R1': ['text']}\n", "REVISION_MARKS = {}\n", "REVISION_MARKS = ['text']\n"):
+            (paper / "revision_marks.py").write_text(content, encoding="utf-8")
+            try:
+                render_versions(str(paper))
+            except ValueError as e:
+                assert "revision_marks.py" in str(e) and "REVISION_MARKS = {" in str(e), str(e)
+            else:
+                raise AssertionError(f"no message for {content!r}")
+
+
 def test_numbers_and_cross_references():
     """Labels are read, not printed, and a reference has the number of the caption or heading."""
     text = _render(r"""# Introduction {#sec-intro}

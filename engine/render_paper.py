@@ -302,6 +302,61 @@ def _shorten(caption: str, length: int = 80) -> str:
     return caption[:length].rstrip("\\")
 
 
+def _comparable(text: str, dollars: bool) -> str:
+    """A text in the form in which the phrases of revision_marks.py are looked for.
+
+    Its words are in small letters. A formula stays as it is if `dollars` is true. Else it has no dollar
+    signs, for a phrase that has none, and only its commands stay as they are: \\Delta is not \\delta.
+    """
+    parts = FORMULA.split(text)  # every second part is a formula
+    for i, part in enumerate(parts):
+        if i % 2 and dollars:
+            parts[i] = f"${part}$"
+        else:
+            parts[i] = re.sub(r"(\\[A-Za-z]+)|[^\\]+", lambda m: m[1] or m[0].lower(), part.replace(r"\$", "$"))
+    return re.sub(r"\s+", " ", "".join(parts))
+
+
+class _Marks:
+    """The phrases of revision_marks.py, by the ID of the comment that they answer."""
+
+    def __init__(self, marks: dict):
+        self.phrases = {cid: [form for phrase in as_list(phrases) for form in self._forms(str(phrase))]
+                        for cid, phrases in marks.items()}
+        self.found: set[str] = set()  # the IDs whose phrases are in the text
+
+    @staticmethod
+    def _forms(phrase: str) -> list[tuple[bool, re.Pattern]]:
+        """A phrase as it is, and without its Markdown if it is copied from the source.
+
+        Spaces around it belong to it, so that " pi " does not find "piles", but not the line breaks.
+        """
+        phrase = re.sub(r"\A\s*\n\s*|\s*\n\s*\Z", "", phrase)
+        words = phrase.strip()
+        if not words:
+            return []
+        forms = [phrase, phrase.replace(words, _clean_markdown(words))]
+        if item := re.match(r"\s*[-*+\u2022]\s+(.+)", phrase, re.DOTALL):  # a list item with its marker
+            forms.append(f"- {_clean_markdown(item[1])}")
+        patterns = []
+        for form in forms:
+            dollars = bool(FORMULA.search(form))
+            # "@doe2020" does not find "@doe2020b", nor "@fig-pile" the label "@fig-pile-top"
+            end = r"(?![\w-]|[:./+]\w)" if re.search(r"@\w[\w:./+-]*$", form) else ""
+            patterns.append((dollars, re.compile(re.escape(_comparable(form, dollars)) + end)))
+        return patterns
+
+    def stand_in(self, text: str, source: str) -> bool:
+        """Whether a phrase stands in this text or, with an @key or @label, in its source."""
+        texts = {dollars: _comparable(text, dollars) for dollars in (True, False)}
+        sources = {dollars: _comparable(source, dollars) for dollars in (True, False)}
+        found = {cid for cid, forms in self.phrases.items() if any(
+            form.search(texts[dollars]) or "@" in form.pattern and form.search(sources[dollars])
+            for dollars, form in forms)}
+        self.found |= found
+        return bool(found)
+
+
 def render_one(paper_name: str, include_figures: bool = True,
                revision_marks: dict[str, list[str]] | None = None) -> Path:
     """Render a manuscript.
@@ -353,29 +408,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         else:
             log.warning("nomenclature: write [symbol, unit, meaning] or [symbol, meaning], not %s", item)
 
-    def plain(text: str) -> str:
-        return re.sub(r"\s+", " ", re.sub(r"\\?\$", "", text)).lower()
-
-    def forms(phrase: str) -> tuple[str, str]:
-        """A phrase as it is, and without its Markdown if it is copied from the source.
-
-        Spaces around it belong to it, so that " pi " does not find "piles".
-        """
-        words = phrase.strip()
-        return plain(phrase), plain(phrase.replace(words, _clean_markdown(words))) if words else ""
-
-    marks = {cid: [form for phrase in as_list(phrases) for form in forms(phrase)]
-             for cid, phrases in (revision_marks or {}).items()}
-    marked: set[str] = set()  # the IDs in revision_marks whose phrases are in the text
-
-    def revised(text: str, source: str) -> bool:
-        """Whether a phrase of revision_marks is in this text or, with its @label, in its source."""
-        text, source = plain(text), plain(str(source))
-        found = {cid for cid, phrases in marks.items()
-                 if any(p.strip() and (p in text or "@" in p and p in source) for p in phrases)}
-        marked.update(found)
-        return bool(found)
-
+    marks = _Marks(revision_marks or {})
     short_title = title[:70] + "..." if len(title) > 70 else title
     b = DocxBuilder(
         title=title,
@@ -384,7 +417,7 @@ def render_one(paper_name: str, include_figures: bool = True,
         abstract=abstract,
         keywords=keywords,
         highlights=highlights,
-        abstract_revised_by=authors[0]["name"] if revised(abstract, abstract_source) else "",
+        abstract_revised_by=authors[0]["name"] if marks.stand_in(abstract, str(abstract_source)) else "",
     )
 
     # Nomenclature table (after ToC, before body)
@@ -429,7 +462,8 @@ def render_one(paper_name: str, include_figures: bool = True,
             # FIX 4: resolve citations + cross-references
             text = inline(text)
             if text:
-                is_revised = revised(text, block.text)
+                marker = f"{block.label} ".replace("\u2022", "-") if block.type == "list_item" else ""
+                is_revised = marks.stand_in(marker + text, marker + block.text)
                 color = RED if is_revised else None
                 if block.type == "list_item":
                     p = b.list_item(text, marker=block.label, color=color)
@@ -470,7 +504,7 @@ def render_one(paper_name: str, include_figures: bool = True,
     if "references" not in special and bib and bib.get_cited_references():
         references()
     for cid in revision_marks or {}:
-        if cid not in marked:
+        if cid not in marks.found:
             log.warning("revision_marks.py: no phrase of %s is in the text", cid)
 
     # Journal word/page limits (configurable per paper via YAML `limits:`)
@@ -560,7 +594,9 @@ def render_versions(paper_name: str) -> None:
         spec = importlib.util.spec_from_file_location("marks", str(marks_path))
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        marks = getattr(mod, "REVISION_MARKS", {})
+        marks = getattr(mod, "REVISION_MARKS", None)
+        if not marks or not isinstance(marks, dict):
+            raise ValueError(f'{marks_path}: write REVISION_MARKS = {{"R1.1": ["a phrase of the new text"]}}')
         render_one(paper_name, include_figures=True, revision_marks=marks)
 
 
