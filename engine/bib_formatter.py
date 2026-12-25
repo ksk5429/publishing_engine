@@ -82,11 +82,22 @@ def _full_name(person) -> str:
     return ", ".join(part for part in (_last_name(person), initials, lineage) if part)
 
 
+def _whole(person) -> Person:
+    """A name that biblatex writes in parts: "family=Vries, given=Jan, prefix=de, useprefix=true"."""
+    parts = dict(re.findall(r"([\w-]+)=(.*?)(?=,? [\w-]+=|$)", str(person)))
+    if "family" not in parts:
+        return person
+    prefix, family, given = parts.get("prefix", ""), "{" + parts["family"] + "}", parts.get("given", "")
+    if parts.get("useprefix") == "true":  # the prefix belongs to the family name
+        return Person(f"{prefix} {family}, {given}")
+    return Person(f"{family}, {given} {prefix}")
+
+
 def _authors(entry) -> list[Person]:
     """The authors of a source. If it names none: its editors, else the institution behind it."""
     for role in ("author", "editor"):
         if entry.persons.get(role):
-            return entry.persons[role]
+            return [_whole(person) for person in entry.persons[role]]
     body = entry.fields.get("institution") or entry.fields.get("organization")
     return [Person("{" + body + "}")] if body else []
 

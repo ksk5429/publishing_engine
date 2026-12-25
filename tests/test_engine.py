@@ -130,6 +130,11 @@ def test_names_in_citations_and_references():
              "Berg, Jan K. van den": ("Berg", "Berg, J. K. van den"),
              "King, Jr., Martin Luther": ("King", "King, M. L., Jr."),
              "Doe, Jane and others": ("Doe et al.", "Doe, J. et al."),
+             "family=Vries, given=Jan, prefix=de, useprefix=true and Doe, Jane":
+                 ("de Vries and Doe", "de Vries, J., Doe, J."),
+             "family=Vries, given=Jan Piet, given-i=JP, prefix=van der, useprefix=false":
+                 ("Vries", "Vries, J. P. van der"),
+             "given=Jane, family={Doe Roe}": ("Doe Roe", "Doe Roe, J."),
              "One, A. and Two, B. and Three, C.": ("One et al.", "One, A., Two, B., Three, C.")}
     with tempfile.TemporaryDirectory() as tmp:
         bib_path = Path(tmp) / "refs.bib"
