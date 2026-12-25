@@ -259,14 +259,16 @@ class DocxBuilder:
             r2.font.size = Pt(10)
             r2.font.italic = True
 
-        # Email of the corresponding author, or of all of them
-        emails = [a["email"] for a in self.authors if a.get("corresponding") and a.get("email")]
-        if emails:
+        # What the star means, with the address of the corresponding author or of all of them
+        corresponding = [a for a in self.authors if a.get("corresponding")]
+        emails = [a["email"] for a in corresponding if a.get("email")]
+        if corresponding:
             p = self.doc.add_paragraph()
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.paragraph_format.first_line_indent = Pt(0)
             p.paragraph_format.space_before = Pt(4)
-            r = p.add_run(f"* Corresponding author{'s' if len(emails) > 1 else ''}: ")
+            plural = "s" if len(corresponding) > 1 else ""
+            r = p.add_run(f"* Corresponding author{plural}{': ' if emails else ''}")
             r.font.name = BODY_FONT
             r.font.size = SMALL_SIZE
             r.font.color.rgb = GREY

@@ -885,10 +885,15 @@ affiliations:
     assert text[2:5] == ["Jane Doe a,b, Lee Second a, Kim Third", "a Example Lab",
                          "b Soils, Example University, Example City"], text[:6]
     assert ["Kim Third" in line for line in logs.output] == [True], logs.output
+    # Quarto reads "authors:", too. An entry without a name is named in the log
+    with TestCase().assertLogs("qmd_parser", "WARNING") as logs:
+        assert "Ann One a, " in _render("Text.", header="title: Mini\nauthors:\n  - name: Ann One\n"
+                                        "    affiliation: Example Lab\n  - Bo Two:\n      email: bo@example.org")
+    assert ["Bo Two" in line for line in logs.output] == [True], logs.output
 
 
 def test_only_the_corresponding_author_has_a_star():
-    """The authors that the header names, else the first one with an address. Every star has its address."""
+    """The authors that the header names, else the first one with an address. Every star is explained."""
     header = ("title: Mini\nauthor:\n  - {name: Ann One, email: ann@example.org%s}\n"
               "  - {name: Bo Two, email: bo@example.org%s}")
     named = ", corresponding: true"
@@ -897,6 +902,8 @@ def test_only_the_corresponding_author_has_a_star():
                                  ((named, named), "Ann One *, Bo Two *", "authors: ann@example.org, bo@example.org")):
         text = _render("Text.", header=header % marks)
         assert names in text and f"* Corresponding {emails}" in text, text[:5]
+    text = _render("Text.", header="title: Mini\nauthor: {name: Ann One, corresponding: true}")
+    assert "Ann One *" in text and "* Corresponding author" in text, text[:5]
 
 
 def test_companion_documents_use_the_files_of_the_paper():

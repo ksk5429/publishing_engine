@@ -74,11 +74,12 @@ _AFFILIATION = ("department", "group", "name", "address", "city", "region", "sta
 
 
 def authors_from_meta(meta: dict) -> list[dict]:
-    """Author dicts for DocxBuilder from the YAML `author:` entry, a list or a single author.
+    """Author dicts for DocxBuilder from the YAML `author:` or `authors:` entry, a list or one author.
 
     An affiliation is a text or, as in Quarto, a mapping such as {name: ..., city: ...} or {ref: id}.
     """
-    listed = [a if isinstance(a, dict) else {"name": a} for a in as_list(meta.get("author"))]
+    listed = [a if isinstance(a, dict) else {"name": a}
+              for a in as_list(meta.get("author") or meta.get("authors"))]
     given = [as_list(a.get("affiliation")) + as_list(a.get("affiliations")) for a in listed]
     by_id = {str(place["id"]): place for places in (as_list(meta.get("affiliations")), *given)
              for place in places if isinstance(place, dict) and "id" in place}
@@ -94,6 +95,8 @@ def authors_from_meta(meta: dict) -> list[dict]:
         name = a.get("name") or ""
         if isinstance(name, dict):  # {given: Jane, family: Doe}
             name = name.get("literal") or " ".join(str(name[key]) for key in _NAME if name.get(key))
+        if not name:
+            log.warning('an author without "name:" in the header: %s', a)
         lines = [one_line(place) for place in places]
         if not all(lines):
             log.warning("an affiliation of %s is not printed: %s", name, places)
